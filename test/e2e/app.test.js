@@ -225,7 +225,7 @@ test('draw modal: Draw an area arms Draw; one toolbar row reached by keyboard; a
     await page.until(`document.querySelector('.map-status').textContent.startsWith('Area set: ')`, 'the area is set');
     assert.match(await page.evaluate(`document.querySelector('.map-status').textContent`), /^Area set: \d+\.\d°[NS] to \d+\.\d°[NS], \d+\.\d°[EW] to \d+\.\d°[EW]\.$/);
     assert.equal(await page.evaluate(`document.querySelector('#aoi-south').value !== '' && !document.querySelector('.map-clear').hasAttribute('aria-disabled') && document.querySelector('.map-draw').getAttribute('aria-pressed')`), 'false');
-    assert.equal(await page.evaluate(`(() => { const p = document.querySelector('.map-canvas svg path'); const probe = document.createElement('i'); probe.style.color = getComputedStyle(document.documentElement).getPropertyValue('--color-accent'); document.body.append(probe); const want = getComputedStyle(probe).color; probe.style.color = p.getAttribute('stroke'); const got = getComputedStyle(probe).color; probe.remove(); return got === want; })()`), true, 'the rectangle is drawn in the accent');
+    assert.equal(await page.evaluate(`(() => { const p = document.querySelector('.map-canvas svg path'); const probe = document.createElement('i'); probe.style.color = getComputedStyle(document.documentElement).getPropertyValue('--color-map-ink'); document.body.append(probe); const want = getComputedStyle(probe).color; probe.style.color = p.getAttribute('stroke'); const got = getComputedStyle(probe).color; probe.remove(); return got === want; })()`), true, 'the rectangle is drawn in the map ink');
 
     await page.click('.map-toggle');
     await page.until(`document.querySelector('.map-body').getBoundingClientRect().height < 1`, 'the map collapses');
@@ -1964,6 +1964,44 @@ test('regions: the drawer lists regions by total or density, a row outlines the 
     assert.match(await page.evaluate(`location.hash`), /view=calendar/);
     assert.equal(await page.evaluate(`document.querySelector('.area-chip').getAttribute('aria-label')`), `Area: ${top.name}, ${top.country}, region drawn with 0.1° squares. Change area`);
     assert.match(await page.evaluate(`document.querySelector('.domain-note').textContent`), /Boundary drawn with 0\.1° squares\.How regions are counted$/);
+
+    // The form's map draws the state's stepped outline, not its box; a box drawn by hand replaces it.
+    const mapPath = `document.querySelector('.map-canvas svg path')`;
+    await page.click('.area-chip');
+    await page.until(AREAS_OPEN, 'the drawer opens from the chip');
+    await page.evaluate(`document.querySelector('.ad-manual').click()`);
+    await page.until(`${mapPath} && document.querySelector('.map-canvas').getBoundingClientRect().height > 100`, 'the form map opens with the area');
+    const outline = await page.evaluate(`(() => { const p = ${mapPath}; return { corners: (p.getAttribute('d').match(/L/g) ?? []).length, rule: p.getAttribute('fill-rule'), width: p.getAttribute('stroke-width') }; })()`);
+    assert.ok(outline.corners > 3, `stepped outline, not a 4-corner box (${outline.corners + 1} corners)`);
+    assert.deepEqual([outline.rule, outline.width], ['evenodd', '2'], 'even-odd fill keeps holes, box stroke width');
+    const note = `(() => { const n = document.querySelector('#aoi-note'); return n.hidden ? null : n.textContent; })()`;
+    const formNote = `${top.name}: boundary from 0.1° squares. These numbers are its bounding box.`;
+    assert.equal(await page.evaluate(note), formNote, 'the Area fields say they hold the bounding box');
+    await page.evaluate(`document.querySelector('.map-draw').getAttribute('aria-pressed') === 'true' || document.querySelector('.map-draw').click()`);
+    assert.equal(await page.evaluate(`document.querySelector('.map-status').textContent`), `${top.name} boundary. Draw a box to replace it.`);
+    const clickAt = (fx, fy) => page.evaluate(`(() => { const c = document.querySelector('.map-canvas'); const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.x + r.width * ${fx}, clientY: r.y + r.height * ${fy} })); })()`);
+    await clickAt(0.4, 0.4);
+    assert.equal(await page.evaluate(`document.querySelector('.map-status').textContent`), 'First corner set. Click the opposite corner.', 'the corners hint after the first click');
+    await clickAt(0.6, 0.6);
+    await page.until(`document.querySelector('.map-status').textContent.startsWith('Area set: ')`, 'a box is drawn');
+    assert.equal(await page.evaluate(`[...document.querySelectorAll('.map-canvas svg path')].map((p) => (p.getAttribute('d').match(/L/g) ?? []).length).join()`), '3', 'the hand-drawn box replaces the outline');
+    assert.equal(await page.evaluate(note), null, 'drawing removes the note');
+    await page.press('Escape');
+    await page.until(`!document.querySelector('.query-bar').classList.contains('sheet-open')`, 'the form closes');
+    // The unapplied box stays as a draft; a new committed range refills the form with the region's box and its note.
+    await page.evaluate(`location.hash = location.hash.replace(/from=\\d{4}-\\d{2}/, 'from=2010-01')`);
+    await page.until(`location.hash.includes('from=2010-01') && ${CALENDAR_READY}`, 'the range changes');
+    await settle(page);
+    await page.click('.area-chip');
+    await page.until(AREAS_OPEN, 'the drawer opens again');
+    await page.evaluate(`document.querySelector('.ad-manual').click()`);
+    await page.until(`document.querySelector('.query-bar').classList.contains('sheet-open')`, 'the form opens');
+    assert.equal(await page.evaluate(note), formNote);
+    await page.evaluate(`(() => { const i = document.querySelector('#aoi-south'); i.value = '-10'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    assert.equal(await page.evaluate(note), null, 'an edit removes the note');
+    await page.press('Escape'); // the map is armed: the first Escape stops drawing
+    await page.press('Escape');
+    await page.until(`!document.querySelector('.query-bar').classList.contains('sheet-open')`, 'the form closes');
 
     await exportAs(page, 'csv');
     let file;

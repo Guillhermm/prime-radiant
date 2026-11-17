@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   boundaryNote, boundaryShort, densityOf, formatDensity, hasRegions, MIN_DENSITY_CELLS, outlineRings, rankRegions,
-  REGION_COPY, regionChipLabel, regionCsvLines, regionRowLabel, regionsIn, regionTitle, regionValueLine, ringsPath,
+  REGION_COPY, regionChipLabel, regionCsvLines, regionRowLabel, regionsIn, regionTitle, regionValueLine, ringsPath, regionFormNote,
 } from './regions.js';
 
 // area_km2 = cells * 100 keeps the arithmetic readable: density = value / cells * 10.
@@ -97,6 +97,24 @@ test('outlineRings: two separate cells are two rings', () => {
   assert.equal(outlineRings(fine({ 900: [[1800, 1800], [1805, 1805]] })).length, 2);
 });
 
+const perimeter = (rings) => rings.reduce((t, ring) => t + ring.reduce((a, p, i) => { const q = ring[(i + 1) % ring.length]; return a + Math.abs(q[0] - p[0]) + Math.abs(q[1] - p[1]); }, 0), 0);
+
+test('outlineRings: no line between neighboring cells, only the outer edge', () => {
+  assert.deepEqual(outlineRings(fine({ 900: [[1800, 1801]] })), [[[0, 0], [0.2, 0], [0.2, 0.1], [0, 0.1]]]);
+  const block = outlineRings(fine({ 900: [[1800, 1802]], 901: [[1800, 1802]], 902: [[1800, 1802]] }));
+  assert.equal(block.length, 1);
+  assert.ok(Math.abs(perimeter(block) - 1.2) < 1e-9, '3x3 block: only its 12 outer edges');
+});
+
+test('outlineRings: cells touching at a corner keep all eight edges', () => {
+  const rings = outlineRings(fine({ 900: [[1800, 1800]], 901: [[1801, 1801]] }));
+  assert.ok(Math.abs(perimeter(rings) - 0.8) < 1e-9);
+});
+
 test('ringsPath maps corners through toXY into closed subpaths', () => {
   assert.equal(ringsPath([[[0, 0], [1, 0], [1, 1]]], ([x, y]) => [x * 10, -y * 10]), 'M0 0L10 0L10 -10Z');
+});
+
+test('regionFormNote says the Area numbers are the region\'s bounding box', () => {
+  assert.equal(regionFormNote('Maranhão'), 'Maranhão: boundary from 0.1° squares. These numbers are its bounding box.');
 });

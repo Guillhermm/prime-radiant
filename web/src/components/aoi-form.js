@@ -49,11 +49,13 @@ export const mount = (container, { bbox = null, maxAreaDeg2 = Infinity, presets 
   const msgs = {};
   const row = h('div', { class: 'aoi-fields' });
   for (const { key, label, hint } of FIELDS) {
-    inputs[key] = h('input', { id: `aoi-${key}`, type: 'text', inputmode: 'decimal', autocomplete: 'off', value: initial[key], 'aria-describedby': `aoi-${key}-msg aoi-bbox-msg` });
+    inputs[key] = h('input', { id: `aoi-${key}`, type: 'text', inputmode: 'decimal', autocomplete: 'off', value: initial[key], 'aria-describedby': `aoi-${key}-msg aoi-bbox-msg aoi-note` });
     msgs[key] = h('p', { class: 'field-msg', id: `aoi-${key}-msg` });
     row.append(h('div', { class: 'field' }, h('label', { for: `aoi-${key}` }, label, h('span', { class: 'hint' }, ` (${hint})`)), inputs[key], msgs[key]));
   }
   const bboxMsg = h('p', { class: 'field-msg', id: 'aoi-bbox-msg' });
+  const note = h('p', { class: 'hint aoi-note', id: 'aoi-note', hidden: true });
+  const setNote = (text) => { note.textContent = text ?? ''; note.hidden = !text; };
 
   const refresh = () => {
     const values = Object.fromEntries(FIELDS.map(({ key }) => [key, inputs[key].value]));
@@ -68,7 +70,7 @@ export const mount = (container, { bbox = null, maxAreaDeg2 = Infinity, presets 
     bboxMsg.textContent = touched ? errors.bbox ?? '' : '';
     onChange({ bbox: parsed, errors, valid: parsed !== null });
   };
-  for (const { key } of FIELDS) inputs[key].addEventListener('input', refresh);
+  for (const { key } of FIELDS) inputs[key].addEventListener('input', () => { setNote(null); refresh(); });
 
   const presetBox = presets.length ? h('div', { class: 'presets' }, h('span', { class: 'label' }, 'Try an example')) : null;
   if (presetBox) mountPresets(presetBox, {
@@ -81,14 +83,18 @@ export const mount = (container, { bbox = null, maxAreaDeg2 = Infinity, presets 
     },
   });
 
-  container.append(...[h('fieldset', { class: 'aoi' }, h('legend', {}, 'Area'), row, bboxMsg), presetBox].filter(Boolean));
+  container.append(...[h('fieldset', { class: 'aoi' }, h('legend', {}, 'Area'), note, row, bboxMsg), presetBox].filter(Boolean));
   refresh();
   return {
+    /** Sets the fields; any note goes, since the numbers it described were replaced. */
     set(b) {
+      setNote(null);
       const v = bboxToInputs(b);
       for (const { key } of FIELDS) inputs[key].value = v[key];
       refresh();
     },
+    /** A line under the Area legend about what the numbers mean (null removes it); the next edit removes it too. */
+    note: setNote,
     focus: () => inputs.south.focus(),
   };
 };

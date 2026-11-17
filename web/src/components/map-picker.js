@@ -24,12 +24,16 @@ export const isTooSmall = (bbox) => bbox[2] - bbox[0] < MIN_SIDE || bbox[3] - bb
 // Leaflet bounds are [[south, west], [north, east]].
 export const bboxToBounds = ([w, s, e, n]) => [[s, w], [n, e]];
 export const boundsToBbox = ([[s, w], [n, e]]) => [w, s, e, n];
+/** Rings of [lon, lat] corners as Leaflet [lat, lng] rings; drawn as one path, the even-odd fill keeps holes open. */
+export const ringsToLatLngs = (rings) => rings.map((ring) => ring.map(([lon, lat]) => [lat, lon]));
 
 const deg = (v, pos, neg) => `${Math.abs(v).toFixed(1)}°${v < 0 ? neg : pos}`;
 /** "Area set: 8.0°S to 12.5°S, 45.0°W to 50.0°W." for [west, south, east, north]: north then south, east then west. */
 export const areaSetText = ([w, s, e, n]) => `Area set: ${deg(n, 'N', 'S')} to ${deg(s, 'N', 'S')}, ${deg(e, 'E', 'W')} to ${deg(w, 'E', 'W')}.`;
 
 export const ARM_TEXT = 'Click two opposite corners.';
+/** The armed hint while a region's outline is shown. */
+export const outlineHint = (name) => `${name || 'Region'} boundary. Draw a box to replace it.`;
 
 const vendorUrl = (name) => new URL(`../../vendor/leaflet/${name}`, import.meta.url).href;
 
@@ -51,20 +55,24 @@ const OSM = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
 /**
- * mount(container, {bbox, onChange, skipTo}). Draw by clicking two opposite corners; Escape
+ * mount(container, {bbox, outline, onChange, skipTo}). `outline` ({rings, name}, rings from
+ * regions.outlineRings) is drawn instead of the box while the area is that region; a box drawn by hand replaces it. Draw by clicking two opposite corners; Escape
  * cancels a half-drawn box. `onChange(bbox)` fires only for user edits, so a form `setBbox`
  * never loops back. Desktop: a toolbar (Draw, Clear, Map) over a collapsible map. Phone: hidden
  * until `openFull()`, then full screen with Done and Cancel (Cancel restores the area from when it
  * opened). show() and openFull() arm Draw.
- * Returns {setBbox(bbox), show(), openFull(), closeFull(), destroy()}.
+ * Returns {setBbox(bbox, outline), show(), openFull(), closeFull(), destroy()}.
  */
-export const mount = (container, { bbox = null, onChange = () => {}, skipTo = '#main-view' } = {}) => {
+export const mount = (container, { bbox = null, outline = null, onChange = () => {}, skipTo = '#main-view' } = {}) => {
   let L = null;
   let map = null;
   let rect = null;
+  let shape = null;
   let first = null;
   let drawing = false;
   let current = bbox;
+  let rings = outline?.rings ?? null;
+  let regionName = outline?.name ?? null;
   let saved = null;
 
   const status = h('p', { class: 'map-status', role: 'status' });
@@ -92,13 +100,18 @@ export const mount = (container, { bbox = null, onChange = () => {}, skipTo = '#
   };
   paintClear();
 
-  const accent = () => getComputedStyle(panel).getPropertyValue('--color-accent').trim();
-  const drawRect = (b) => {
+  // The OSM tiles stay light in both themes, so the overlays use the light accent (--color-map-ink).
+  const accent = () => getComputedStyle(panel).getPropertyValue('--color-map-ink').trim();
+  // `outline` is used only for the committed area; a half-drawn box is always a box.
+  const drawRect = (b, outline = null) => {
     if (!map) return;
-    if (!b) { rect?.remove(); rect = null; return; }
+    const kind = !b ? null : outline ? outline : 'box';
+    if (shape !== kind) { rect?.remove(); rect = null; shape = kind; }
+    if (!b) return;
     const style = { color: accent(), weight: 2, fillOpacity: 0.15, interactive: false };
-    if (rect) rect.setBounds(bboxToBounds(b)).setStyle(style);
-    else rect = L.rectangle(bboxToBounds(b), style).addTo(map);
+    if (rect && outline) rect.setStyle(style);
+    else if (rect) rect.setBounds(bboxToBounds(b)).setStyle(style);
+    else rect = (outline ? L.polygon(ringsToLatLngs(outline), style) : L.rectangle(bboxToBounds(b), style)).addTo(map);
   };
 
   const stopDrawing = () => {
@@ -106,20 +119,22 @@ export const mount = (container, { bbox = null, onChange = () => {}, skipTo = '#
     first = null;
     draw.setAttribute('aria-pressed', 'false');
     canvas.classList.remove('is-drawing');
-    drawRect(current);
+    drawRect(current, rings);
   };
   const arm = () => {
     drawing = true;
     first = null;
     draw.setAttribute('aria-pressed', 'true');
     canvas.classList.add('is-drawing');
-    say(ARM_TEXT);
+    say(rings ? outlineHint(regionName) : ARM_TEXT);
   };
 
   const finish = (b) => {
     stopDrawing();
     if (!b || isTooSmall(b)) { say('That area is too small. Click two corners at least 0.1 degrees apart.'); return; }
     current = b;
+    rings = null;
+    regionName = null;
     drawRect(b);
     paintClear();
     say(areaSetText(b));
@@ -144,6 +159,8 @@ export const mount = (container, { bbox = null, onChange = () => {}, skipTo = '#
     if (!current) return;
     stopDrawing();
     current = null;
+    rings = null;
+    regionName = null;
     drawRect(null);
     paintClear();
     say('Area cleared.');
@@ -178,7 +195,7 @@ export const mount = (container, { bbox = null, onChange = () => {}, skipTo = '#
     L.tileLayer(OSM, { attribution: ATTRIBUTION, maxZoom: 18, noWrap: true }).addTo(map);
     map.on('click', onClick);
     map.on('mousemove', onMove);
-    drawRect(current);
+    drawRect(current, rings);
     fit();
   };
 
@@ -203,8 +220,8 @@ export const mount = (container, { bbox = null, onChange = () => {}, skipTo = '#
     document.body.classList.remove('map-open');
     stopDrawing();
     if (revert) {
-      current = saved;
-      drawRect(current);
+      ({ bbox: current, rings, regionName } = saved);
+      drawRect(current, rings);
       paintClear();
       onChange(current);
     }
@@ -214,10 +231,15 @@ export const mount = (container, { bbox = null, onChange = () => {}, skipTo = '#
   cancel.addEventListener('click', () => closeFull(true));
 
   return {
-    setBbox(b) {
-      if (sameBbox(b, current)) return;
+    setBbox(b, outline = null) {
+      const ring = b ? outline?.rings ?? null : null;
+      const name = ring ? outline.name ?? null : null;
+      if (sameBbox(b, current) && ring === rings && name === regionName) return;
       current = b;
-      drawRect(b);
+      rings = ring;
+      regionName = name;
+      drawRect(b, ring);
+      if (drawing && !first) say(rings ? outlineHint(regionName) : ARM_TEXT);
       paintClear();
       if (b && map) map.fitBounds(bboxToBounds(b), { maxZoom: 8, padding: [16, 16] });
     },
@@ -228,7 +250,7 @@ export const mount = (container, { bbox = null, onChange = () => {}, skipTo = '#
     },
     openFull() {
       opener = document.activeElement;
-      saved = current;
+      saved = { bbox: current, rings, regionName };
       panel.classList.add('is-full');
       document.body.classList.add('map-open');
       setOpen(true);

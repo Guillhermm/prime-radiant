@@ -25,6 +25,8 @@
   --color-border-strong: #5b6388;
   --color-accent: #4da3ff;
   --color-accent-text: #0c0d17;
+  /* Lines drawn on the OSM tiles, which are light in both themes: the light accent, never redefined. */
+  --color-map-ink: #0050d8;
   --color-cta: #4da3ff;
   --color-cta-text: #0c0d17;
   --color-focus: #4da3ff;

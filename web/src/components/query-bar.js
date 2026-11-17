@@ -4,7 +4,7 @@ import { h } from './h.js';
 import { icon } from './icons.js';
 import { bboxText } from './states.js';
 import { trapTab } from './focus-trap.js';
-import { regionChipLabel } from '../regions.js';
+import { regionChipLabel, regionFormNote } from '../regions.js';
 import * as shareMenu from './share-menu.js';
 import * as aoiForm from './aoi-form.js';
 import * as dateRange from './date-range.js';
@@ -75,6 +75,12 @@ export const mount = (container, {
   let aoiCtl = null;
   const nameCtl = nameField.mount(nameBox, { loadPlaces, onPick: (e) => aoiCtl?.set(e.bbox) });
   // The name field shows the committed area's title; with no area it says "Custom area".
+  // While the fields hold a region's box, a note says so (gone once the user edits or draws).
+  const setAoi = (st) => {
+    aoiCtl.set(boxOf(st));
+    const name = st.region && !st.bbox ? regionOf(st.region)?.name : null;
+    if (name && boxOf(st)) aoiCtl.note(regionFormNote(name));
+  };
   const prefillName = (st) => nameCtl.set(boxOf(st) ? titleOf(st) : null, boxOf(st));
   aoiCtl = aoiForm.mount(aoiBox, { bbox: boxOf(s), maxAreaDeg2, presets, onChange: (v) => { aoi = v; sync(); nameCtl.coords(v.bbox); onAoiInput(v); },
     onPreset: (p) => { goTo(presetPatch(p, store.get(), span)); closeSheet(); } });
@@ -181,13 +187,13 @@ export const mount = (container, {
   // Only when the committed values change: a view switch must not wipe an unapplied draft.
   let last = store.get();
   store.subscribe((st) => {
-    if (st.bbox !== last.bbox || st.region !== last.region || st.name !== last.name || st.from !== last.from || st.to !== last.to) { prefillName(st); aoiCtl.set(boxOf(st)); dateCtl.set(st.from, st.to); }
+    if (st.bbox !== last.bbox || st.region !== last.region || st.name !== last.name || st.from !== last.from || st.to !== last.to) { prefillName(st); setAoi(st); dateCtl.set(st.from, st.to); }
     last = st;
     paintSummary(st);
   });
   return {
     /** Repaints the chip and form once a region's name and box are known (overview.json or its mask arrived). */
-    refresh: () => { const st = store.get(); paintSummary(st); if (nameCtl.isPrefilled()) prefillName(st); if (st.region) aoiCtl.set(boxOf(st)); },
+    refresh: () => { const st = store.get(); paintSummary(st); if (nameCtl.isPrefilled()) prefillName(st); if (st.region) setAoi(st); },
     aoi: aoiCtl,
     name: nameCtl,
     dates: dateCtl,

@@ -82,6 +82,9 @@ export const boundaryNote = () => 'Boundary drawn with 0.1° squares (about 11 k
 /** Its first sentence, for the pill on the calendar views. */
 export const boundaryShort = () => 'Boundary drawn with 0.1° squares.';
 
+/** The note under the form's Area fields while they hold a region's box. */
+export const regionFormNote = (name) => `${name}: boundary from 0.1° squares. These numbers are its bounding box.`;
+
 /** "41,230 fire-cell-days in 2025 · 0.1° squares", the selection bar's second line. */
 export const regionValueLine = (r, year) => `${formatCount(r.value)} fire-cell-days in ${year} · 0.1° squares`;
 

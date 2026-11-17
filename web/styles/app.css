@@ -246,6 +246,7 @@ html.query-open:has(.query-form.is-centered) { overflow: hidden; }
 .field .hint { font-weight: 400; }
 .field-msg { color: var(--color-error); font-size: 0.8125rem; }
 .field-msg:empty { display: none; }
+.aoi-note { margin: 0 0 0.75rem; }
 .presets { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-block-start: 0.75rem; }
 .presets .label { inline-size: 100%; font-size: 0.8125rem; color: var(--color-text-muted); }
 .presets .chips { gap: 0.375rem; }

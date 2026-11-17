@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ARM_TEXT, areaSetText, bboxFromCorners, isTooSmall, bboxToBounds, boundsToBbox } from './map-picker.js';
+import { ARM_TEXT, areaSetText, bboxFromCorners, isTooSmall, bboxToBounds, boundsToBbox, ringsToLatLngs, outlineHint } from './map-picker.js';
 
 test('corners in any order give [west, south, east, north]', () => {
   const a = { lat: -15.3, lng: -55 };
@@ -45,4 +45,18 @@ test('the status after a draw reads north to south, then east to west, at one de
   assert.equal(areaSetText([-50, -12.5, -45, -8]), 'Area set: 8.0°S to 12.5°S, 45.0°W to 50.0°W.');
   assert.equal(areaSetText([-1.25, -0.5, 3, 2]), 'Area set: 2.0°N to 0.5°S, 3.0°E to 1.3°W.');
   assert.equal(ARM_TEXT, 'Click two opposite corners.');
+});
+
+test('outline rings swap to [lat, lng] for Leaflet, holes kept as their own rings', () => {
+  const outer = [[0, 0], [0.3, 0], [0.3, 0.3], [0, 0.3]];
+  const hole = [[0.1, 0.1], [0.1, 0.2], [0.2, 0.2], [0.2, 0.1]];
+  assert.deepEqual(ringsToLatLngs([outer, hole]), [
+    [[0, 0], [0, 0.3], [0.3, 0.3], [0.3, 0]],
+    [[0.1, 0.1], [0.2, 0.1], [0.2, 0.2], [0.1, 0.2]],
+  ]);
+});
+
+test('outlineHint names the region shown, with a fallback when its name is not known yet', () => {
+  assert.equal(outlineHint('Maranhão'), 'Maranhão boundary. Draw a box to replace it.');
+  assert.equal(outlineHint(null), 'Region boundary. Draw a box to replace it.');
 });

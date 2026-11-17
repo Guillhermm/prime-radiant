@@ -32,7 +32,7 @@ import * as syntheticBand from './components/synthetic-band.js';
 import { icon } from './components/icons.js';
 import { previewLive } from './preview-stubs.js';
 import { createDataSource, dataSourceConfig } from './data-source.js';
-import { boundaryShort, regionCsvLines, regionTitle } from './regions.js';
+import { boundaryShort, outlineRings, regionCsvLines, regionTitle } from './regions.js';
 import { withRegionLines } from './components/export-menu.js';
 import { preferRegions } from './components/heat-map.js';
 import { liveInput, loadLiveTables, LIVE_REASONS } from './live-data.js';
@@ -330,6 +330,15 @@ export const start = async (root = document.getElementById('app')) => {
     const r = regionOf(s.region);
     return { ...s, bbox: r?.bbox ?? null, name: r?.name ? regionTitle(r) : null };
   };
+  // The committed region's stepped outline, while the form still holds its box; one ring set per region.
+  const outlines = new Map();
+  const outlineFor = (bbox) => {
+    const id = store.get().region;
+    const m = id && masks.get(id);
+    if (!m || !bbox || !mapPicker.sameBbox(m.bbox, bbox)) return null;
+    if (!outlines.has(id)) outlines.set(id, outlineRings(m));
+    return { rings: outlines.get(id), name: regionOf(id)?.name ?? null };
+  };
   const loadMask = async (id) => {
     if (masks.has(id)) return masks.get(id);
     const m = await source.regionMask(id);
@@ -372,7 +381,7 @@ export const start = async (root = document.getElementById('app')) => {
   const map = {};
   const qb = queryBar.mount(slots.query, {
     store, span, goTo, presets, mapSlot: slots.map,
-    onAoiInput: (v) => { if (v.valid) map.ctl?.setBbox(v.bbox); },
+    onAoiInput: (v) => { if (v.valid) map.ctl?.setBbox(v.bbox, outlineFor(v.bbox)); },
     onDrawMap: () => map.ctl?.openFull(),
     onMapToggle: () => (isPhone() ? map.ctl?.openFull() : map.ctl?.show()),
     onAreaChip: (chip) => areas.open(chip),
@@ -380,7 +389,7 @@ export const start = async (root = document.getElementById('app')) => {
     regionOf,
     loadPlaces: () => source.places(),
   });
-  map.ctl = mapPicker.mount(slots.map, { bbox: areaOf(state).bbox, onChange: (b) => qb.aoi.set(b) });
+  map.ctl = mapPicker.mount(slots.map, { bbox: areaOf(state).bbox, outline: outlineFor(areaOf(state).bbox), onChange: (b) => qb.aoi.set(b) });
 
   const drawer = methodDrawer.mount(slots.drawer, {
     trigger: slots.method, manifest, hasRegions: () => Boolean(places.overview?.regions?.length), beforeOpen: () => { map.ctl?.closeFull(); qb.close(); areas.close({ restore: false }); }, themeMount: (el) => themeControl.mount(el),
