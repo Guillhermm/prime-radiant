@@ -25,6 +25,8 @@ const EYEBROWS = {
   sensors: 'Sensors · two records, one series',
   anomalies: 'Anomalies · each month against its own history',
   live: 'Live · this fire season',
+  // The hindcast comes from the real archive even when the calendar runs on synthetic data.
+  hindcast: 'Hindcast · real FIRMS archive, Brazil',
 };
 const sameBbox = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
 
@@ -36,14 +38,14 @@ export const heroModel = ({ view, bbox, name = null, from, to }, { presets = [],
   let subtitle = 'Pick an example area or enter coordinates.';
   if (bbox) subtitle = f && t ? `Fire-cell-days per month, ${f} to ${t}.` : '';
   return {
-    eyebrow: `${EYEBROWS[view] ?? 'Prime Radiant'}${synthetic ? ' · Synthetic data' : ''}`,
+    eyebrow: `${EYEBROWS[view] ?? 'Prime Radiant'}${synthetic && view !== 'hindcast' ? ' · Synthetic data' : ''}`,
     title: bbox ? (name ?? preset?.label ?? 'Custom area') : 'Choose an area',
     subtitle,
   };
 };
 
 // One result group per view; a disabled view's group stays hidden.
-export const GROUP_IDS = ['calendar', 'sensors', 'anomalies', 'live'];
+export const GROUP_IDS = ['calendar', 'sensors', 'anomalies', 'live', 'hindcast'];
 
 // NOTICE and LICENSE live in the repo root and are not deployed (.vercelignore), so they are
 // plain text here, not links.
@@ -67,7 +69,7 @@ export const FOOTER = {
   ],
 };
 
-export const VIEW_ICONS = { home: 'home', calendar: 'calendarView', sensors: 'sensors', anomalies: 'anomalies', live: 'live' };
+export const VIEW_ICONS = { home: 'home', calendar: 'calendarView', sensors: 'sensors', anomalies: 'anomalies', live: 'live', hindcast: 'hindcast' };
 
 const footerEl = (slots) => h('footer', { class: 'site-footer' },
   h('div', { class: 'foot-brand' },
@@ -125,12 +127,13 @@ export const mount = (container, { views, activeView, onView, previewIds = [], s
     sensors: slot('sensors'),
     anomalies: slot('anomalies'),
     live: slot('live'),
+    hindcast: slot('hindcast'),
     detail: slot('detail', 'aside', { class: 'panel-host' }),
     drawer: slot('drawer'),
     areaDrawer: slot('area-drawer'),
     map: slot('map'),
   };
-  const groupSlots = { calendar: [slots.calendar], sensors: [slots.sensors], anomalies: [slots.anomalies], live: [slots.live] };
+  const groupSlots = { calendar: [slots.calendar], sensors: [slots.sensors], anomalies: [slots.anomalies], live: [slots.live], hindcast: [slots.hindcast] };
   const groups = Object.fromEntries(GROUP_IDS.map((id) => [id, h('div', { class: `view-${id}`, 'data-for': id }, groupSlots[id])]));
   const main = h('main', { id: 'main-view', role: 'tabpanel', tabindex: '-1' }, slots.empty, Object.values(groups));
 
@@ -179,6 +182,8 @@ export const mount = (container, { views, activeView, onView, previewIds = [], s
       for (const [id, el] of Object.entries(groups)) el.hidden = !hasArea || view !== id;
       document.title = (synthetic ? 'Synthetic data: ' : '') + viewTitle(views, view);
       document.documentElement.classList.toggle('is-first-run', !hasArea);
+      // The hindcast has no period and no harmonized counts, so the period chip and the MODIS x R notice go.
+      document.documentElement.classList.toggle('is-hindcast', hasArea && view === 'hindcast');
     },
   };
 };

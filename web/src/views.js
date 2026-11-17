@@ -6,6 +6,8 @@ export const VIEWS = [
   { id: 'anomalies', label: 'Anomalies', enabled: true },
   // Live compares NOAA-20 x K over Brazil with the archive band, validated at gate V3 (re-check 2026-11-15).
   { id: 'live', label: 'Live', enabled: true },
+  // Hindcast shows the outlook model's past months against what happened, validated at gate V5.
+  { id: 'hindcast', label: 'Hindcast', enabled: true },
 ];
 
 export const enabledViews = (views = VIEWS) => views.filter((v) => v.enabled);
@@ -17,11 +19,12 @@ export const DEFAULT_VIEW = 'calendar';
 export const PREVIEW_VIEWS = ['live'];
 
 /**
- * Every view is on. `preview` (synthetic data or ?preview=1) still matters to Live: on synthetic
- * data it draws placeholder numbers (preview-stubs.js), tagged Preview, since there is no live
- * record to compare with.
+ * Every view is on, except Hindcast when its data/outlook files did not load (production does not
+ * host them). `preview` (synthetic data or ?preview=1) still matters to Live: on synthetic data it
+ * draws placeholder numbers (preview-stubs.js), tagged Preview, since there is no live record to
+ * compare with.
  */
-export const viewsFor = ({ synthetic, previewParam }) => {
+export const viewsFor = ({ synthetic, previewParam, hindcast = true }) => {
   const preview = Boolean(synthetic || previewParam);
-  return { preview, views: preview ? VIEWS.map((v) => ({ ...v, enabled: true })) : VIEWS };
+  return { preview, views: VIEWS.map((v) => ({ ...v, enabled: v.id === 'hindcast' ? hindcast : preview || v.enabled })) };
 };

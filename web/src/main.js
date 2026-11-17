@@ -25,6 +25,7 @@ import * as radiant from './components/radiant.js';
 import * as dataTable from './components/data-table.js';
 import * as liveView from './components/live-view.js';
 import * as sensorsView from './components/sensors-view.js';
+import * as outlookView from './components/outlook-view.js';
 import { segmented } from './components/segmented.js';
 import * as offlineChip from './components/offline-chip.js';
 import * as syntheticBand from './components/synthetic-band.js';
@@ -32,6 +33,7 @@ import { icon } from './components/icons.js';
 import { previewLive } from './preview-stubs.js';
 import { createDataSource, dataSourceConfig } from './data-source.js';
 import { liveInput, loadLiveTables, LIVE_REASONS } from './live-data.js';
+import { loadOutlook, OUTLOOK_URLS } from './outlook-data.js';
 import { buildResult, csvMeta, isSyntheticManifest, sliceSeries } from './view-data.js';
 import { closeIosHint, isIOS, registerSW, showIosHint } from './pwa.js';
 
@@ -242,6 +244,20 @@ export const MOUNTS = {
     data.subscribe(paint);
     paint(data.get());
   },
+  // The hindcast's files (data/outlook) are loaded at start, since they decide whether its tab exists.
+  hindcast: (el, { store, outlook }) => {
+    let ctl = null;
+    let shown = null;
+    const show = (s) => {
+      if (!s.bbox) return;
+      const area = { bbox: s.bbox, name: s.name };
+      const key = `${s.bbox.join()}|${s.name}`;
+      if (ctl) { if (key !== shown) ctl.setArea(area); shown = key; }
+      else if (s.view === 'hindcast') { ctl = outlookView.mount(el, { data: outlook, area }); shown = key; }
+    };
+    store.subscribe(show);
+    show(store.get());
+  },
 };
 
 // iOS Safari has no beforeinstallprompt. The footer always says how to install; a card says it
@@ -281,12 +297,17 @@ export const start = async (root = document.getElementById('app')) => {
   // One list for the whole app: the hotspots from overview.json join it when they arrive.
   const presets = presetsFor({ fixtures });
   const source = createDataSource(dataSourceConfig({ fixtures }));
+  // Production does not host data/outlook, so the Hindcast tab exists only when its files load.
+  // One small probe first keeps that case to a single 404.
+  const noOutlook = { months: [], track: null };
+  const outlookReady = fetch(OUTLOOK_URLS.report).then((r) => (r.ok ? loadOutlook() : noOutlook)).catch(() => noOutlook);
   let manifestError = null;
   const manifest = await source.manifest().catch((e) => { manifestError = e; return null; });
   const places = { status: manifest ? 'loading' : 'missing', overview: null };
   const overviewReady = manifest ? source.overview() : Promise.resolve(null);
   const synthetic = isSyntheticManifest(manifest);
-  const { views, preview } = viewsFor({ synthetic, previewParam: params.get('preview') === '1' });
+  const outlook = await outlookReady;
+  const { views, preview } = viewsFor({ synthetic, previewParam: params.get('preview') === '1', hindcast: outlook.months.length > 0 });
   const span = manifest ? spanFromManifest(manifest) : null;
   const { state, errors } = parseHash(location.hash, { span, views });
   const store = createStore(state);
@@ -381,7 +402,7 @@ export const start = async (root = document.getElementById('app')) => {
     },
   });
 
-  const ctx = { store, slots, span, data, source, preview, synthetic, views, goTo, grids: [], verdict: null, setTabDot: shell.setTabDot };
+  const ctx = { store, slots, span, data, source, preview, synthetic, views, outlook, goTo, grids: [], verdict: null, setTabDot: shell.setTabDot };
   const grid = () => ctx.grids[0]?.();
   const allGrids = () => ctx.grids.map((g) => g()).filter(Boolean);
   const detail = cellDetail.mount(slots.detail, {
@@ -456,11 +477,14 @@ export const start = async (root = document.getElementById('app')) => {
   const paintState = () => {
     const d = data.get();
     const screen = states.screenState({ hasArea: store.get().bbox !== null, status: d.status, cells: d.result?.cells, outside: d.result?.domain.outside });
-    slots.empty.hidden = screen.kind === null;
+    // The hindcast reads its own files, already loaded: the archive's loading, error and outside states
+    // are not about it, and hiding it while the archive loads made it paint twice.
+    const own = store.get().bbox !== null && store.get().view === 'hindcast';
+    slots.empty.hidden = own || screen.kind === null;
     // Sensors, Anomalies and Live bring their own answer card.
     slots.verdict.hidden = !screen.results || store.get().view !== 'calendar';
     slots.caveat.hidden = store.get().bbox === null;
-    if (!screen.results) shell.groups.forEach((g) => { g.hidden = true; });
+    if (!screen.results) shell.groups.forEach((g) => { g.hidden = !own || g.dataset.for !== 'hindcast'; });
     exportCtl.setDisabled(screen.kind === 'outside' ? states.outsideExport(places.overview?.region?.name) : null);
     const next = screen.kind === 'error' ? states.errorState(d.error, { offline: offline.state().online === false }) : screen.kind && { kind: screen.kind };
     const key = JSON.stringify(next);

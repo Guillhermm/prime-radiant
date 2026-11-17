@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chooseModel, runOutlook, shipRule, buildSamples, loadCells, ENSO_GRID } from '../../pipeline/outlook.js';
 import { addMonths } from '../../core/months.js';
+import { predictGbt } from '../../core/outlook-gbt.js';
 
 // Synthetic 1 deg tile: seasonal fires with a persistent yearly level per cell, S-NPP 2012-01..2024-12,
 // NOAA-20 2018-04..2024-12. Seeded, so the run is reproducible.
@@ -115,6 +116,14 @@ test('model flag: default is logistic unless GBT clearly wins; gbt is determinis
   assert.ok(t.p.length > 0 && t.p.every((p) => p >= 0 && p <= 1) && t.target_month === '2025-01');
   assert.ok(g1.model.compared.logistic.temporal && g1.model.compared.gbt.temporal);
   assert.equal(runOutlook({ dataDir: dir, model: 'logistic', ...split }).model.model, 'logistic');
+  // The saved model must score exactly like the in-memory one: thresholds are data values, rounding flips splits.
+  const saved = JSON.parse(JSON.stringify(g1.model));
+  const { manifest, cells } = loadCells(dir);
+  const { forecast } = buildSamples(cells, manifest.month0, null);
+  for (const f of forecast) {
+    const tile = g1.tiles.get(f.tile);
+    assert.equal(+predictGbt(saved, f.xg).toFixed(3), tile.p[tile.cell.indexOf(f.cell)]);
+  }
   fs.rmSync(dir, { recursive: true });
 });
 
@@ -169,5 +178,31 @@ test('Nino features of a sample come from month t and t-3 only', () => {
   const s2 = buildSamples(cells, '2000-01', table({ '2020-07': 99, '2020-08': -99 })).samples.find((s) => s.T === 246 && s.xe);
   assert.deepEqual(s1.xe.slice(7, 9), [2.45, 2.42]); // t = 2020-06, t-3 = 2020-03
   assert.deepEqual(s1.xe, s2.xe);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('hindcast: latest test month, predictions next to the observed outcome, out of sample; forecast tiles carry the median', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'outlook-'));
+  makeBuild(dir);
+  const out = path.join(dir, 'out');
+  const r = runOutlook({ dataDir: dir, outDir: out, now: '2025-03-05T00:00:00Z', model: 'gbt', trainTo: '2020-12', testFrom: '2022-01', testTo: '2024-12' });
+  const m = JSON.parse(fs.readFileSync(path.join(out, 'hindcast', 'manifest.json'), 'utf8'));
+  const t = JSON.parse(fs.readFileSync(path.join(out, 'hindcast', 'tiles', 'x10y10.json'), 'utf8'));
+  assert.equal(m.target_month, '2024-12');
+  assert.equal(m.based_on_data_to, '2024-11-30');
+  assert.equal(m.trained_to, '2020-12');
+  assert.equal(t.target_month, '2024-12');
+  const n = t.cell.length;
+  for (const k of ['p', 'no_skill', 'observed', 'median', 'value']) assert.equal(t[k].length, n, k);
+  t.cell.forEach((_, i) => assert.equal(t.observed[i], t.value[i] > t.median[i] ? 1 : 0));
+  assert.equal(m.cells, n);
+  assert.equal(m.cells_above_median, t.observed.reduce((a, b) => a + b, 0));
+  assert.ok(m.brier >= 0 && m.brier <= 1);
+  const hi = t.p.map((p, i) => (p >= 0.5 ? t.observed[i] : null)).filter((x) => x !== null);
+  assert.equal(m.p_ge_half_cells, hi.length);
+  assert.equal(m.p_ge_half_above_median, hi.reduce((a, b) => a + b, 0));
+  assert.deepEqual(r.hindcast.manifest, m);
+  const f = JSON.parse(fs.readFileSync(path.join(out, 'tiles', 'x10y10.json'), 'utf8'));
+  assert.equal(f.median.length, f.cell.length);
   fs.rmSync(dir, { recursive: true });
 });

@@ -369,3 +369,7 @@ For a human to eyeball on the FIRMS map (pan to the Pantanal, set the date to 20
 - Retrieved: 2026-11-15. Rows 1949-12 to 2026-10.
 - File header: `YR   MON  TOTAL ClimAdjust ANOM`; the table keeps the `ANOM` column (deg C) as `{"YYYY-MM": anomaly}`. The URL, retrieval date and header are stored in the JSON.
 - Rebuild: `node pipeline/nino34.js --in <downloaded file> --url <url> --retrieved YYYY-MM-DD` (default `--out core/data/nino34.json`).
+
+## Outlook output (`data/outlook`, not committed)
+
+Written by `pipeline/outlook.js`; the fields and their meaning are in `docs/method.md` section 7. `tiles/<id>.json` (forecast: `p`, `no_skill`, `median`) and `hindcast/` (`manifest.json` plus `tiles/<id>.json`: the latest test month's `p` next to `observed`, `median` and `value`, out of sample). Neither is published yet (`pipeline/publish.js` does not copy them).

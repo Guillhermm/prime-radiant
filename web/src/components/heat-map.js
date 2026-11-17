@@ -36,9 +36,9 @@ const mapSvg = (model, world = null, maxPins = Infinity) => {
   const y = (q) => (model.north - q.s - 1) * U;
   const svg = svgEl('svg', { class: 'hm', viewBox: `0 0 ${W} ${H}`, width: box.width, height: box.height, 'aria-hidden': 'true', focusable: 'false' });
   const squares = svgEl('g', { class: 'hm-squares' });
-  for (const q of model.squares) {
-    squares.append(svgEl('rect', { x: x(q) + 0.5, y: y(q) + 0.5, width: U - 1, height: U - 1, rx: 1.8, class: `hm-sq hm-b${q.bin}`, 'data-key': q.key }));
-  }
+  const rects = model.squares.map((q) => svgEl('rect', { x: x(q) + 0.5, y: y(q) + 0.5, width: U - 1, height: U - 1, rx: 1.8, class: `hm-sq hm-b${q.bin}`, 'data-key': q.key }));
+  squares.append(...rects);
+  const recolor = () => model.squares.forEach((q, i) => rects[i].setAttribute('class', `hm-sq hm-b${q.bin}`));
   const ring = (cls, pad, stroke, dash = null) => ({ el: svgEl('rect', { class: cls, hidden: '' }), pad, stroke, dash });
   const rings = {
     sel: [ring('hm-ring hm-sel-in', 1.6, 2.6), ring('hm-ring hm-sel-out', 4.6, 2.2)],
@@ -128,7 +128,7 @@ const mapSvg = (model, world = null, maxPins = Infinity) => {
     return [model.west + pt.x / U, model.north - pt.y / U];
   };
   setView(null);
-  return { svg, place, setArea, setPins, setScale, setView, degAt, unitsWide: () => svg.viewBox.baseVal.width };
+  return { svg, place, recolor, setArea, setPins, setScale, setView, degAt, unitsWide: () => svg.viewBox.baseVal.width };
 };
 
 /**
@@ -139,10 +139,12 @@ const mapSvg = (model, world = null, maxPins = Infinity) => {
  * mountHeatMap(model, overview, {focus, onPick(q), maxPins}) returns {nodes, select(q), reveal(q), setArea(bbox),
  * start(), stop()}: nodes go in the plate in order; select() rings a square as the pick; reveal()
  * moves the focus ring there and zooms to it; start() and stop() bind and release the resize observer.
+ * Another kind of map passes `describe` ({label, readout(q), announce(q)}) for its own words, `zoom: false`
+ * to keep a wide region in one view, and repaints with setBins(binOf) after changing what it shows.
  */
-export const mountHeatMap = (model, overview, { focus = null, onPick = () => {}, maxPins = Infinity } = {}) => {
-  const zoomable = isZoomable(model);
-  const { svg, place, setArea, setPins, setScale, setView, degAt, unitsWide } = mapSvg(model, zoomable ? worldWindow(model) : null, maxPins);
+export const mountHeatMap = (model, overview, { focus = null, onPick = () => {}, maxPins = Infinity, describe = null, zoom = null } = {}) => {
+  const zoomable = zoom ?? isZoomable(model);
+  const { svg, place, recolor, setArea, setPins, setScale, setView, degAt, unitsWide } = mapSvg(model, zoomable ? worldWindow(model) : null, maxPins);
   let announceTimer = 0;
   let resizeObs = null;
   let picked = null;
@@ -151,11 +153,11 @@ export const mountHeatMap = (model, overview, { focus = null, onPick = () => {},
   const readoutRow = h('div', { class: zoomable ? 'hm-bar is-zoomable' : 'hm-bar' }, readout);
   const mapEl = h('div', {
     class: zoomable ? 'hm-map is-zoomable' : 'hm-map', tabindex: '0', role: 'application', 'aria-roledescription': 'map',
-    'aria-label': `Fire map of ${overview.year}. Arrow keys move one square, Shift and an arrow five, Home goes to hotspot 1, Enter picks the square.`,
+    'aria-label': describe?.label ?? `Fire map of ${overview.year}. Arrow keys move one square, Shift and an arrow five, Home goes to hotspot 1, Enter picks the square.`,
   }, svg);
   let focusSq = focus ?? stepSquare(model, null, 'Home');
   const showReadout = (q) => {
-    readout.replaceChildren(...(q ? [swatch(q.bin), h('b', { text: centerLabel(q.bbox) }), ` ${valueLine(q.value, overview)}`] : []));
+    readout.replaceChildren(...(q ? [swatch(q.bin), h('b', { text: centerLabel(q.bbox) }), ` ${describe ? describe.readout(q) : valueLine(q.value, overview)}`] : []));
   };
 
   // Zoom for a map too wide to pick from (the global extent), in levels: the whole map, a country
@@ -206,7 +208,7 @@ export const mountHeatMap = (model, overview, { focus = null, onPick = () => {},
     place('focus', q);
     showReadout(q);
     clearTimeout(announceTimer);
-    announceTimer = setTimeout(() => { live.textContent = squareText(model, q, overview); }, 150);
+    announceTimer = setTimeout(() => { live.textContent = describe ? describe.announce(q) : squareText(model, q, overview); }, 150);
   };
 
   mapEl.addEventListener('keydown', (ev) => {
@@ -244,6 +246,11 @@ export const mountHeatMap = (model, overview, { focus = null, onPick = () => {},
     nodes: [mapEl, readoutRow, live],
     mapEl,
     select: (q) => { picked = q; place('sel', q); showReadout(q); },
+    setBins: (binOf) => {
+      model.squares.forEach((q) => { q.bin = binOf(q); });
+      recolor();
+      showReadout(document.activeElement === mapEl ? focusSq : picked);
+    },
     reveal: (q) => { if (!model.byKey.has(q.key)) return; focusSq = q; place('focus', q); zoomToSquare(q); },
     setArea,
     /** Pins for the squares the list shows (null: the overview's hotspots). */

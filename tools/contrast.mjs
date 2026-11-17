@@ -94,7 +94,8 @@ export const SEPARATION_FLOOR = 10;
 
 const BINS = [0, 1, 2, 3, 4, 5, 6].map((n) => `bin-${n}`);
 const DIV = ['below-5', 'below-4', 'below-3', 'below-2', 'below-1', 'center', 'above-1', 'above-2', 'above-3', 'above-4', 'above-5'].map((n) => `div-${n}`);
-export const RAMPS = { density: BINS, anomaly: DIV };
+const OUTLOOK = ['ol-b2', 'ol-b1', 'ol-0', 'ol-a1', 'ol-a2'];
+export const RAMPS = { density: BINS, anomaly: DIV, outlook: OUTLOOK };
 
 /** Required pairs: [foreground token, background token, minimum ratio, use]. */
 export const REQUIRED = [
@@ -150,6 +151,8 @@ export const INFO = [
   ...DIV.map((d) => [d, 'color-surface', `swatch ${d} vs panel`]),
   ['cell-edge', 'color-surface', 'cell outline on panel'],
   ['nodata-bg', 'color-surface', 'no-data ground vs panel'],
+  ...OUTLOOK.map((o) => [o, 'color-surface', `hindcast swatch ${o} vs panel`]),
+  ['ol-hatch-line', 'ol-hatch-bg', 'hindcast no-skill hatch stripe vs ground'],
 ];
 
 export const evaluate = (theme) => {

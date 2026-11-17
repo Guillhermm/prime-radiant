@@ -54,3 +54,10 @@ test('color vision simulation leaves neutrals alone and distance is symmetric', 
   assert.equal(deltaE('#336699', '#99cc33'), deltaE('#99cc33', '#336699'));
   assert.ok(lightness('#ffffff') > 99 && lightness('#000000') < 1);
 });
+
+test('the hindcast ramp keeps neighbors separable for every deficiency, lighter at both ends, and its hatch reads', () => {
+  const { lightness: l, separation } = evaluate(themes.dark).ramps.outlook;
+  for (const [kind, min] of Object.entries(separation)) assert.ok(min >= SEPARATION_FLOOR, `${kind}: ${min.toFixed(1)}`);
+  assert.ok(l[0] > l[1] && l[1] > l[2] && l[4] > l[3] && l[3] > l[2], 'darkest at the even-chance center');
+  assert.ok(contrast(colorOf(themes.dark, 'ol-hatch-line', '#000000'), colorOf(themes.dark, 'ol-hatch-bg', '#000000')) >= 3);
+});

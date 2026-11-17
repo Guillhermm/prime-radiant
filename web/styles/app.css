@@ -166,6 +166,7 @@ a { color: inherit; text-underline-offset: 0.2em; }
 .is-first-run .context-title, .is-first-run .query-summary, .is-first-run .context .status { display: none; }
 .is-first-run .context { margin: 0; }
 .is-first-run [data-slot="export"] { display: none; }
+.is-hindcast .range-chip, .is-hindcast [data-slot="caveat"] { display: none; }
 .status { flex-basis: 100%; color: var(--color-text-muted); font-size: 0.8125rem; }
 .status:empty { display: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
@@ -818,7 +819,7 @@ html.sheet-open, html.drawer-open { overflow: hidden; }
 .hm-ring { fill: none; pointer-events: none; }
 /* Ring stroke widths are set by the script, scaled with the zoom. */
 .hm-sel-in, .hm-focus-in { stroke: var(--pin-bg); }
-.hm-sel-out { stroke: var(--hm-sel); }
+.hm-sel-out, .hm-area { stroke: var(--hm-sel); }
 .hm-focus-out { stroke: var(--hm-focus); }
 .hm-hover { stroke: var(--plate-text); }
 .hm-map:not(:focus-visible) :is(.hm-focus-in, .hm-focus-out) { display: none; }

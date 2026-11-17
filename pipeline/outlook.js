@@ -180,7 +180,7 @@ export function buildSamples(cells, month0, nino = null) {
         const xg = [...x, neighborAnomaly(nbrs, T - 1)];
         const nn = ninoSeries && ninoAt(ninoSeries, T - 1);
         const xe = nn ? [...xg, nn.nino, nn.lag3, cellLat(c.tile, c.cell)] : null;
-        if (y !== null) samples.push({ tile: c.tile, cell: c.cell, T, x, xg, xe, y, med: medians[T], above: x[0] > 0 ? 1 : 0 });
+        if (y !== null) samples.push({ tile: c.tile, cell: c.cell, T, x, xg, xe, y, value: c.values[T], med: medians[T], above: x[0] > 0 ? 1 : 0 });
         if (T === last + 1) { forecast.push({ tile: c.tile, cell: c.cell, x, xg, xe, med: medians[T] }); if (nn) ninoUsed = { requested: addMonths(month0, T - 1), month: addMonths(month0, nn.usedT), lag3_month: addMonths(month0, nn.usedLag), fallback: nn.fallback }; }
       }
       if (x && c.values[T] !== null && medians[T] === 0) zeroT.push(T);
@@ -316,6 +316,39 @@ export function trainAndValidate(allSamples, zeroT, month0, { trainTo = '2020-12
   };
 }
 
+/**
+ * Out-of-sample predictions of the latest test target month, next to what happened. `fitted` is a
+ * trainAndValidate() result. Cells with a baseline median of 0 have no outcome and are not in it.
+ */
+export function hindcastOf(fitted, month0, { issuedAt = null } = {}) {
+  const { s, p } = fitted.raw.all;
+  if (!s.length) return null;
+  const T = Math.max(...s.map((r) => r.T));
+  const target = addMonths(month0, T);
+  const through = dayStr(dayNum(`${target}-01`) - 1);
+  const byTile = new Map();
+  const n = { cells: 0, no_skill: 0, above: 0, skill: 0, p_ge_half: 0, p_ge_half_above: 0 };
+  let sq = 0, sqSkill = 0;
+  s.forEach((r, i) => {
+    if (r.T !== T) return;
+    if (!byTile.has(r.tile)) byTile.set(r.tile, { target_month: target, based_on_data_to: through, trained_to: fitted.counts.train_to, cell: [], p: [], no_skill: [], observed: [], median: [], value: [] });
+    const t = byTile.get(r.tile);
+    const ns = r.med > NO_SKILL_MEDIAN ? 0 : 1;
+    const q = round(p[i], 3);
+    t.cell.push(r.cell); t.p.push(q); t.no_skill.push(ns); t.observed.push(r.y); t.median.push(round(r.med, 2)); t.value.push(round(r.value, 2));
+    n.cells++; n.no_skill += ns; n.above += r.y; sq += (q - r.y) ** 2;
+    if (!ns) { n.skill++; sqSkill += (q - r.y) ** 2; }
+    if (q >= 0.5) { n.p_ge_half++; n.p_ge_half_above += r.y; }
+  });
+  const manifest = { schema: 1, status: 'experimental', target_month: target, based_on_data_to: through, trained_to: fitted.counts.train_to, issued_at: issuedAt,
+    model: fitted.kind, tiles: [...byTile.keys()].sort(), cells: n.cells, no_skill_cells: n.no_skill, cells_above_median: n.above,
+    share_above_median: round(n.above / n.cells),
+    p_ge_half_cells: n.p_ge_half, p_ge_half_above_median: n.p_ge_half_above, p_ge_half_hit_share: n.p_ge_half ? round(n.p_ge_half_above / n.p_ge_half) : null,
+    brier: round(sq / n.cells), brier_skill_cells: n.skill ? round(sqSkill / n.skill) : null, skill_cells: n.skill,
+    note: 'Out-of-sample: the target month is in the test window, after the training period. Cells with a baseline median of 0 have no outcome and are left out.' };
+  return { manifest, tiles: byTile };
+}
+
 const key = (s) => `${s.tile}:${s.cell}:${s.T}`;
 
 /**
@@ -414,10 +447,10 @@ export function runOutlook({ dataDir, liveDir = null, outDir, modelOut, now = nu
   const model = decision.model === 'gbt-enso'
     ? { method: ENSO_METHOD, ...common, features: FEATURES_ENSO, nino34: ninoUsed, bias: round(v.model.bias, 6), lr: v.model.lr, depth: v.model.depth, rounds: v.model.rounds,
       tuning: roundDeep({ grid: v.model.grid, platt: v.model.platt }), platt: roundDeep(v.model.tuned.platt), validation_log_loss: round(v.model.validation_log_loss, 6),
-      trees: JSON.parse(JSON.stringify(v.model.trees, (k, x) => (typeof x === 'number' ? round(x, 6) : x))) }
+      trees: JSON.parse(JSON.stringify(v.model.trees)) }
     : decision.model === 'gbt'
     ? { method: GBT_METHOD, ...common, features: FEATURES_GBT, bias: round(v.model.bias, 6), lr: v.model.lr, depth: v.model.depth, rounds: v.model.rounds, validation_log_loss: round(v.model.validation_log_loss, 6),
-      trees: JSON.parse(JSON.stringify(v.model.trees, (k, x) => (typeof x === 'number' ? round(x, 6) : x))) }
+      trees: JSON.parse(JSON.stringify(v.model.trees)) }
     : { method: OUTLOOK_METHOD, ...common, features: FEATURES, mean: rounded(v.model.mean), std: rounded(v.model.std), weights: rounded(v.model.weights), bias: round(v.model.bias, 6) };
   const report = { method: model.method, status: 'experimental', dataVersion: manifest.dataVersion, K: round(K, 4),
     test: { from: split.testFrom ?? '2022-01', to: split.testTo ?? '2025-12' }, counts: v.counts,
@@ -432,13 +465,14 @@ export function runOutlook({ dataDir, liveDir = null, outDir, modelOut, now = nu
   const byTile = new Map();
   let sumP = 0, noSkill = 0;
   for (const f of forecast) {
-    if (!byTile.has(f.tile)) byTile.set(f.tile, { ...stamp, cell: [], p: [], no_skill: [] });
+    if (!byTile.has(f.tile)) byTile.set(f.tile, { ...stamp, cell: [], p: [], no_skill: [], median: [] });
     const t = byTile.get(f.tile);
     const p = round(v.score(f), 3);
     const ns = f.med > NO_SKILL_MEDIAN ? 0 : 1;
-    t.cell.push(f.cell); t.p.push(p); t.no_skill.push(ns);
+    t.cell.push(f.cell); t.p.push(p); t.no_skill.push(ns); t.median.push(round(f.med, 2));
     sumP += p; noSkill += ns;
   }
+  const hind = hindcastOf(v, manifest.month0, { issuedAt: issued });
   const outManifest = { schema: 1, status: 'experimental', mode, ...stamp,
     ...(mode === 'hindcast' ? { hindcast_note: `latest complete month is ${complete}; the newest data this output has is ${lastMonth}` } : {}),
     dataVersion: manifest.dataVersion, grid: { res: 1, tile_deg: 10 },
@@ -447,11 +481,17 @@ export function runOutlook({ dataDir, liveDir = null, outDir, modelOut, now = nu
   if (outDir) {
     fs.mkdirSync(path.join(outDir, 'tiles'), { recursive: true });
     for (const [id, t] of byTile) fs.writeFileSync(path.join(outDir, 'tiles', `${id}.json`), `${JSON.stringify(t)}\n`);
+    if (hind) {
+      fs.rmSync(path.join(outDir, 'hindcast'), { recursive: true, force: true });
+      fs.mkdirSync(path.join(outDir, 'hindcast', 'tiles'), { recursive: true });
+      for (const [id, t] of hind.tiles) fs.writeFileSync(path.join(outDir, 'hindcast', 'tiles', `${id}.json`), `${JSON.stringify(t)}\n`);
+      fs.writeFileSync(path.join(outDir, 'hindcast', 'manifest.json'), `${JSON.stringify(hind.manifest, null, 2)}\n`);
+    }
     fs.writeFileSync(path.join(outDir, 'manifest.json'), `${JSON.stringify(outManifest, null, 2)}\n`);
     fs.writeFileSync(path.join(outDir, 'report.json'), `${JSON.stringify({ ...stamp, mode, ...report }, null, 2)}\n`);
   }
   if (modelOut) fs.writeFileSync(modelOut, `${JSON.stringify(model, null, 2)}\n`);
-  return { manifest: outManifest, report, model, tiles: byTile };
+  return { manifest: outManifest, report, model, tiles: byTile, hindcast: hind };
 }
 
 async function main() {

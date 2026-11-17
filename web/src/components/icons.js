@@ -30,6 +30,7 @@ const ICONS = {
   calendarView: [['rect', { x: 3.5, y: 3.5, width: 7, height: 7, rx: 1.5 }], ['rect', { x: 13.5, y: 3.5, width: 7, height: 7, rx: 1.5 }], ['rect', { x: 3.5, y: 13.5, width: 7, height: 7, rx: 1.5 }], ['rect', { x: 13.5, y: 13.5, width: 7, height: 7, rx: 1.5 }]],
   sensors: [['path', { d: 'M3 17l5-6 4 3 4-7 5 5' }]],
   anomalies: [['path', { d: 'M4 12h16M7 12V6M12 12V9M17 12V4M9.5 12v5M14.5 12v7' }]],
+  hindcast: [['path', { d: 'M4 19h16' }], ['rect', { x: 5, y: 11, width: 3, height: 8, rx: 0.5 }], ['rect', { x: 10.5, y: 7, width: 3, height: 12, rx: 0.5 }], ['rect', { x: 16, y: 13, width: 3, height: 6, rx: 0.5 }], ['path', { d: 'M4.5 8.5l6-4 6 5 3.5-2', 'stroke-dasharray': '2 2' }]],
   live: [['circle', { cx: 12, cy: 12, r: 3 }], ['path', { d: 'M6.3 6.3a8 8 0 0 0 0 11.4M17.7 6.3a8 8 0 0 1 0 11.4' }]],
   // A map pin with a square in it: an area on the map.
   pin: [['path', { d: 'M12 2.5a7 7 0 0 1 7 7c0 5-7 12-7 12s-7-7-7-12a7 7 0 0 1 7-7z' }], ['rect', { x: 9.5, y: 7, width: 5, height: 5, rx: 1 }]],

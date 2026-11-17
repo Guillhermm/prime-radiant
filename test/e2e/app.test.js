@@ -42,13 +42,16 @@ let synthFiles;
 before(async () => {
   if (skip) return;
   const site = await loadSite(root, { extra: ['fixtures'] });
-  server = createStaticServer(site);
+  // Neither origin serves the local data/outlook (generated, absent in production), so the Hindcast
+  // tab appears only in the tests that add its files.
+  const serveFile = createStaticServer(site).listeners('request')[0];
+  const noOutlook = (req, res) => (new URL(req.url, 'http://x').pathname.startsWith('/data/outlook/') ? (res.writeHead(404, site.headers), res.end()) : serveFile(req, res));
+  server = createServer(noOutlook);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
   // The same site serving a synthetic data/ built in memory by the mock generator, as production
   // does until real tiles are hosted: Brazil only, 2000-11 to 2019-12, so the band, the Sensors
   // ratios and the preview ranks all have data.
-  const serveFile = server.listeners('request')[0];
   const synth = generate({ last: '2019-12', now: new Date('2026-11-14T00:00:00Z') });
   synthOverview = synth.overview;
   synthPlaces = synth.places;
@@ -61,14 +64,24 @@ before(async () => {
     if (path === '/data/overview.json' && !synthOpts.overview) { res.writeHead(404, site.headers); return res.end(); }
     let body = path === '/data/overview.json' && synthOpts.overviewBody ? synthOpts.overviewBody : files.get(path);
     if (synthOpts.dataVersion && (path === '/data/manifest.json' || path === '/data/global.json')) body = { ...body, dataVersion: synthOpts.dataVersion };
-    if (!body) return serveFile(req, res);
+    if (!body) return noOutlook(req, res);
     if (path.includes('/tiles/') && synthOpts.tileDelay) await wait(synthOpts.tileDelay);
     res.writeHead(200, { ...site.headers, 'content-type': 'application/json' });
     return res.end(JSON.stringify(body));
   });
   await new Promise((r) => synthServer.listen(0, '127.0.0.1', r));
   synthBase = `http://127.0.0.1:${synthServer.address().port}`;
-  browser = await launch(chrome);
+  // The app probes data/outlook/report.json at start; its 404 is the normal case (production has no
+  // outlook files), so it is not counted as a problem.
+  const chromeCtl = await launch(chrome);
+  browser = {
+    ...chromeCtl,
+    newPage: async (opts) => {
+      const page = await chromeCtl.newPage(opts);
+      const raw = page.problems;
+      return Object.defineProperty(page, 'problems', { get: () => raw.filter((p) => !/404 .*\/data\/outlook\/report\.json/.test(p)) });
+    },
+  };
   downloadDir = await mkdtemp(join(tmpdir(), 'pr-dl-'));
 });
 
@@ -1757,4 +1770,114 @@ test('real data, a global live build outside the share region: the running total
     synthOpts.dataVersion = null;
     await page.close();
   }
+});
+
+// A hand-built outlook output over Brazil's 10 deg tiles: every 1 deg square, chances spread over the ramp.
+const outlookFiles = () => {
+  const tiles = [];
+  for (let tx = 10; tx <= 14; tx++) for (let ty = 5; ty <= 9; ty++) tiles.push(`x${tx}y${ty}`);
+  const cell = [...Array(100).keys()];
+  const p = cell.map((c) => Math.round((0.15 + ((c * 37) % 70) / 100) * 1000) / 1000);
+  const noSkill = cell.map((c) => (c % 11 === 0 ? 1 : 0));
+  const median = cell.map((c) => (c % 11 === 0 ? 1 : 5 + (c % 9)));
+  const value = cell.map((c, i) => Math.max(0, median[i] + ((c % 3) - 1) * 4));
+  const files = new Map([
+    ['/data/outlook/hindcast/manifest.json', { target_month: '2025-12', based_on_data_to: '2025-11-30', trained_to: '2020-12', tiles, brier: 0.2192, share_above_median: 0.3474, p_ge_half_cells: 202, p_ge_half_above_median: 110 }],
+    ['/data/outlook/manifest.json', { mode: 'hindcast', target_month: '2026-01', last_observed_month: '2025-12', based_on_data_to: '2025-12-31', tiles, skill: { temporal: { bss_persistence: 0.0604, bss_persistence_ci: [0.0454, 0.0772] } } }],
+    ['/data/outlook/report.json', { test: { from: '2022-01', to: '2025-12' }, counts: { train_to: '2020-12' }, references: { constant: 0.4512 } }],
+  ]);
+  for (const id of tiles) {
+    files.set(`/data/outlook/hindcast/tiles/${id}.json`, { cell, p, no_skill: noSkill, median, observed: value.map((v, i) => (v > median[i] ? 1 : 0)), value });
+    files.set(`/data/outlook/tiles/${id}.json`, { cell, p: p.map((x) => Math.round((1 - x) * 1000) / 1000), no_skill: noSkill, median });
+  }
+  return files;
+};
+
+const HINDCAST_READY = `document.querySelector('.view-hindcast .ol-card .ol-dl') && !document.querySelector('.view-hindcast').hidden`;
+const BANNED_JS = JSON.stringify(['fire risk', 'fire forecast', 'forecast', 'next month', 'prediction', 'equal chances', 'untouched']);
+
+test('Hindcast: December checked with a layer switch, January without one, keys on the map, no banned words, phone and reduced motion', { skip }, async () => {
+  const added = outlookFiles();
+  for (const [k, v] of added) synthFiles.set(k, v);
+  const page = await open(1280, '', synthBase);
+  try {
+    await openExample(page);
+    await settle(page);
+    await page.click('#tab-hindcast');
+    await page.until(HINDCAST_READY, 'hindcast view with its card');
+    assert.match(await page.evaluate(`document.querySelector('.ol-title').textContent`), /^Hindcast for December 2025, checked against what happened/);
+    assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.ol-caveat a')].map((a) => a.href)`), ['https://terrabrasilis.dpi.inpe.br/queimadas/portal/', 'https://gwis.jrc.ec.europa.eu/']);
+    assert.match(await page.evaluate(`document.querySelector('.ol-card').textContent`), /Brier 0\.22 \(0 is perfect\)/);
+    assert.equal(await page.evaluate(`document.querySelector('.context-title .eyebrow').textContent`), 'Hindcast · real FIRMS archive, Brazil', 'real data, no synthetic suffix');
+    assert.equal(await page.evaluate(`document.querySelector('.range-chip').offsetParent === null && document.querySelector('[data-slot="caveat"]').offsetParent === null`), true, 'no period chip, no MODIS x R notice');
+    assert.equal(await page.evaluate(`document.querySelector('.synthetic-band, [data-slot="synthetic"] *')?.offsetParent != null`), true, 'the synthetic banner stays');
+    assert.equal(await page.evaluate(`document.querySelector('.ol-scored').open`), true, 'scores open on desktop');
+    assert.equal(await page.evaluate(`(() => { const p = document.querySelector('.ol-plate'); const s = getComputedStyle(p); const inner = p.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); return Math.abs(document.querySelector('.ol-plate .hm-map').getBoundingClientRect().width - Math.min(inner, 46 * 16)) < 1; })()`), true, 'the map fills the plate up to 46rem');
+
+    await page.click('.ol-layer [data-id="happened"]');
+    await page.until(`document.querySelector('.ol-map-title').textContent.startsWith('What happened')`, 'What happened layer');
+    assert.equal(await page.evaluate(`document.querySelector('.ol-map-sub').textContent`), 'Brazil only · 1° squares · outcome, December 2025');
+    assert.equal(await page.evaluate(`document.querySelectorAll('.ol-plate .hm-bol-a1, .ol-plate .hm-bol-b1, .ol-plate .hm-bol-0').length`), 0, 'two outcome fills only');
+
+    await page.click('.ol-month [data-id="1"]');
+    await page.until(`document.querySelector('.ol-title').textContent.startsWith('Hindcast for January 2026, not checked')`, 'January');
+    assert.equal(await page.evaluate(`document.querySelector('.ol-layer .seg')`), null, 'no layer control for January');
+    assert.match(await page.evaluate(`document.querySelector('.ol-def').textContent`), /so it can be checked once the outcome is in\.$/);
+    assert.match(await page.evaluate(`document.querySelector('.ol-nolayer').textContent`), /^No outcome to compare/);
+    assert.equal(await page.evaluate(`document.querySelectorAll('.ol-plate .hm-bol-0, .ol-plate .hm-bol-a1, .ol-plate .hm-bol-b1').length > 0`), true, 'January shows the chance ramp');
+
+    await page.evaluate(`document.querySelector('.ol-plate .hm-map').focus()`);
+    await page.press('ArrowRight');
+    await page.until(`/%|no skill/.test(document.querySelector('.ol-plate [aria-live]').textContent)`, 'a square is read with its percent');
+    await page.press('Enter');
+    await page.until(`document.querySelector('.ol-card .eyebrow').textContent.length > 0`, 'the pick updates the card');
+
+    const text = await page.evaluate(`document.querySelector('.view-hindcast').textContent.toLowerCase()`);
+    for (const w of JSON.parse(BANNED_JS)) assert.ok(!text.includes(w), `"${w}" on screen`);
+
+    await page.click('.ol-table-box > summary');
+    await page.until(`document.querySelector('.ol-table .data-table tbody tr')`, 'table alternative');
+    assert.deepEqual(page.problems, []);
+  } finally { await page.close(); }
+
+  // A link straight to the tab draws the view once: focus put on the map right away is still there later.
+  const link = await open(1280, '', synthBase);
+  try {
+    await openExample(link);
+    const hash = await link.evaluate(`location.hash.replace(/view=[a-z]+/, 'view=hindcast')`);
+    await link.goto(`${synthBase}/${hash}`);
+    await link.until(`location.hash.includes('view=hindcast') && document.querySelector('.view-hindcast .ol-plate .hm-map')`, 'hindcast from a link');
+    await link.evaluate(`(() => { window.__olView = document.querySelector('.ol-view'); document.querySelector('.ol-plate .hm-map').focus(); })()`);
+    await wait(1500);
+    assert.equal(await link.evaluate(`document.querySelector('.ol-view') === window.__olView && document.activeElement === document.querySelector('.ol-plate .hm-map') && !document.querySelector('.view-hindcast').hidden`), true, 'no second render, focus kept');
+  } finally { await link.close(); }
+
+  const phone = await open(400, '', synthBase);
+  try {
+    await phone.emulateMedia([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+    await openExample(phone);
+    await settle(phone);
+    await phone.evaluate(`document.getElementById('tab-hindcast').click()`);
+    await phone.until(HINDCAST_READY, 'hindcast on phone');
+    assert.equal(await phone.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, 'no horizontal scroll at 400px');
+    assert.equal(await phone.evaluate(`document.querySelector('.ol-card').getBoundingClientRect().top < document.querySelector('.ol-plate').getBoundingClientRect().top`), true, 'card before the map on phone');
+    assert.equal(await phone.evaluate(`getComputedStyle(document.querySelector('.ol-plate .hm-sq')).transitionDuration`), '0s', 'no crossfade under reduced motion');
+    assert.equal(await phone.evaluate(`document.querySelector('.ol-scored').open`), false, 'scores folded on phone');
+    assert.equal(await phone.evaluate(`document.querySelector('.ol-card .ol-verdict')?.offsetParent != null && document.querySelector('.ol-card .ol-bar')?.offsetParent != null`), true, 'verdict and bar stay visible');
+    assert.deepEqual(await phone.evaluate(`[...document.querySelectorAll('.ol-month .seg-opt')].map((b) => [b.innerText.trim(), b.getAttribute('aria-label')])`),
+      [['Dec 2025 · checked', 'December 2025 · checked'], ['Jan 2026 · not checked', 'January 2026 · not checked']]);
+  } finally {
+    await phone.close();
+    for (const k of added.keys()) synthFiles.delete(k);
+  }
+
+  const missing = await open(1280, '', synthBase);
+  try {
+    await openExample(missing);
+    await settle(missing);
+    assert.equal(await missing.evaluate(`document.getElementById('tab-hindcast')`), null, 'no Hindcast tab without its data');
+    await missing.evaluate(`location.hash = location.hash.replace(/view=[a-z]+/, 'view=hindcast')`);
+    await missing.until(`document.querySelector('.status').textContent.includes('disabled view')`, 'a hindcast link is ignored');
+    assert.equal(await missing.evaluate(`document.querySelector('.view-hindcast').hidden && !document.querySelector('.view-hindcast .ol-card')`), true, 'no hindcast without data');
+  } finally { await missing.close(); }
 });

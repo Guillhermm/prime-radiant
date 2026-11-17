@@ -46,6 +46,16 @@
   --shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.05);
   --scrim: rgb(5 6 12 / 0.55);
 
+  /* Hindcast chance ramp, diverging around an even chance: teal leans at or below usual, brown above.
+     It sits on the night plate in both themes, so it is defined once; lighter at both ends. */
+  --ol-b2: #7fd6c6;
+  --ol-b1: #2f8a7e;
+  --ol-0: #4a4f6e;
+  --ol-a1: #a8702a;
+  --ol-a2: #f0c674;
+  --ol-hatch-bg: #1b1d30;
+  --ol-hatch-line: #6b74a0;
+
   /* Viridis resampled from 0.14 to 1.0 so the lowest class stays visible on the deep ground. */
   --bin-0: #6a176e;
   --bin-1: #972766;
@@ -406,6 +416,7 @@
   --plate-muted: #a4adc4;
   --plate-edge: rgb(255 255 255 / 0.08);
   --plate-2: #1d2036;
+  --plate-raised: #2a2d48;
   --plate-line: rgb(255 255 255 / 0.12);
   --plate-line-hover: rgb(255 255 255 / 0.24);
   --hm-0: #2a2d45;

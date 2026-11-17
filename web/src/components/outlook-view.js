@@ -1,0 +1,338 @@
+import { COPY, MONTH_FACTS } from '../outlook-copy.js';
+import { centerLabel, formatCount } from '../places.js';
+import { mount as mountTable, tableModel } from './data-table.js';
+import { h } from './h.js';
+import { mountHeatMap, swatch } from './heat-map.js';
+import { icon, svgEl } from './icons.js';
+import { segmented } from './segmented.js';
+
+/** Whole percent, the number every label and bin uses, so a square never reads 55% and sits in the even bin. */
+export const pctOf = (p) => Math.round(p * 100);
+
+/** Five bins centered on an even chance; 46-54% is the no-lean band (a display choice, gate V5). */
+export const chanceBin = (pct) => (pct < 35 ? 'ol-b2' : pct <= 45 ? 'ol-b1' : pct < 55 ? 'ol-0' : pct < 65 ? 'ol-a1' : 'ol-a2');
+
+/**
+ * What happened next to the lean, descriptive only (gate V5): 'with' or 'against' the lean, 'none'
+ * for no lean, 'close' within 1 fire-cell-day of usual, 'noskill', or 'missing' without an outcome.
+ */
+export const outcomeOf = (sq) => {
+  if (sq.noSkill) return 'noskill';
+  if (typeof sq.observed !== 'boolean') return 'missing';
+  if (Math.abs(sq.value - sq.median) <= 1) return 'close';
+  const pct = pctOf(sq.p);
+  if (pct >= 55) return sq.observed ? 'with' : 'against';
+  if (pct <= 45) return sq.observed ? 'against' : 'with';
+  return 'none';
+};
+
+/** Fill of a square for a month and layer; 'none' when the month has no value for it. */
+export const binOf = (month, layer, key) => {
+  const sq = month?.squares.get(key);
+  if (!sq) return 'none';
+  if (sq.noSkill) return 'ol-ns';
+  if (layer === 'happened' && month.checked) return typeof sq.observed === 'boolean' ? (sq.observed ? 'ol-a2' : 'ol-b2') : 'none';
+  return chanceBin(pctOf(sq.p));
+};
+
+const cellBbox = (w, s) => [w, s, w + 1, s + 1];
+
+/** One map for every month: the union of their squares, so geometry, zoom and selection never move. */
+export const outlookMap = (months) => {
+  const all = new Map();
+  for (const m of months) for (const q of m.squares.values()) if (!all.has(q.key)) all.set(q.key, { key: q.key, w: q.w, s: q.s, bbox: cellBbox(q.w, q.s), bin: 'none' });
+  const squares = [...all.values()].sort((a, b) => b.s - a.s || a.w - b.w);
+  if (!squares.length) return null;
+  return {
+    west: Math.min(...squares.map((q) => q.w)), east: Math.max(...squares.map((q) => q.w)) + 1,
+    south: Math.min(...squares.map((q) => q.s)), north: Math.max(...squares.map((q) => q.s)) + 1,
+    squares, ranks: new Map(), byKey: new Map(squares.map((q) => [q.key, q])),
+  };
+};
+
+const overlaps = ([w, s, e, n], q) => q.w < e && q.w + 1 > w && q.s < n && q.s + 1 > s;
+
+/** Squares of the map under an area, nearest the area's center first. */
+export const areaSquares = (model, bbox) => {
+  if (!model || !bbox) return [];
+  const cx = (bbox[0] + bbox[2]) / 2;
+  const cy = (bbox[1] + bbox[3]) / 2;
+  const d = (q) => (q.w + 0.5 - cx) ** 2 + (q.s + 0.5 - cy) ** 2;
+  return model.squares.filter((q) => overlaps(bbox, q)).sort((a, b) => d(a) - d(b));
+};
+
+/** Counts over an area's squares, for the Area line. */
+export const areaSummary = (month, keys) => {
+  const sqs = keys.map((k) => month.squares.get(k)).filter(Boolean);
+  const skill = sqs.filter((q) => !q.noSkill);
+  if (!month.checked) return { skill: skill.length, above: skill.filter((q) => pctOf(q.p) >= 55).length };
+  const out = skill.map(outcomeOf);
+  const n = (k) => out.filter((o) => o === k).length;
+  return { withLean: n('with'), called: n('with') + n('against'), close: n('close'), noLean: n('none') };
+};
+
+const outsideRegion = (model, bbox) => bbox[2] <= model.west || bbox[0] >= model.east || bbox[3] <= model.south || bbox[1] >= model.north;
+
+/**
+ * The card's texts for one month. `picked` is a square key chosen on the map (it wins over the
+ * area's own square); `area` is {bbox, name}. Returns plain data, rendered by cardEl.
+ */
+export const cardModel = (month, model, { area = null, picked = null, track = null } = {}) => {
+  const keys = areaSquares(model, area?.bbox).map((q) => q.key);
+  const key = picked ?? keys.find((k) => month.squares.has(k)) ?? keys[0] ?? null;
+  const base = {
+    dl: [[COPY.issuedLabel, COPY.issued(month)], [COPY.modelLabel, COPY.model(month)]],
+    scored: track ? [[COPY.trackLabel, COPY.track(track)]] : [],
+  };
+  if (!key) {
+    const outside = area?.bbox && model && outsideRegion(model, area.bbox);
+    return { ...base, eyebrow: COPY.eyebrowArea(null, area?.name), message: outside ? COPY.outside : COPY.noSquares, rows: [] };
+  }
+  const q = model.byKey.get(key);
+  const center = centerLabel(q.bbox);
+  const eyebrow = picked && !keys.includes(picked) ? COPY.eyebrowSquare(center) : COPY.eyebrowArea(center, area?.name);
+  const sq = month.squares.get(key);
+  const caveat = MONTH_FACTS[month.target]?.caveat ?? null;
+  if (!sq) return { ...base, eyebrow, message: COPY.notInMonth(month), rows: [], caveat };
+
+  const pct = pctOf(sq.p);
+  const rows = [{
+    label: COPY.rowHindcast, bin: binOf(month, 'hindcast', key),
+    value: sq.noSkill ? COPY.noSkillValue : `${pct}%`, note: sq.noSkill ? null : COPY.lean(pct, month.checked),
+  }];
+  let verdict = null;
+  let note = null;
+  if (month.checked) {
+    const o = outcomeOf(sq);
+    if (o === 'missing') verdict = COPY.noOutcomeSquare;
+    else if (o === 'noskill') verdict = COPY.noSkillChecked(formatCount(sq.value), formatCount(sq.median));
+    else {
+      rows.push({ label: COPY.rowHappened, bin: binOf(month, 'happened', key), value: COPY.happenedValue(formatCount(sq.value)), note: COPY.happenedNote(sq.observed, formatCount(sq.median)) });
+      verdict = COPY.outcome[o];
+      note = o === 'with' || o === 'against' ? COPY.outcomeNote : null;
+    }
+  } else if (sq.noSkill) verdict = COPY.noSkillUnchecked;
+
+  const summary = areaSummary(month, keys);
+  const several = keys.filter((k) => month.squares.has(k)).length > 1;
+  const areaLine = several ? (month.checked ? (summary.called + summary.close + summary.noLean ? COPY.areaChecked(summary) : null) : (summary.skill ? COPY.areaUnchecked(summary) : null)) : null;
+  const score = month.checked ? [COPY.brier(month), COPY.aggregate(month), COPY.baseRate(month)].filter(Boolean) : null;
+  return {
+    eyebrow, rows, verdict, note, caveat,
+    bar: sq.noSkill ? null : pct,
+    notChecked: month.checked ? null : COPY.notChecked(month),
+    dl: [areaLine ? [COPY.areaLabel, areaLine] : null, ...base.dl].filter(Boolean),
+    scored: [score ? [COPY.monthScore, score] : null, ...base.scored].filter(Boolean),
+  };
+};
+
+/** Screen reader line for a square: the layer on screen first, then the other one in a checked month. */
+export const squareLine = (month, layer, q) => {
+  const sq = month.squares.get(q.key);
+  const where = centerLabel(q.bbox);
+  if (!sq) return `${where}: ${COPY.notInMonth(month)}`;
+  const chance = sq.noSkill ? COPY.noSkillKey : `hindcast ${pctOf(sq.p)}%, ${COPY.lean(pctOf(sq.p), month.checked)}`;
+  if (!month.checked) return `${where}: ${chance}.`;
+  const happened = typeof sq.observed === 'boolean'
+    ? `happened: ${sq.observed ? COPY.aboveKey : COPY.belowKey}, ${COPY.happenedValue(formatCount(sq.value))}`
+    : COPY.noOutcomeKey;
+  return layer === 'happened' ? `${where}: ${happened}; ${chance}.` : `${where}: ${chance}; ${happened}.`;
+};
+
+/** The table alternative: every square of the month, by chance, no-skill rows last. */
+export const outlookTable = (month) => {
+  const sqs = [...month.squares.values()].sort((a, b) => Number(a.noSkill) - Number(b.noSkill) || b.p - a.p || b.s - a.s || a.w - b.w);
+  return tableModel({
+    caption: COPY.tableCaption(month),
+    corner: COPY.tableCorner,
+    columns: COPY.tableColumns(month.checked),
+    rows: sqs.map((q) => {
+      const cells = [q.noSkill ? COPY.noSkillValue : `${pctOf(q.p)}%`, formatCount(q.median)];
+      if (month.checked) {
+        const has = typeof q.observed === 'boolean';
+        cells.push(has ? formatCount(q.value) : COPY.tableOutcome.missing, has ? (q.observed ? COPY.yes : COPY.no) : COPY.tableOutcome.missing, COPY.tableOutcome[outcomeOf(q)]);
+      }
+      return { header: centerLabel(cellBbox(q.w, q.s)), cells };
+    }),
+  });
+};
+
+const legendEl = (month, layer) => {
+  const item = (bin, label) => h('li', {}, swatch(bin), label);
+  if (layer === 'happened') {
+    return [h('ul', { class: 'hm-legend ol-legend' }, item('ol-a2', COPY.aboveKey), item('ol-b2', COPY.belowKey), item('ol-ns', COPY.noSkillKey)),
+      COPY.legendUsual(month) ? h('p', { class: 'ol-legend-note', text: COPY.legendUsual(month) }) : null];
+  }
+  return [h('ul', { class: 'hm-legend ol-legend' }, ['ol-b2', 'ol-b1', 'ol-0', 'ol-a1', 'ol-a2'].map((b, i) => item(b, COPY.bins[i])), item('ol-ns', COPY.noSkillKey)),
+    h('p', { class: 'ol-legend-note', text: COPY.legendHindcast })];
+};
+
+const dlEl = (rows) => h('dl', { class: 'ol-dl' }, rows.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', {}, (Array.isArray(v) ? v : [v]).map((t) => h('p', { text: t })))]));
+
+/** The score rows fold away on phone, where they would push the map a screen down; open elsewhere. */
+const scoredOpen = () => !globalThis.matchMedia?.('(max-width: 40rem)').matches;
+
+const cardEl = (c, { open = scoredOpen() } = {}) => {
+  const nodes = [h('p', { class: 'eyebrow', text: c.eyebrow })];
+  if (c.message) nodes.push(h('p', { class: 'ol-msg', text: c.message }));
+  if (c.rows.length) {
+    nodes.push(h('div', { class: 'ol-rows' }, c.rows.map((r) => h('div', { class: 'ol-row' },
+      h('span', { class: 'ol-row-k', text: r.label }), swatch(r.bin),
+      h('span', { class: 'ol-row-v' }, h('b', { text: r.value }), r.note ? h('span', { text: r.note }) : null)))));
+  }
+  if (c.verdict) nodes.push(h('p', { class: 'ol-verdict', text: c.verdict }));
+  if (c.note) nodes.push(h('p', { class: 'hint', text: c.note }));
+  if (typeof c.bar === 'number') {
+    const tick = h('span', { class: 'ol-bar-at' });
+    tick.style.setProperty('--at', String(c.bar / 100));
+    nodes.push(h('div', { class: 'ol-bar-box', 'aria-hidden': 'true' }, h('div', { class: 'ol-bar' }, tick),
+      h('div', { class: 'ol-ticks' }, h('span', { text: COPY.barStart }), h('span', { text: COPY.barMid }), h('span', { text: COPY.barEnd }))));
+  }
+  if (c.notChecked) nodes.push(h('p', { class: 'hint', text: c.notChecked }));
+  if (c.caveat) nodes.push(h('p', { class: 'ol-month-caveat', text: c.caveat }));
+  nodes.push(dlEl(c.dl));
+  if (c.scored.length) nodes.push(h('details', { class: 'disclosure ol-scored', open }, h('summary', {}, h('span', { text: COPY.scored }), icon('chevron', 'disclosure-chevron')), dlEl(c.scored)));
+  return nodes;
+};
+
+const tag = (text, cls) => h('span', { class: `tag ${cls}`, text });
+
+/**
+ * mount(container, {data | load(), area}). `data` is {months, track} (outlook-data.js) already loaded,
+ * drawn at once with no skeleton; otherwise load() resolves to it. area is {bbox, name} of the area
+ * the app has open. Returns {setArea(area), destroy()}.
+ */
+export const mount = (container, { data: given = null, load = async () => given, area = null }) => {
+  let data = given;
+  let model = null;
+  let map = null;
+  let monthIdx = 0;
+  let layer = 'hindcast';
+  let picked = null;
+  let current = area;
+  const root = h('section', { class: 'ol-view', 'aria-labelledby': 'ol-title' });
+  container.replaceChildren(root);
+
+  const loading = () => {
+    root.setAttribute('aria-busy', 'true');
+    root.replaceChildren(h('p', { class: 'sr-only', role: 'status', text: COPY.loading }),
+      h('div', { class: 'ol-body' }, h('div', { class: 'card ol-card ol-sk' }, h('span', {}), h('span', {}), h('span', {}), h('span', {})),
+        h('div', { class: 'plate ol-plate ol-sk-plate' })));
+  };
+  const failed = () => {
+    root.removeAttribute('aria-busy');
+    root.replaceChildren(h('div', { class: 'state state-box-error card', role: 'alert' },
+      h('p', { class: 'state-line state-error', id: 'ol-title', text: COPY.error }), h('p', { class: 'hint', text: COPY.errorHint }),
+      h('button', { type: 'button', class: 'btn btn-primary state-action', text: COPY.retry, onclick: () => start() })));
+  };
+
+  const month = () => data.months[monthIdx];
+  const titleText = h('span');
+  const def = h('p', { class: 'ol-def' });
+  const caveatText = h('span');
+  const card = h('section', { class: 'card ol-card', 'aria-label': 'Your area' });
+  const layerHost = h('div', { class: 'ol-layer' });
+  const mapTitle = h('h3', { class: 'ol-map-title' });
+  const mapSub = h('p', { class: 'ol-map-sub' });
+  const legendHost = h('div', { class: 'ol-legend-host' });
+  const tableHost = h('div', { class: 'ol-table' });
+  const details = h('details', { class: 'card disclosure ol-table-box' }, h('summary', {}, h('span', { text: COPY.tableToggle }), icon('chevron', 'disclosure-chevron')), tableHost);
+  details.addEventListener('toggle', () => { if (details.open) mountTable(tableHost, { model: outlookTable(month()) }); });
+  let layerSeg = null;
+
+  // The fold keeps whatever the reader chose while the card repaints for a pick or a month.
+  let scoredState = null;
+  const paintCard = () => {
+    const was = card.querySelector('.ol-scored');
+    if (was) scoredState = was.open;
+    card.replaceChildren(...cardEl(cardModel(month(), model, { area: current, picked, track: data.track }), scoredState === null ? {} : { open: scoredState }));
+  };
+  const paintMap = () => {
+    const m = month();
+    const shown = m.checked ? layer : 'hindcast';
+    map.setBins((q) => binOf(m, shown, q.key));
+    mapTitle.textContent = COPY.mapTitle(m, shown);
+    mapSub.textContent = COPY.mapSub(m, shown);
+    legendHost.replaceChildren(...legendEl(m, shown));
+  };
+  const paintMonth = () => {
+    const m = month();
+    titleText.textContent = COPY.title(m);
+    def.textContent = COPY.definition(m);
+    caveatText.textContent = COPY.caveat(m);
+    layerHost.replaceChildren(m.checked ? layerSeg.el : h('p', { class: 'ol-nolayer', text: COPY.noOutcome(m) }));
+    if (details.open) mountTable(tableHost, { model: outlookTable(m) });
+    paintMap();
+    paintCard();
+  };
+  const placeArea = () => {
+    const keys = areaSquares(model, current?.bbox);
+    map.setArea(keys.length > 1 ? current.bbox : null);
+    map.select(model.byKey.get(picked ?? keys[0]?.key) ?? null);
+  };
+
+  const build = () => {
+    root.removeAttribute('aria-busy');
+    model = outlookMap(data.months);
+    const describe = { label: COPY.mapLabel, readout: (q) => squareLine(month(), month().checked ? layer : 'hindcast', q).replace(/^[^:]+: /, ''), announce: (q) => squareLine(month(), month().checked ? layer : 'hindcast', q) };
+    const first = areaSquares(model, current?.bbox)[0] ?? null;
+    map = mountHeatMap(model, {}, {
+      focus: first, describe, zoom: false,
+      onPick: (q) => { picked = q.key; map.select(q); paintCard(); },
+    });
+    const hatch = svgEl('pattern', { id: 'ol-hatch', width: 3, height: 3, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
+    hatch.append(svgEl('rect', { width: 3, height: 3, class: 'ol-hatch-bg' }), svgEl('rect', { width: 1.2, height: 3, class: 'ol-hatch-line' }));
+    const defs = svgEl('defs');
+    defs.append(hatch);
+    map.mapEl.querySelector('svg').prepend(defs);
+
+    const monthSeg = data.months.length > 1
+      ? segmented(COPY.monthControl, data.months.map((m, i) => ({
+        id: String(i), on: i === monthIdx, aria: COPY.monthOption(m),
+        label: [h('span', { class: 'seg-long', text: COPY.monthOption(m) }), h('span', { class: 'seg-short', text: COPY.monthOptionShort(m) })],
+      })), (id) => { monthIdx = Number(id); paintMonth(); })
+      : null;
+    layerSeg = segmented(COPY.layerControl, [{ id: 'hindcast', label: COPY.layerHindcast, on: true }, { id: 'happened', label: COPY.layerHappened, on: false }], (id) => { layer = id; paintMap(); });
+    const caveat = h('aside', { class: 'ol-caveat', 'aria-label': 'About this hindcast' },
+      h('b', { text: `${COPY.caveatLead} ` }), caveatText,
+      h('a', { href: COPY.linkInpe.href, rel: 'noopener noreferrer', target: '_blank', text: COPY.linkInpe.text }), ' or ',
+      h('a', { href: COPY.linkGwis.href, rel: 'noopener noreferrer', target: '_blank', text: COPY.linkGwis.text }), '.');
+    root.replaceChildren(
+      h('header', { class: 'ol-head' },
+        h('h2', { id: 'ol-title', class: 'ol-title' }, titleText, ' ', tag(COPY.tagExperimental, 'tag-exp'), ' ', tag(COPY.tagHindcast, 'tag-hc')),
+        def, monthSeg ? h('div', { class: 'ol-month' }, monthSeg.el) : null),
+      caveat,
+      h('div', { class: 'ol-body' }, card,
+        h('section', { class: 'plate ol-plate', 'aria-labelledby': 'ol-map-title' }, layerHost,
+          h('div', { class: 'ol-map-head' }, mapTitle, mapSub), ...map.nodes, legendHost)),
+      details);
+    mapTitle.id = 'ol-map-title';
+    paintMonth();
+    placeArea();
+    map.start();
+  };
+
+  const start = async () => {
+    if (data?.months?.length) { build(); return; }
+    loading();
+    try {
+      data = await load();
+    } catch {
+      data = null;
+    }
+    if (!data?.months?.length) { failed(); return; }
+    build();
+  };
+  start();
+
+  return {
+    setArea(next) {
+      current = next;
+      picked = null;
+      if (!map) return;
+      placeArea();
+      paintCard();
+    },
+    destroy() { map?.stop(); container.replaceChildren(); },
+  };
+};
