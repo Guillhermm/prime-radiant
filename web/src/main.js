@@ -257,7 +257,7 @@ export const MOUNTS = {
       const area = { bbox: s.bbox, name: s.name };
       const key = `${s.bbox.join()}|${s.name}`;
       if (ctl) { if (key !== shown) ctl.setArea(area); shown = key; }
-      else if (s.view === 'hindcast') { ctl = outlookView.mount(el, { data: outlook, area }); shown = key; }
+      else if (s.view === 'hindcast') { ctl = outlookView.mount(el, { data: outlook, load: () => loadOutlook(), area }); shown = key; }
     };
     store.subscribe(show);
     show(store.get());

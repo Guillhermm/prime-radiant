@@ -100,7 +100,7 @@ Status: live. `pipeline/publish.js` and the publish workflow are unit tested wit
 ## Monthly outlook (planned: workflow not active until the next push)
 
 - `.github/workflows/outlook.yml` (monthly cron on the 3rd, and `workflow_dispatch`) downloads the published archive build (`manifest.json` and `tiles/1/`) and the published live data, runs `node pipeline/outlook.js`, and publishes only when the manifest's `mode` is `forecast`; a `hindcast` is logged and skipped. It is committed but has not run: workflows start once the commit is pushed, and nothing is pushed until judging ends. Not verified: the download step and a first scheduled run.
-- `node pipeline/publish.js --outlook --in <dir> [--dry-run]` uploads `manifest.json`, `report.json`, `tiles/` and `hindcast/` to `outlook/` in the bucket (the layout the app reads as `data/outlook/`, `max-age=300`), writes the manifest last after listing the files back, and removes keys of the previous outlook that are gone. It refuses any mode but `forecast`. The app does not fetch `/data/outlook/` from production yet, so the Hindcast tab stays local-only until that is wired.
+- `node pipeline/publish.js --outlook --in <dir> [--dry-run]` uploads `manifest.json`, `report.json`, `tiles/` and `hindcast/` to `outlook/` in the bucket (the layout the app reads as `data/outlook/`, `max-age=300`), writes the manifest last after listing the files back, and removes keys of the previous outlook that are gone. It refuses any mode but `forecast`. The app does not fetch `/data/outlook/` from production yet, so the Outlook tab stays local-only until that is wired.
 
 ## Local refresh (launchd)
 

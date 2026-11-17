@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { PREVIEW_VIEWS, VIEWS, enabledViews, isEnabledView, viewsFor } from './views.js';
 
 test('lists all five views in order', () => {
-  assert.deepEqual(VIEWS.map((v) => v.id), ['calendar', 'sensors', 'anomalies', 'live', 'hindcast']);
+  assert.deepEqual(VIEWS.map((v) => v.id), ['calendar', 'sensors', 'anomalies', 'hindcast', 'live']);
 });
 
 test('every view is enabled: anomalies passed gate V2, live gate V3, hindcast gate V5', () => {
-  assert.deepEqual(enabledViews().map((v) => v.id), ['calendar', 'sensors', 'anomalies', 'live', 'hindcast']);
+  assert.deepEqual(enabledViews().map((v) => v.id), ['calendar', 'sensors', 'anomalies', 'hindcast', 'live']);
 });
 
 test('isEnabledView rejects disabled and unknown ids', () => {
@@ -22,7 +22,7 @@ test('preview is set by synthetic data or ?preview=1 only', () => {
   assert.equal(viewsFor({ synthetic: false, previewParam: true }).preview, true);
   const real = viewsFor({ synthetic: false, previewParam: false });
   assert.equal(real.preview, false);
-  assert.deepEqual(ids(real), ['calendar', 'sensors', 'anomalies', 'live', 'hindcast']);
+  assert.deepEqual(ids(real), ['calendar', 'sensors', 'anomalies', 'hindcast', 'live']);
 });
 
 test('Hindcast has a tab only when its data loaded, preview or not', () => {

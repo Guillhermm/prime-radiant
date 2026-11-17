@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { validateManifest, validateTile, validateSeries, validateCalendarCell, validateRegionMask, validateOverview } from './schema.js';
+import { validateManifest, validateTile, validateSeries, validateCalendarCell, validateRegionMask, validateOverview, validateOutlookManifest } from './schema.js';
 
 const manifest = JSON.parse(readFileSync(new URL('../fixtures/manifest.json', import.meta.url), 'utf8'));
 const codes = (errs) => errs.map((e) => e.code);
@@ -164,4 +164,21 @@ test('overview regions: ranked, unique, each with id, value and cells', () => {
   assert.deepEqual(codes(validateOverview(overview([reg({ value: 1 }), reg({ id: 'BR-PA', value: 2 })]))), ['REGIONS_NOT_RANKED']);
   assert.deepEqual(codes(validateOverview(overview([reg(), reg()]))), ['DUPLICATE_REGION']);
   assert.deepEqual(codes(validateOverview({ ...overview([]), regions: {} })), ['BAD_FIELD']);
+});
+
+test('manifest: nrt_months is optional and must be YYYY-MM arrays per sensor', () => {
+  const ok = { modis: ['2026-09'], viirs: [], noaa20: [] };
+  assert.deepEqual(validateManifest({ ...manifest, nrt_months: ok }), []);
+  assert.deepEqual(codes(validateManifest({ ...manifest, nrt_months: { ...ok, viirs: ['2026-13'] } })), ['BAD_NRT_MONTHS']);
+  assert.deepEqual(codes(validateManifest({ ...manifest, nrt_months: { modis: [] } })), ['BAD_NRT_MONTHS', 'BAD_NRT_MONTHS']);
+});
+
+test('outlook manifest: median_years and nrt_months', () => {
+  assert.deepEqual(validateOutlookManifest({ median_years: [2012, 2025], nrt_months: ['2026-08', '2026-10'] }), []);
+  assert.deepEqual(validateOutlookManifest({ median_years: [2012, 2025], nrt_months: null }), []);
+  assert.deepEqual(validateOutlookManifest({ median_years: [2012, 2024] }, { hindcast: true }), []);
+  assert.deepEqual(codes(validateOutlookManifest({ nrt_months: null })), ['BAD_MEDIAN_YEARS']);
+  assert.deepEqual(codes(validateOutlookManifest({ median_years: [2025, 2012], nrt_months: null })), ['BAD_MEDIAN_YEARS']);
+  assert.deepEqual(codes(validateOutlookManifest({ median_years: [2012, 2025] })), ['BAD_NRT_MONTHS']);
+  assert.deepEqual(codes(validateOutlookManifest({ median_years: [2012, 2025], nrt_months: ['2026-10', '2026-08'] })), ['BAD_NRT_MONTHS']);
 });

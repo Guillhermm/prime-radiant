@@ -1783,8 +1783,8 @@ const outlookFiles = () => {
   const median = cell.map((c) => (c % 11 === 0 ? 1 : 5 + (c % 9)));
   const value = cell.map((c, i) => Math.max(0, median[i] + ((c % 3) - 1) * 4));
   const files = new Map([
-    ['/data/outlook/hindcast/manifest.json', { target_month: '2025-12', based_on_data_to: '2025-11-30', trained_to: '2020-12', tiles, brier: 0.2192, share_above_median: 0.3474, p_ge_half_cells: 202, p_ge_half_above_median: 110 }],
-    ['/data/outlook/manifest.json', { mode: 'hindcast', target_month: '2026-01', last_observed_month: '2025-12', based_on_data_to: '2025-12-31', tiles, skill: { temporal: { bss_persistence: 0.0604, bss_persistence_ci: [0.0454, 0.0772] } } }],
+    ['/data/outlook/hindcast/manifest.json', { target_month: '2025-12', based_on_data_to: '2025-11-30', trained_to: '2020-12', median_years: [2012, 2024], tiles, brier: 0.2192, share_above_median: 0.3474, p_ge_half_cells: 202, p_ge_half_above_median: 110 }],
+    ['/data/outlook/manifest.json', { mode: 'forecast', target_month: '2026-11', last_observed_month: '2026-10', based_on_data_to: '2026-10-31', issued_at: '2026-11-17T05:03:44.959Z', median_years: [2012, 2025], nrt_months: ['2026-08', '2026-10'], tiles, skill: { temporal: { bss_persistence: 0.0604, bss_persistence_ci: [0.0454, 0.0772] } } }],
     ['/data/outlook/report.json', { test: { from: '2022-01', to: '2025-12' }, counts: { train_to: '2020-12' }, references: { constant: 0.4512 } }],
   ]);
   for (const id of tiles) {
@@ -1794,10 +1794,10 @@ const outlookFiles = () => {
   return files;
 };
 
-const HINDCAST_READY = `document.querySelector('.view-hindcast .ol-card .ol-dl') && !document.querySelector('.view-hindcast').hidden`;
+const HINDCAST_READY = `document.querySelector('.view-hindcast .ol-card .ol-scored') && !document.querySelector('.view-hindcast').hidden`;
 const BANNED_JS = JSON.stringify(['fire risk', 'fire forecast', 'forecast', 'next month', 'prediction', 'equal chances', 'untouched']);
 
-test('Hindcast: December checked with a layer switch, January without one, keys on the map, no banned words, phone and reduced motion', { skip }, async () => {
+test('Outlook: November 2026 first with the V7 wording, December checked with a layer switch, keys on the map, no banned words, phone and reduced motion', { skip }, async () => {
   const added = outlookFiles();
   for (const [k, v] of added) synthFiles.set(k, v);
   const page = await open(1280, '', synthBase);
@@ -1805,11 +1805,25 @@ test('Hindcast: December checked with a layer switch, January without one, keys 
     await openExample(page);
     await settle(page);
     await page.click('#tab-hindcast');
-    await page.until(HINDCAST_READY, 'hindcast view with its card');
-    assert.match(await page.evaluate(`document.querySelector('.ol-title').textContent`), /^Hindcast for December 2025, checked against what happened/);
+    await page.until(HINDCAST_READY, 'outlook view with its card');
+    assert.equal(await page.evaluate(`document.querySelector('#tab-hindcast .tab-label').textContent`), 'Outlook');
+    assert.match(await page.evaluate(`document.querySelector('.ol-title').textContent`), /^November 2026 outlook, from data through October 31 \(does not include fires detected so far this month\)\. November is a transition month; low confidence\. Experimental Outlook$/);
+    assert.match(await page.evaluate(`document.querySelector('.ol-caveat').textContent`), /Aug-Oct 2026 use near-real-time data; they will be replaced by final data\.Near-real-time months may include about 1% non-fire heat sources\.$/);
+    assert.equal(await page.evaluate(`document.querySelector('.ol-nolayer').textContent`), 'Not checked yet: November 2026 is still under way.');
+    assert.equal(await page.evaluate(`document.querySelector('.view-hindcast').textContent.split('Not checked yet').length - 1`), 1, 'said once, in the map slot');
+    assert.equal(await page.evaluate(`[...document.querySelectorAll('[role=tab]')].map((t) => t.dataset.view).join()`), 'home,calendar,sensors,anomalies,hindcast,live');
+    assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.ol-legend-note')].map((p) => p.textContent).slice(-1)`), ["Usual is the median of this square's earlier Novembers, 2012-2025."]);
+    assert.equal(await page.evaluate(`document.querySelector('.ol-map-sub').textContent`), 'Brazil only · 1° squares · data through 31 Oct 2026');
+    assert.equal(await page.evaluate(`document.querySelector('.ol-scored').open`), false, 'About this outlook folded, desktop too');
+    assert.match(await page.evaluate(`document.querySelector('.ol-scored').textContent`), /^About this outlook.*Uses hotspots to31 Oct 2026Built17 Nov 2026/);
+    assert.equal(await page.evaluate(`document.querySelector('.context-title .eyebrow').textContent`), 'Outlook · real FIRMS data, Brazil', 'real data, no synthetic suffix');
+    const liveText = await page.evaluate(`document.querySelector('.view-hindcast').textContent.toLowerCase()`);
+    for (const w of JSON.parse(BANNED_JS)) assert.ok(!liveText.includes(w), `"${w}" on the live month`);
+
+    await page.click('.ol-month [data-id="1"]');
+    await page.until(`document.querySelector('.ol-title').textContent.startsWith('Hindcast for December 2025, checked against what happened')`, 'December');
     assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.ol-caveat a')].map((a) => a.href)`), ['https://terrabrasilis.dpi.inpe.br/queimadas/portal/', 'https://gwis.jrc.ec.europa.eu/']);
     assert.match(await page.evaluate(`document.querySelector('.ol-card').textContent`), /Brier 0\.22 \(0 is perfect\)/);
-    assert.equal(await page.evaluate(`document.querySelector('.context-title .eyebrow').textContent`), 'Hindcast · real FIRMS archive, Brazil', 'real data, no synthetic suffix');
     assert.equal(await page.evaluate(`document.querySelector('.range-chip').offsetParent === null && document.querySelector('[data-slot="caveat"]').offsetParent === null`), true, 'no period chip, no MODIS x R notice');
     assert.equal(await page.evaluate(`document.querySelector('.synthetic-band, [data-slot="synthetic"] *')?.offsetParent != null`), true, 'the synthetic banner stays');
     assert.equal(await page.evaluate(`document.querySelector('.ol-scored').open`), true, 'scores open on desktop');
@@ -1819,13 +1833,14 @@ test('Hindcast: December checked with a layer switch, January without one, keys 
     await page.until(`document.querySelector('.ol-map-title').textContent.startsWith('What happened')`, 'What happened layer');
     assert.equal(await page.evaluate(`document.querySelector('.ol-map-sub').textContent`), 'Brazil only · 1° squares · outcome, December 2025');
     assert.equal(await page.evaluate(`document.querySelectorAll('.ol-plate .hm-bol-a1, .ol-plate .hm-bol-b1, .ol-plate .hm-bol-0').length`), 0, 'two outcome fills only');
+    assert.equal(await page.evaluate(`document.querySelector('.ol-legend').parentElement.textContent.includes('null')`), false, 'no stray null under the legend');
+    assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.ol-legend-note')].map((p) => p.textContent)`), ["Usual is the median of this square's earlier Decembers, 2012-2024."]);
 
-    await page.click('.ol-month [data-id="1"]');
-    await page.until(`document.querySelector('.ol-title').textContent.startsWith('Hindcast for January 2026, not checked')`, 'January');
-    assert.equal(await page.evaluate(`document.querySelector('.ol-layer .seg')`), null, 'no layer control for January');
-    assert.match(await page.evaluate(`document.querySelector('.ol-def').textContent`), /so it can be checked once the outcome is in\.$/);
-    assert.match(await page.evaluate(`document.querySelector('.ol-nolayer').textContent`), /^No outcome to compare/);
-    assert.equal(await page.evaluate(`document.querySelectorAll('.ol-plate .hm-bol-0, .ol-plate .hm-bol-a1, .ol-plate .hm-bol-b1').length > 0`), true, 'January shows the chance ramp');
+    await page.click('.ol-month [data-id="0"]');
+    await page.until(`document.querySelector('.ol-title').textContent.startsWith('November 2026 outlook')`, 'back to November');
+    assert.equal(await page.evaluate(`document.querySelector('.ol-layer .seg')`), null, 'no layer control for the live month');
+    assert.equal(await page.evaluate(`document.querySelector('.ol-def').textContent`), 'An outlook runs the model on the latest complete month. The December 2025 hindcast shows how the same model did on a month we can check.');
+    assert.equal(await page.evaluate(`document.querySelectorAll('.ol-plate .hm-bol-0, .ol-plate .hm-bol-a1, .ol-plate .hm-bol-b1').length > 0`), true, 'November shows the chance ramp');
 
     await page.evaluate(`document.querySelector('.ol-plate .hm-map').focus()`);
     await page.press('ArrowRight');
@@ -1859,16 +1874,33 @@ test('Hindcast: December checked with a layer switch, January without one, keys 
     await openExample(phone);
     await settle(phone);
     await phone.evaluate(`document.getElementById('tab-hindcast').click()`);
-    await phone.until(HINDCAST_READY, 'hindcast on phone');
+    await phone.until(HINDCAST_READY, 'outlook on phone');
     assert.equal(await phone.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, 'no horizontal scroll at 400px');
     assert.equal(await phone.evaluate(`document.querySelector('.ol-card').getBoundingClientRect().top < document.querySelector('.ol-plate').getBoundingClientRect().top`), true, 'card before the map on phone');
     assert.equal(await phone.evaluate(`getComputedStyle(document.querySelector('.ol-plate .hm-sq')).transitionDuration`), '0s', 'no crossfade under reduced motion');
+    assert.deepEqual(await phone.evaluate(`[...document.querySelectorAll('.ol-month .seg-opt')].map((b) => [b.innerText.trim(), b.getAttribute('aria-label')])`),
+      [['Nov 2026 · outlook', 'November 2026 · outlook'], ['Dec 2025 · checked', 'December 2025 · checked']]);
+    await phone.evaluate(`document.querySelector('.ol-month [data-id="1"]').click()`);
+    await phone.until(`document.querySelector('.ol-title').textContent.startsWith('Hindcast for December 2025')`, 'December on phone');
     assert.equal(await phone.evaluate(`document.querySelector('.ol-scored').open`), false, 'scores folded on phone');
     assert.equal(await phone.evaluate(`document.querySelector('.ol-card .ol-verdict')?.offsetParent != null && document.querySelector('.ol-card .ol-bar')?.offsetParent != null`), true, 'verdict and bar stay visible');
-    assert.deepEqual(await phone.evaluate(`[...document.querySelectorAll('.ol-month .seg-opt')].map((b) => [b.innerText.trim(), b.getAttribute('aria-label')])`),
-      [['Dec 2025 · checked', 'December 2025 · checked'], ['Jan 2026 · not checked', 'January 2026 · not checked']]);
   } finally {
     await phone.close();
+    for (const k of added.keys()) synthFiles.delete(k);
+  }
+
+  // The current outlook fails, the checked hindcast loads: the tab opens on December and says so.
+  for (const [k, v] of added) if (!k.startsWith('/data/outlook/manifest') && !k.startsWith('/data/outlook/tiles/')) synthFiles.set(k, v);
+  const half = await open(1280, '', synthBase);
+  try {
+    await openExample(half);
+    await settle(half);
+    await half.click('#tab-hindcast');
+    await half.until(HINDCAST_READY, 'December only');
+    assert.match(await half.evaluate(`document.querySelector('.ol-title').textContent`), /^Hindcast for December 2025/);
+    assert.match(await half.evaluate(`document.querySelector('.ol-live-failed').textContent`), /^The current outlook did not load\.Try again$/);
+  } finally {
+    await half.close();
     for (const k of added.keys()) synthFiles.delete(k);
   }
 

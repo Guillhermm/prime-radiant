@@ -1,4 +1,4 @@
-import { COPY, MONTH_FACTS } from '../outlook-copy.js';
+import { COPY, dayName, isTransition, seasonCaveat } from '../outlook-copy.js';
 import { centerLabel, formatCount } from '../places.js';
 import { mount as mountTable, tableModel } from './data-table.js';
 import { h } from './h.js';
@@ -80,10 +80,15 @@ const outsideRegion = (model, bbox) => bbox[2] <= model.west || bbox[0] >= model
 export const cardModel = (month, model, { area = null, picked = null, track = null } = {}) => {
   const keys = areaSquares(model, area?.bbox).map((q) => q.key);
   const key = picked ?? keys.find((k) => month.squares.has(k)) ?? keys[0] ?? null;
-  const base = {
-    dl: [[COPY.issuedLabel, COPY.issued(month)], [COPY.modelLabel, COPY.model(month)]],
-    scored: track ? [[COPY.trackLabel, COPY.track(track)]] : [],
-  };
+  const trackRow = track ? [[COPY.trackLabel, [COPY.track(track), COPY.trackNote]]] : [];
+  // The live outlook keeps its run details folded on every width (gate V7 phone length); a hindcast
+  // shows them and folds only its scores, open on desktop.
+  const base = month.live
+    ? {
+      dl: [], scoredTitle: COPY.about, scoredOpen: false,
+      scored: [[COPY.usesLabel, dayName(month.basedOn)], month.builtOn ? [COPY.builtLabel, dayName(month.builtOn)] : null, [COPY.modelLabel, COPY.model(month)], ...trackRow].filter(Boolean),
+    }
+    : { dl: [[COPY.issuedLabel, COPY.issued(month)], [COPY.modelLabel, COPY.model(month)]], scoredTitle: COPY.scored, scoredOpen: null, scored: trackRow };
   if (!key) {
     const outside = area?.bbox && model && outsideRegion(model, area.bbox);
     return { ...base, eyebrow: COPY.eyebrowArea(null, area?.name), message: outside ? COPY.outside : COPY.noSquares, rows: [] };
@@ -92,12 +97,12 @@ export const cardModel = (month, model, { area = null, picked = null, track = nu
   const center = centerLabel(q.bbox);
   const eyebrow = picked && !keys.includes(picked) ? COPY.eyebrowSquare(center) : COPY.eyebrowArea(center, area?.name);
   const sq = month.squares.get(key);
-  const caveat = MONTH_FACTS[month.target]?.caveat ?? null;
+  const caveat = seasonCaveat(month.target) ?? (month.live && isTransition(month.target) ? COPY.lowConfidence : null);
   if (!sq) return { ...base, eyebrow, message: COPY.notInMonth(month), rows: [], caveat };
 
   const pct = pctOf(sq.p);
   const rows = [{
-    label: COPY.rowHindcast, bin: binOf(month, 'hindcast', key),
+    label: COPY.rowHindcast(month), bin: binOf(month, 'hindcast', key),
     value: sq.noSkill ? COPY.noSkillValue : `${pct}%`, note: sq.noSkill ? null : COPY.lean(pct, month.checked),
   }];
   let verdict = null;
@@ -118,9 +123,10 @@ export const cardModel = (month, model, { area = null, picked = null, track = nu
   const areaLine = several ? (month.checked ? (summary.called + summary.close + summary.noLean ? COPY.areaChecked(summary) : null) : (summary.skill ? COPY.areaUnchecked(summary) : null)) : null;
   const score = month.checked ? [COPY.brier(month), COPY.aggregate(month), COPY.baseRate(month)].filter(Boolean) : null;
   return {
-    eyebrow, rows, verdict, note, caveat,
+    ...base, eyebrow, rows, verdict, note, caveat,
     bar: sq.noSkill ? null : pct,
-    notChecked: month.checked ? null : COPY.notChecked(month),
+    // The live month says "Not checked yet" once, in the map's layer slot.
+    notChecked: month.checked || month.live ? null : COPY.notChecked(month),
     dl: [areaLine ? [COPY.areaLabel, areaLine] : null, ...base.dl].filter(Boolean),
     scored: [score ? [COPY.monthScore, score] : null, ...base.scored].filter(Boolean),
   };
@@ -131,7 +137,7 @@ export const squareLine = (month, layer, q) => {
   const sq = month.squares.get(q.key);
   const where = centerLabel(q.bbox);
   if (!sq) return `${where}: ${COPY.notInMonth(month)}`;
-  const chance = sq.noSkill ? COPY.noSkillKey : `hindcast ${pctOf(sq.p)}%, ${COPY.lean(pctOf(sq.p), month.checked)}`;
+  const chance = sq.noSkill ? COPY.noSkillKey : `${month.live ? 'outlook' : 'hindcast'} ${pctOf(sq.p)}%, ${COPY.lean(pctOf(sq.p), month.checked)}`;
   if (!month.checked) return `${where}: ${chance}.`;
   const happened = typeof sq.observed === 'boolean'
     ? `happened: ${sq.observed ? COPY.aboveKey : COPY.belowKey}, ${COPY.happenedValue(formatCount(sq.value))}`
@@ -145,7 +151,7 @@ export const outlookTable = (month) => {
   return tableModel({
     caption: COPY.tableCaption(month),
     corner: COPY.tableCorner,
-    columns: COPY.tableColumns(month.checked),
+    columns: COPY.tableColumns(month),
     rows: sqs.map((q) => {
       const cells = [q.noSkill ? COPY.noSkillValue : `${pctOf(q.p)}%`, formatCount(q.median)];
       if (month.checked) {
@@ -164,7 +170,8 @@ const legendEl = (month, layer) => {
       COPY.legendUsual(month) ? h('p', { class: 'ol-legend-note', text: COPY.legendUsual(month) }) : null];
   }
   return [h('ul', { class: 'hm-legend ol-legend' }, ['ol-b2', 'ol-b1', 'ol-0', 'ol-a1', 'ol-a2'].map((b, i) => item(b, COPY.bins[i])), item('ol-ns', COPY.noSkillKey)),
-    h('p', { class: 'ol-legend-note', text: COPY.legendHindcast })];
+    h('p', { class: 'ol-legend-note', text: COPY.legendHindcast }),
+    COPY.legendUsual(month) ? h('p', { class: 'ol-legend-note', text: COPY.legendUsual(month) }) : null];
 };
 
 const dlEl = (rows) => h('dl', { class: 'ol-dl' }, rows.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', {}, (Array.isArray(v) ? v : [v]).map((t) => h('p', { text: t })))]));
@@ -172,7 +179,7 @@ const dlEl = (rows) => h('dl', { class: 'ol-dl' }, rows.flatMap(([k, v]) => [h('
 /** The score rows fold away on phone, where they would push the map a screen down; open elsewhere. */
 const scoredOpen = () => !globalThis.matchMedia?.('(max-width: 40rem)').matches;
 
-const cardEl = (c, { open = scoredOpen() } = {}) => {
+const cardEl = (c, { open = c.scoredOpen ?? scoredOpen() } = {}) => {
   const nodes = [h('p', { class: 'eyebrow', text: c.eyebrow })];
   if (c.message) nodes.push(h('p', { class: 'ol-msg', text: c.message }));
   if (c.rows.length) {
@@ -190,8 +197,8 @@ const cardEl = (c, { open = scoredOpen() } = {}) => {
   }
   if (c.notChecked) nodes.push(h('p', { class: 'hint', text: c.notChecked }));
   if (c.caveat) nodes.push(h('p', { class: 'ol-month-caveat', text: c.caveat }));
-  nodes.push(dlEl(c.dl));
-  if (c.scored.length) nodes.push(h('details', { class: 'disclosure ol-scored', open }, h('summary', {}, h('span', { text: COPY.scored }), icon('chevron', 'disclosure-chevron')), dlEl(c.scored)));
+  if (c.dl.length) nodes.push(dlEl(c.dl));
+  if (c.scored.length) nodes.push(h('details', { class: 'disclosure ol-scored', open }, h('summary', {}, h('span', { text: c.scoredTitle }), icon('chevron', 'disclosure-chevron')), dlEl(c.scored)));
   return nodes;
 };
 
@@ -230,6 +237,9 @@ export const mount = (container, { data: given = null, load = async () => given,
   const titleText = h('span');
   const def = h('p', { class: 'ol-def' });
   const caveatText = h('span');
+  const caveatMore = h('span', { class: 'ol-caveat-more' });
+  const kindTag = h('span', { class: 'tag tag-hc' });
+  const liveNote = h('div', { class: 'ol-live-failed', role: 'status' });
   const card = h('section', { class: 'card ol-card', 'aria-label': 'Your area' });
   const layerHost = h('div', { class: 'ol-layer' });
   const mapTitle = h('h3', { class: 'ol-map-title' });
@@ -240,7 +250,7 @@ export const mount = (container, { data: given = null, load = async () => given,
   details.addEventListener('toggle', () => { if (details.open) mountTable(tableHost, { model: outlookTable(month()) }); });
   let layerSeg = null;
 
-  // The fold keeps whatever the reader chose while the card repaints for a pick or a month.
+  // The fold keeps whatever the reader chose while the card repaints for a pick; a new month resets it.
   let scoredState = null;
   const paintCard = () => {
     const was = card.querySelector('.ol-scored');
@@ -253,13 +263,18 @@ export const mount = (container, { data: given = null, load = async () => given,
     map.setBins((q) => binOf(m, shown, q.key));
     mapTitle.textContent = COPY.mapTitle(m, shown);
     mapSub.textContent = COPY.mapSub(m, shown);
-    legendHost.replaceChildren(...legendEl(m, shown));
+    legendHost.replaceChildren(...legendEl(m, shown).filter(Boolean));
   };
   const paintMonth = () => {
     const m = month();
     titleText.textContent = COPY.title(m);
-    def.textContent = COPY.definition(m);
+    def.textContent = COPY.definition(m, data.months.find((x) => x.checked));
+    kindTag.textContent = COPY.tagKind(m);
     caveatText.textContent = COPY.caveat(m);
+    caveatMore.replaceChildren(...COPY.provisional(m).map((t) => h('span', { class: 'ol-caveat-line', text: t })));
+    // A new month starts from its own default fold.
+    scoredState = null;
+    card.replaceChildren();
     layerHost.replaceChildren(m.checked ? layerSeg.el : h('p', { class: 'ol-nolayer', text: COPY.noOutcome(m) }));
     if (details.open) mountTable(tableHost, { model: outlookTable(m) });
     paintMap();
@@ -272,6 +287,7 @@ export const mount = (container, { data: given = null, load = async () => given,
   };
 
   const build = () => {
+    map?.stop();
     root.removeAttribute('aria-busy');
     model = outlookMap(data.months);
     const describe = { label: COPY.mapLabel, readout: (q) => squareLine(month(), month().checked ? layer : 'hindcast', q).replace(/^[^:]+: /, ''), announce: (q) => squareLine(month(), month().checked ? layer : 'hindcast', q) };
@@ -293,14 +309,18 @@ export const mount = (container, { data: given = null, load = async () => given,
       })), (id) => { monthIdx = Number(id); paintMonth(); })
       : null;
     layerSeg = segmented(COPY.layerControl, [{ id: 'hindcast', label: COPY.layerHindcast, on: true }, { id: 'happened', label: COPY.layerHappened, on: false }], (id) => { layer = id; paintMap(); });
-    const caveat = h('aside', { class: 'ol-caveat', 'aria-label': 'About this hindcast' },
+    const caveat = h('aside', { class: 'ol-caveat', 'aria-label': 'About this outlook' },
       h('b', { text: `${COPY.caveatLead} ` }), caveatText,
       h('a', { href: COPY.linkInpe.href, rel: 'noopener noreferrer', target: '_blank', text: COPY.linkInpe.text }), ' or ',
-      h('a', { href: COPY.linkGwis.href, rel: 'noopener noreferrer', target: '_blank', text: COPY.linkGwis.text }), '.');
+      h('a', { href: COPY.linkGwis.href, rel: 'noopener noreferrer', target: '_blank', text: COPY.linkGwis.text }), '.', caveatMore);
+    // The current outlook failed but the checked hindcast loaded: the tab opens on December and says so.
+    liveNote.replaceChildren(...(data.liveFailed ? [h('span', { text: COPY.liveFailed }),
+      h('button', { type: 'button', class: 'btn', text: COPY.retry, onclick: retryLive })] : []));
+    liveNote.hidden = !data.liveFailed;
     root.replaceChildren(
       h('header', { class: 'ol-head' },
-        h('h2', { id: 'ol-title', class: 'ol-title' }, titleText, ' ', tag(COPY.tagExperimental, 'tag-exp'), ' ', tag(COPY.tagHindcast, 'tag-hc')),
-        def, monthSeg ? h('div', { class: 'ol-month' }, monthSeg.el) : null),
+        h('h2', { id: 'ol-title', class: 'ol-title' }, titleText, ' ', tag(COPY.tagExperimental, 'tag-exp'), ' ', kindTag),
+        def, liveNote, monthSeg ? h('div', { class: 'ol-month' }, monthSeg.el) : null),
       caveat,
       h('div', { class: 'ol-body' }, card,
         h('section', { class: 'plate ol-plate', 'aria-labelledby': 'ol-map-title' }, layerHost,
@@ -310,6 +330,15 @@ export const mount = (container, { data: given = null, load = async () => given,
     paintMonth();
     placeArea();
     map.start();
+  };
+
+  const retryLive = async () => {
+    let next = null;
+    try { next = await load(); } catch { next = null; }
+    if (!next?.months?.length) return;
+    data = next;
+    monthIdx = 0;
+    build();
   };
 
   const start = async () => {

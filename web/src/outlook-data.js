@@ -38,10 +38,30 @@ export const parseTile = (id, tile, { checked = false } = {}) => {
   return out;
 };
 
+const isYear = (v) => Number.isInteger(v) && v >= 1900 && v <= 2200;
+
+/** median_years [from, to] (calendar years), or null when absent; anything else is an error. */
+export const parseMedianYears = (v) => {
+  if (v === undefined || v === null) return null;
+  if (!Array.isArray(v) || v.length !== 2 || !isYear(v[0]) || !isYear(v[1]) || v[0] > v[1]) throw new TypeError('outlook manifest: median_years must be [from, to] years');
+  return [v[0], v[1]];
+};
+
+/** nrt_months [first, last] ("YYYY-MM"), or null when absent or null; anything else is an error. */
+export const parseNrtMonths = (v) => {
+  if (v === undefined || v === null) return null;
+  if (!Array.isArray(v) || v.length !== 2 || !v.every(isYm) || v[0] > v[1] || !v.every((x) => Number(x.slice(5, 7)) >= 1 && Number(x.slice(5, 7)) <= 12)) {
+    throw new TypeError('outlook manifest: nrt_months must be [first, last] months or null');
+  }
+  return [v[0], v[1]];
+};
+
 const parseManifest = (m, checked) => {
   if (!isYm(m?.target_month) || !isDay(m.based_on_data_to) || !Array.isArray(m.tiles)) throw new TypeError('outlook manifest: target_month, based_on_data_to or tiles missing');
-  if (!checked && m.mode !== 'hindcast') throw new TypeError(`outlook manifest: mode "${m.mode}" is not a hindcast`);
+  if (!checked && m.mode !== 'hindcast' && m.mode !== 'forecast') throw new TypeError(`outlook manifest: unknown mode "${m.mode}"`);
   if (checked && !['brier', 'share_above_median', 'p_ge_half_cells', 'p_ge_half_above_median'].every((k) => isNum(m[k]))) throw new TypeError('outlook hindcast manifest: summary missing');
+  parseMedianYears(m.median_years);
+  parseNrtMonths(m.nrt_months);
   return m;
 };
 
@@ -57,7 +77,9 @@ export const trackRecord = (manifest, report) => {
 
 /**
  * Loads both months. Each month fails on its own: a missing or invalid file leaves that month out.
- * Resolves to {months: [checked?, unchecked?], track}; months is empty when nothing loaded.
+ * Resolves to {months, track, liveFailed}: the current outlook first (it is what people open the tab
+ * for), then the checked hindcast; months is empty when nothing loaded. liveFailed is true when the
+ * unchecked slot did not load.
  */
 export const loadOutlook = async ({ fetchFn = (...a) => fetch(...a), urls = OUTLOOK_URLS } = {}) => {
   const json = async (url) => {
@@ -71,14 +93,18 @@ export const loadOutlook = async ({ fetchFn = (...a) => fetch(...a), urls = OUTL
     const tiles = await Promise.all(m.tiles.map(async (id) => parseTile(id, await json(tileUrl(url, id)), { checked })));
     const squares = new Map(tiles.flat().map((q) => [q.key, q]));
     return {
-      target: m.target_month, checked, basedOn: m.based_on_data_to, trainedTo: m.trained_to ?? null,
+      // `live`: the model's current outlook (mode "forecast"); the mode's own word never reaches the screen.
+      target: m.target_month, checked, live: !checked && m.mode === 'forecast', basedOn: m.based_on_data_to, trainedTo: m.trained_to ?? null,
+      medianYears: parseMedianYears(m.median_years), nrtMonths: checked ? null : parseNrtMonths(m.nrt_months),
+      builtOn: typeof m.issued_at === 'string' && isDay(m.issued_at.slice(0, 10)) ? m.issued_at.slice(0, 10) : null,
       archiveEnd: m.last_observed_month ?? null, squares, manifest: m,
       summary: checked ? { brier: m.brier, shareAbove: m.share_above_median, half: m.p_ge_half_cells, halfAbove: m.p_ge_half_above_median } : null,
     };
   };
   const [checked, unchecked, report] = await Promise.allSettled([month(urls.checked, true), month(urls.unchecked, false), json(urls.report)]);
   const rep = report.status === 'fulfilled' ? report.value : null;
-  const months = [checked, unchecked].filter((r) => r.status === 'fulfilled').map((r) => r.value);
+  const months = [checked, unchecked].filter((r) => r.status === 'fulfilled').map((r) => r.value)
+    .sort((a, b) => Number(b.live) - Number(a.live));
   const trainedTo = rep?.counts?.train_to ?? months.find((m) => m.trainedTo)?.trainedTo ?? null;
   const baseRate = isNum(rep?.references?.constant) ? rep.references.constant : null;
   for (const m of months) {
@@ -89,5 +115,5 @@ export const loadOutlook = async ({ fetchFn = (...a) => fetch(...a), urls = OUTL
   const archiveEnd = months.find((m) => !m.checked)?.archiveEnd ?? months.find((m) => m.checked)?.target ?? null;
   for (const m of months) m.archiveEnd ??= archiveEnd;
   const usable = months.filter((m) => m.trainedTo);
-  return { months: usable, track: trackRecord(unchecked.status === 'fulfilled' ? unchecked.value.manifest : null, rep) };
+  return { months: usable, track: trackRecord(unchecked.status === 'fulfilled' ? unchecked.value.manifest : null, rep), liveFailed: unchecked.status !== 'fulfilled' };
 };

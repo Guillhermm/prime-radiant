@@ -1,7 +1,8 @@
-// Every word the Hindcast view shows, in one place, as validated at gate V5 (2026-11-17,
-// accepted with caveats). Numbers come from the data files; the few that do not (the medians'
-// years, the reference scores of one month) are kept here per target month, as the gate gave
-// them, and a month without them simply leaves that sentence out.
+// Every word the Outlook view shows, in one place, as validated at gates V5 and V7 (2026-11-17,
+// both accepted with caveats). A month with `live` set is the model's current outlook; the others
+// are hindcasts. Numbers and periods come from the data files (median_years, nrt_months); only the
+// December 2025 reference scores (per target month) and the season caveats (per calendar month)
+// the gates wrote by hand are kept here, and a month without them leaves that sentence out.
 
 export const BANNED = ['fire risk', 'fire forecast', 'forecast', 'next month', 'prediction', 'equal chances', 'untouched'];
 
@@ -18,32 +19,51 @@ export const dayAfter = (d) => new Date(Date.parse(`${d}T00:00:00Z`) + 86400000)
 
 const pct = (x, digits = 0) => `${(x * 100).toFixed(digits)}%`;
 
-/** Gate V5 figures that the data files do not carry, by target month. */
+/** Gate V5 reference scores that the data files do not carry, by target month. */
 export const MONTH_FACTS = {
   '2025-12': {
-    medianYears: '2012-2024',
     references: 'The past-rate rule (based on whether last month was above usual) also scored 0.22; a flat 45% scored 0.24. One month says little.',
-    caveat: "December is late season in the Northeast and after the rains begin in central Brazil, so 'usual' means very different amounts of fire from region to region.",
-  },
-  '2026-01': {
-    medianYears: '2013-2025',
-    caveat: 'January is the rainy season across most of Brazil but the start of the dry season in the far north. Less reliable here.',
   },
 };
 
+/** Gate V5 season caveats, by calendar month (1-12), so any year's December or January gets its own. */
+export const SEASON_CAVEATS = {
+  12: "December is late season in the Northeast and after the rains begin in central Brazil, so 'usual' means very different amounts of fire from region to region.",
+  1: 'January is the rainy season across most of Brazil but the start of the dry season in the far north. Less reliable here.',
+};
+export const seasonCaveat = (ym) => SEASON_CAVEATS[Number(ym.slice(5, 7))] ?? null;
+
+/** "Aug-Oct 2026", "Oct 2026" or "Nov 2025-Feb 2026" for a [first, last] pair of "YYYY-MM". */
+export const monthSpan = ([a, b]) => {
+  const short = (ym) => MON[Number(ym.slice(5, 7)) - 1];
+  if (a === b) return `${short(a)} ${a.slice(0, 4)}`;
+  if (a.slice(0, 4) === b.slice(0, 4)) return `${short(a)}-${short(b)} ${a.slice(0, 4)}`;
+  return `${short(a)} ${a.slice(0, 4)}-${short(b)} ${b.slice(0, 4)}`;
+};
+
+// Transition months, when rain onset or retreat decides the month (method.md section 7, gate V4).
+export const isTransition = (ym) => [10, 11, 12, 2, 3, 4].includes(Number(ym.slice(5, 7)));
+const fullDay = (d) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}`;
+
 export const COPY = {
-  tab: 'Hindcast',
+  tab: 'Outlook',
   tagExperimental: 'Experimental',
-  tagHindcast: 'Hindcast',
-  title: (m) => (m.checked ? `Hindcast for ${monthName(m.target)}, checked against what happened` : `Hindcast for ${monthName(m.target)}, not checked: our archive ends ${monthName(m.archiveEnd)}.`),
-  definition: (m) => `A hindcast runs the model on past data as if it were issued then, so it can be checked ${m.checked ? 'against what happened' : 'once the outcome is in'}.`,
+  tagKind: (m) => (m.live ? 'Outlook' : 'Hindcast'),
+  title: (m) => (m.live
+    ? `${monthName(m.target)} outlook, from data through ${fullDay(m.basedOn)} (does not include fires detected so far this month).${isTransition(m.target) ? ` ${MONTHS[Number(m.target.slice(5, 7)) - 1]} is a transition month; low confidence.` : ''}`
+    : m.checked ? `Hindcast for ${monthName(m.target)}, checked against what happened` : `Hindcast for ${monthName(m.target)}, not checked: our archive ends ${monthName(m.archiveEnd)}.`),
+  definition: (m, checked = null) => (m.live
+    ? `An outlook runs the model on the latest complete month.${checked ? ` The ${monthName(checked.target)} hindcast shows how the same model did on a month we can check.` : ''}`
+    : `A hindcast runs the model on past data as if it were issued then, so it can be checked ${m.checked ? 'against what happened' : 'once the outcome is in'}.`),
   monthControl: 'Month',
-  monthOption: (m) => `${monthName(m.target)} · ${m.checked ? 'checked' : 'not checked'}`,
-  monthOptionShort: (m) => `${MON[Number(m.target.slice(5, 7)) - 1]} ${m.target.slice(0, 4)} · ${m.checked ? 'checked' : 'not checked'}`,
+  monthOption: (m) => `${monthName(m.target)} · ${m.live ? 'outlook' : m.checked ? 'checked' : 'not checked'}`,
+  monthOptionShort: (m) => `${MON[Number(m.target.slice(5, 7)) - 1]} ${m.target.slice(0, 4)} · ${m.live ? 'outlook' : m.checked ? 'checked' : 'not checked'}`,
   layerControl: 'Map layer',
   layerHindcast: 'Hindcast',
   layerHappened: 'What happened',
-  noOutcome: (m) => `No outcome to compare: our archive ends ${monthName(m.archiveEnd)}.`,
+  noOutcome: (m) => (m.live ? `Not checked yet: ${monthName(m.target)} is still under way.` : `No outcome to compare: our archive ends ${monthName(m.archiveEnd)}.`),
+  // Gate V7: months of near-real-time data under an outlook are provisional.
+  provisional: (m) => (m.nrtMonths ? [`${monthSpan(m.nrtMonths)} use near-real-time data; they will be replaced by final data.`, 'Near-real-time months may include about 1% non-fire heat sources.'] : []),
 
   // V4 text, with the target month in place of the relative one, as the V4 hindcast rule allows.
   caveatLead: 'Experimental.',
@@ -52,19 +72,19 @@ export const COPY = {
   linkGwis: { text: 'GWIS', href: 'https://gwis.jrc.ec.europa.eu/' },
 
   mapTitle: (m, layer) => (layer === 'happened' ? `What happened, ${monthName(m.target)}` : `Chance of above-usual activity, ${monthName(m.target)}`),
-  mapSub: (m, layer) => (layer === 'happened' ? `Brazil only · 1° squares · outcome, ${monthName(m.target)}` : `Brazil only · 1° squares · model trained on years to ${m.trainedTo.slice(0, 4)}`),
-  mapLabel: 'Hindcast map of Brazil in 1° squares. Arrow keys move one square, Shift and an arrow five, Enter picks the square.',
+  mapSub: (m, layer) => (m.live ? `Brazil only · 1° squares · data through ${dayName(m.basedOn)}` : layer === 'happened' ? `Brazil only · 1° squares · outcome, ${monthName(m.target)}` : `Brazil only · 1° squares · model trained on years to ${m.trainedTo.slice(0, 4)}`),
+  mapLabel: 'Outlook map of Brazil in 1° squares. Arrow keys move one square, Shift and an arrow five, Enter picks the square.',
   bins: ['under 35%', '35–45%', '46–54% even chance', '55–64%', '65% or more'],
   noSkillKey: 'no skill here',
   aboveKey: 'above usual',
   belowKey: 'at or below usual',
   noOutcomeKey: 'no outcome recorded',
   legendHindcast: 'Chance of above-usual hotspot activity. Centered on an even chance (50%). Brown leans above usual, teal leans at or below. Hatched: no skill here.',
-  legendUsual: (m) => (MONTH_FACTS[m.target] ? `Usual is the median of this square's earlier ${plural(m.target)}, ${MONTH_FACTS[m.target].medianYears}.` : null),
+  legendUsual: (m) => (m.medianYears ? `Usual is the median of this square's earlier ${plural(m.target)}, ${m.medianYears[0]}-${m.medianYears[1]}.` : null),
 
   eyebrowArea: (center, name) => ['Your area', center, name].filter(Boolean).join(' · '),
   eyebrowSquare: (center) => `Picked square · ${center}`,
-  rowHindcast: 'Hindcast',
+  rowHindcast: (m) => (m.live ? 'Outlook' : 'Hindcast'),
   rowHappened: 'What happened',
   lean: (pctValue, checked) => {
     if (pctValue >= 55) return checked ? 'leaned above usual' : 'leans above usual';
@@ -78,11 +98,12 @@ export const COPY = {
   outcomeNote: 'A 60% lean still goes the other way about 4 times in 10. Judge the hindcast on many squares, not one.',
   noSkillChecked: (value, median) => `No skill here. ${value} fire-cell-days happened; usual is ${median}.`,
   noSkillUnchecked: 'Little or no fire this month here; the model has no skill.',
-  notInMonth: (m) => `No hindcast for this square in ${monthName(m.target)}.`,
+  notInMonth: (m) => `No ${m.live ? 'outlook' : 'hindcast'} for this square in ${monthName(m.target)}.`,
   noOutcomeSquare: 'No outcome recorded for this square.',
-  outside: 'The hindcast covers Brazil only.',
-  noSquares: 'No hindcast squares fall in this area.',
-  notChecked: (m) => `Not checked: our archive ends ${monthName(m.archiveEnd)}.`,
+  outside: 'The outlook covers Brazil only.',
+  noSquares: 'No outlook squares fall in this area.',
+  notChecked: (m) => (m.live ? `Not checked yet: ${monthName(m.target)} is still under way.` : `Not checked: our archive ends ${monthName(m.archiveEnd)}.`),
+  lowConfidence: 'Low confidence.',
   barStart: '0%',
   barMid: '50% even chance',
   barEnd: '100%',
@@ -96,6 +117,9 @@ export const COPY = {
   aggregate: (m) => `Squares at 50% or more ended above usual ${m.summary.halfAbove} of ${m.summary.half} times (${pct(m.summary.halfAbove / m.summary.half)}), against ${pct(m.summary.shareAbove)} of all squares.`,
   monthScore: 'Month score',
   scored: 'How it scored',
+  about: 'About this outlook',
+  usesLabel: 'Uses hotspots to',
+  builtLabel: 'Built',
   brazilWide: 'Brazil-wide',
 
   issuedLabel: 'Run as if issued',
@@ -103,20 +127,22 @@ export const COPY = {
   modelLabel: 'Model',
   model: (m) => `Trained on years to ${m.trainedTo.slice(0, 4)}`,
   trackLabel: 'Track record',
-  track: (s) => `Over ${s.from}-${s.to} its Brier score was ${pct(s.bss)} better (95% CI ${(s.ci[0] * 100).toFixed(1)}-${pct(s.ci[1], 1)}) than the past-rate rule, in squares with usual activity above 1. Trained on years to ${s.trainedTo}; the model was chosen using ${s.from}-${s.to} scores.`,
+  track: (s) => `Over ${s.from}-${s.to} its Brier score was ${pct(s.bss)} better (95% CI ${(s.ci[0] * 100).toFixed(1)}–${pct(s.ci[1], 1)}) than the past-rate rule, in squares with usual activity above 1. Trained on years to ${s.trainedTo}; the model was chosen using ${s.from}-${s.to} scores.`,
+  trackNote: 'Validated on standard-processing data (2022-2025); near-real-time months are provisional. August and September 2023 are missing from the test set (partial July 2023).',
 
   tableToggle: 'Show as table',
-  tableCaption: (m) => `Hindcast for ${monthName(m.target)}, one row per 1° square, sorted by chance; no-skill squares last.`,
+  tableCaption: (m) => `${m.live ? `${monthName(m.target)} outlook` : `Hindcast for ${monthName(m.target)}`}, one row per 1° square, sorted by chance; no-skill squares last.`,
   tableCorner: 'Square',
-  tableColumns: (checked) => (checked
+  tableColumns: (m) => (m.checked
     ? ['Hindcast (%)', 'Usual (median)', 'What happened (fire-cell-days)', 'Above usual', 'Went with the lean']
-    : ['Hindcast (%)', 'Usual (median)']),
+    : [m.live ? 'Outlook (%)' : 'Hindcast (%)', 'Usual (median)']),
   yes: 'yes',
   no: 'no',
   tableOutcome: { with: 'yes', against: 'no', none: 'no lean', close: 'too close to call', noskill: 'no skill', missing: 'no outcome' },
 
-  loading: 'Loading the hindcast',
-  error: 'The hindcast data did not load.',
+  loading: 'Loading the outlook',
+  error: 'The outlook data did not load.',
+  liveFailed: 'The current outlook did not load.',
   errorHint: 'Check your connection and try again.',
   retry: 'Try again',
 };

@@ -129,6 +129,13 @@ export function loadCells(dataDir, { liveDir = null } = {}) {
     const type0 = readJson(path.join(coreData, 'type0-share.json')).share;
     live = liveMonths(liveDir, manifest, K, share, type0);
   }
+  // Months whose values came from near-real-time data: archive months by the sensor that supplied
+  // them (manifest.nrt_months, from the build's --products) and every usable live month.
+  const nrt = new Set(live ? [...live.months.keys()].map((i) => ym(i)) : []);
+  for (let i = 0; i < n0; i++) {
+    const sensor = cov('viirs', i) && !pv.has(ym(i)) ? 'viirs' : K !== null && cov('noaa20', i) && !pn.has(ym(i)) ? 'noaa20' : null;
+    if (sensor && manifest.nrt_months?.[sensor]?.includes(ym(i))) nrt.add(ym(i));
+  }
   const n = Math.max(n0, ...(live ? [...live.months.keys()].map((i) => i + 1) : []));
   const cells = raw.map((e) => {
     const values = new Array(n + 1).fill(null);
@@ -139,7 +146,7 @@ export function loadCells(dataDir, { liveDir = null } = {}) {
     for (const [i, m] of live?.months ?? []) if (values[i] === null) values[i] = m.get(`${e.tile}:${e.cell}`) ?? 0;
     return { tile: e.tile, cell: e.cell, values };
   });
-  return { manifest, n, K, cells, live };
+  return { manifest, n, K, cells, live, nrtMonths: [...nrt].sort() };
 }
 
 const yearOf = (month0, T) => addMonths(month0, T).slice(0, 4);
@@ -160,7 +167,9 @@ export function buildSamples(cells, month0, nino = null) {
   const gxy = (c) => { const { tx, ty } = parseTileId(c.tile); return [tx * 10 + (c.cell % 10), ty * 10 + Math.floor(c.cell / 10)]; };
   const at = new Map();
   for (const c of cells) {
-    c.medians = baseline({ start: month0, values: c.values }).series.values;
+    const b = baseline({ start: month0, values: c.values });
+    c.medians = b.series.values;
+    c.medianYears = b.yearsUsed.map((ys, i) => (b.reasons[i] === null ? ys : []));
     const [X, Y] = gxy(c);
     at.set(`${X},${Y}`, c);
   }
@@ -320,7 +329,7 @@ export function trainAndValidate(allSamples, zeroT, month0, { trainTo = '2020-12
  * Out-of-sample predictions of the latest test target month, next to what happened. `fitted` is a
  * trainAndValidate() result. Cells with a baseline median of 0 have no outcome and are not in it.
  */
-export function hindcastOf(fitted, month0, { issuedAt = null } = {}) {
+export function hindcastOf(fitted, month0, { issuedAt = null, cells = null } = {}) {
   const { s, p } = fitted.raw.all;
   if (!s.length) return null;
   const T = Math.max(...s.map((r) => r.T));
@@ -341,12 +350,18 @@ export function hindcastOf(fitted, month0, { issuedAt = null } = {}) {
     if (q >= 0.5) { n.p_ge_half++; n.p_ge_half_above += r.y; }
   });
   const manifest = { schema: 1, status: 'experimental', target_month: target, based_on_data_to: through, trained_to: fitted.counts.train_to, issued_at: issuedAt,
-    model: fitted.kind, tiles: [...byTile.keys()].sort(), cells: n.cells, no_skill_cells: n.no_skill, cells_above_median: n.above,
+    median_years: medianYearsOf(cells, T), model: fitted.kind, tiles: [...byTile.keys()].sort(), cells: n.cells, no_skill_cells: n.no_skill, cells_above_median: n.above,
     share_above_median: round(n.above / n.cells),
     p_ge_half_cells: n.p_ge_half, p_ge_half_above_median: n.p_ge_half_above, p_ge_half_hit_share: n.p_ge_half ? round(n.p_ge_half_above / n.p_ge_half) : null,
     brier: round(sq / n.cells), brier_skill_cells: n.skill ? round(sqSkill / n.skill) : null, skill_cells: n.skill,
     note: 'Out-of-sample: the target month is in the test window, after the training period. Cells with a baseline median of 0 have no outcome and are left out.' };
   return { manifest, tiles: byTile };
+}
+
+/** [first, last] year the target month's median is taken over, across the cells that have one (core/baseline.js). */
+export function medianYearsOf(cells, T) {
+  const ys = (cells ?? []).flatMap((c) => c.medianYears?.[T] ?? []);
+  return ys.length ? [Math.min(...ys), Math.max(...ys)] : null;
 }
 
 const key = (s) => `${s.tile}:${s.cell}:${s.T}`;
@@ -423,7 +438,7 @@ const skill = (s) => s && { n: s.n, brier: s.brier, brier_constant: s.brier_cons
  * output is a forecast only when the last observed month is the month before `now`'s month.
  */
 export function runOutlook({ dataDir, liveDir = null, outDir, modelOut, now = null, issuedAt = null, command = 'node pipeline/outlook.js', model: choice = 'default', nino = loadNino(), ...split }) {
-  const { manifest, K, cells, live } = loadCells(dataDir, { liveDir });
+  const { manifest, K, cells, live, nrtMonths } = loadCells(dataDir, { liveDir });
   const { samples, forecast, zeroT, lastMonth, ninoUsed } = buildSamples(cells, manifest.month0, nino);
   const lg = trainAndValidate(samples, zeroT, manifest.month0, { ...split, kind: 'logistic' });
   const gb = trainAndValidate(samples, zeroT, manifest.month0, { ...split, kind: 'gbt' });
@@ -472,9 +487,11 @@ export function runOutlook({ dataDir, liveDir = null, outDir, modelOut, now = nu
     t.cell.push(f.cell); t.p.push(p); t.no_skill.push(ns); t.median.push(round(f.med, 2));
     sumP += p; noSkill += ns;
   }
-  const hind = hindcastOf(v, manifest.month0, { issuedAt: issued });
+  const hind = hindcastOf(v, manifest.month0, { issuedAt: issued, cells });
   const outManifest = { schema: 1, status: 'experimental', mode, ...stamp,
     ...(mode === 'hindcast' ? { hindcast_note: `latest complete month is ${complete}; the newest data this output has is ${lastMonth}` } : {}),
+    median_years: medianYearsOf(cells, monthIndex(target) - monthIndex(manifest.month0)),
+    nrt_months: nrtMonths.length ? [nrtMonths[0], nrtMonths.at(-1)] : null,
     dataVersion: manifest.dataVersion, grid: { res: 1, tile_deg: 10 },
     tiles: [...byTile.keys()].sort(), cells: forecast.length, no_skill_cells: noSkill, no_skill_share: round(forecast.length ? noSkill / forecast.length : 0),
     nino34: ninoUsed, model: decision.model, mean_p: round(forecast.length ? sumP / forecast.length : null), skill: model.metrics, no_skill_share_of_test: round(v.no_skill_share_of_test), method: model.method };

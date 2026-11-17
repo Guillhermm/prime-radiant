@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chooseModel, runOutlook, shipRule, buildSamples, loadCells, ENSO_GRID } from '../../pipeline/outlook.js';
 import { addMonths } from '../../core/months.js';
+import { validateOutlookManifest } from '../../core/schema.js';
 import { predictGbt } from '../../core/outlook-gbt.js';
 
 // Synthetic 1 deg tile: seasonal fires with a persistent yearly level per cell, S-NPP 2012-01..2024-12,
@@ -77,6 +78,8 @@ test('live months extend the series: forecast of the month after the latest comp
   assert.equal(a.manifest.last_observed_month, '2025-02');
   assert.equal(a.manifest.target_month, '2025-03');
   assert.deepEqual(a.report.live_months.map((m) => [m.month, m.usable]), [['2025-01', true], ['2025-02', true], ['2025-03', false]]);
+  assert.deepEqual(a.manifest.nrt_months, ['2025-01', '2025-02']);
+  assert.deepEqual(a.manifest.median_years, [2012, 2024]);
   const t = a.tiles.get('x10y10');
   assert.equal(t.target_month, '2025-03');
   assert.equal(t.no_skill.length, t.p.length);
@@ -204,5 +207,25 @@ test('hindcast: latest test month, predictions next to the observed outcome, out
   assert.deepEqual(r.hindcast.manifest, m);
   const f = JSON.parse(fs.readFileSync(path.join(out, 'tiles', 'x10y10.json'), 'utf8'));
   assert.equal(f.median.length, f.cell.length);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('caveat fields: median_years in both manifests, nrt_months from the build products and live months', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'outlook-nrt-'));
+  makeBuild(dir);
+  const mf = path.join(dir, 'manifest.json');
+  const split = { trainTo: '2020-12', testFrom: '2022-01', testTo: '2024-12' };
+  const plain = runOutlook({ dataDir: dir, now: '2025-03-05T00:00:00Z', ...split });
+  assert.deepEqual(plain.manifest.median_years, [2013, 2024]); // 2012-01 is a known partial month
+  assert.deepEqual(plain.hindcast.manifest.median_years, [2012, 2023]);
+  assert.equal(plain.manifest.nrt_months, null);
+  assert.deepEqual(validateOutlookManifest(plain.manifest), []);
+  assert.deepEqual(validateOutlookManifest(plain.hindcast.manifest, { hindcast: true }), []);
+  const m = JSON.parse(fs.readFileSync(mf, 'utf8'));
+  // 2024-10 and 2024-11 from S-NPP (NRT); 2024-12 flagged only for MODIS, which the model does not use.
+  fs.writeFileSync(mf, JSON.stringify({ ...m, nrt_months: { modis: ['2024-12'], viirs: ['2024-10', '2024-11'], noaa20: [] } }));
+  const r = runOutlook({ dataDir: dir, now: '2025-03-05T00:00:00Z', ...split });
+  assert.deepEqual(r.manifest.nrt_months, ['2024-10', '2024-11']);
+  assert.deepEqual(validateOutlookManifest(r.manifest), []);
   fs.rmSync(dir, { recursive: true });
 });

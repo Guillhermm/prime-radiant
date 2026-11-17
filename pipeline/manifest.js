@@ -76,7 +76,7 @@ function daysInMonth(ym) {
  * @param {{month0: string, days: Object<string,{first:string,last:string}>, tiles: string[],
  *   dataVersion: string, generatedAt: string, baseUrl?: string, caveats?: string[]}} o
  */
-export function buildManifest({ month0, days, acquisition, tiles, dataVersion, generatedAt, baseUrl = 'data/', caveats = [], domain }) {
+export function buildManifest({ month0, days, acquisition, tiles, dataVersion, generatedAt, baseUrl = 'data/', caveats = [], domain, nrtMonths }) {
   const coverage = {};
   const partial = {};
   for (const s of ['modis', 'viirs', 'noaa20']) {
@@ -124,9 +124,26 @@ export function buildManifest({ month0, days, acquisition, tiles, dataVersion, g
     satellites: SATELLITES,
     tiles,
     ...(domain ? { domain } : {}),
+    ...(nrtMonths ? { nrt_months: nrtMonths } : {}),
     citation: CITATION,
     caveats,
   };
+}
+
+const PRODUCT_SENSOR = { modis: 'modis', 'viirs-snpp': 'viirs', 'viirs-noaa20': 'noaa20' };
+
+/**
+ * Near-real-time months per sensor from tools/fetch-area.mjs `products.json` ({products: {family:
+ * {'2026-09': 'NRT'}}}). A mixed month ('SP+NRT') counts as NRT. A family the file lacks stays [].
+ */
+export function nrtMonthsOf(productsJson) {
+  const out = { modis: [], viirs: [], noaa20: [] };
+  for (const [family, months] of Object.entries(productsJson?.products ?? {})) {
+    const sensor = PRODUCT_SENSOR[family];
+    if (!sensor) continue;
+    out[sensor] = Object.entries(months).filter(([, p]) => String(p).includes('NRT')).map(([m]) => m).sort();
+  }
+  return out;
 }
 
 /** Coverage as month-index ranges counted from month0, for the tile writer. */

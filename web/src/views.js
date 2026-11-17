@@ -4,10 +4,11 @@ export const VIEWS = [
   { id: 'sensors', label: 'Sensors', enabled: true },
   // Anomalies shows core's ranks and flags, validated at gate V2.
   { id: 'anomalies', label: 'Anomalies', enabled: true },
+  // Outlook: the model's current month (gate V7) next to its checked hindcast (gate V5). The id stays
+  // 'hindcast' so links shared before the rename still open it.
+  { id: 'hindcast', label: 'Outlook', enabled: true },
   // Live compares NOAA-20 x K over Brazil with the archive band, validated at gate V3 (re-check 2026-11-15).
   { id: 'live', label: 'Live', enabled: true },
-  // Hindcast shows the outlook model's past months against what happened, validated at gate V5.
-  { id: 'hindcast', label: 'Hindcast', enabled: true },
 ];
 
 export const enabledViews = (views = VIEWS) => views.filter((v) => v.enabled);

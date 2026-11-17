@@ -99,9 +99,9 @@ test('January card: the hindcast row only, not checked, no score', () => {
 
 test('outside Brazil, an empty area and a square missing that month say so, with no numbers', () => {
   const out = cardModel(dec, model, { area: { bbox: [10, 40, 12, 42], name: 'Rome' } });
-  assert.equal(out.message, 'The hindcast covers Brazil only.');
+  assert.equal(out.message, 'The outlook covers Brazil only.');
   assert.deepEqual(out.rows, []);
-  assert.equal(cardModel(dec, model, { area: { bbox: [-55, -15, -54, -14] } }).message, 'No hindcast squares fall in this area.');
+  assert.equal(cardModel(dec, model, { area: { bbox: [-55, -15, -54, -14] } }).message, 'No outlook squares fall in this area.');
   assert.equal(cardModel(jan, model, { area: { bbox: [-60, -20, -59, -19] } }).message, 'No hindcast for this square in January 2026.');
 });
 
@@ -140,4 +140,37 @@ test('no card, line or table of the view uses a banned phrase', () => {
     texts.push(...strings(outlookTable(m)));
   }
   for (const t of texts) for (const w of BANNED) assert.ok(!t.toLowerCase().includes(w), `"${w}" in: ${t}`);
+});
+
+const nov = { ...month('2026-11', false, [sq(-48, -10, 0.62), sq(-47, -10, 0.2, { noSkill: true, median: 1 })]), live: true, basedOn: '2026-10-31', builtOn: '2026-11-17', archiveEnd: '2026-10' };
+const novModel = outlookMap([nov, dec]);
+
+test('live outlook card: an Outlook row in the present tense, not checked yet, low confidence, run details folded', () => {
+  const c = cardModel(nov, novModel, { area: { bbox: [-48, -10, -47, -9], name: 'Tocantins' }, track });
+  assert.deepEqual(c.rows.map((r) => [r.label, r.value, r.note]), [['Outlook', '62%', 'leans above usual']]);
+  assert.equal(c.verdict, null);
+  assert.equal(c.notChecked, null, 'said once, in the map slot');
+  assert.equal(c.caveat, 'Low confidence.');
+  assert.deepEqual(c.dl, []);
+  assert.equal(c.scoredTitle, 'About this outlook');
+  assert.equal(c.scoredOpen, false, 'folded on every width');
+  assert.deepEqual(c.scored.slice(0, 3), [['Uses hotspots to', '31 Oct 2026'], ['Built', '17 Nov 2026'], ['Model', 'Trained on years to 2020']]);
+  assert.match(c.scored[3][1][1], /^Validated on standard-processing data \(2022-2025\)/);
+});
+
+test('live outlook: squares read as outlook, the table has two columns, nothing banned', () => {
+  assert.equal(squareLine(nov, 'hindcast', novModel.byKey.get('-48,-10')), '9.5°S 47.5°W: outlook 62%, leans above usual.');
+  assert.deepEqual(outlookTable(nov).columns, ['Outlook (%)', 'Usual (median)']);
+  const texts = novModel.squares.flatMap((q) => [...strings(cardModel(nov, novModel, { area: tocantins, picked: q.key, track })), squareLine(nov, 'hindcast', q)]);
+  texts.push(...strings(outlookTable(nov)));
+  for (const t of texts) for (const w of BANNED) assert.ok(!t.toLowerCase().includes(w), `"${w}" in: ${t}`);
+});
+
+test('a later live month keeps its caveats: December gets the season caveat, January its own, May none', () => {
+  const live = (target, basedOn) => ({ ...month(target, false, [sq(-48, -10, 0.62)]), live: true, basedOn, archiveEnd: target });
+  const card = (m) => cardModel(m, outlookMap([m]), { area: { bbox: [-48, -10, -47, -9] } });
+  assert.match(card(live('2026-12', '2026-11-30')).caveat, /^December is late season/);
+  assert.match(card(live('2027-01', '2026-12-31')).caveat, /^January is the rainy season/);
+  assert.equal(card(live('2027-03', '2027-02-28')).caveat, 'Low confidence.');
+  assert.equal(card(live('2027-05', '2027-04-30')).caveat, null);
 });

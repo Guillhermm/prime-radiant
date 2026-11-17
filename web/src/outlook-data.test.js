@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadOutlook, parseTile, trackRecord } from './outlook-data.js';
+import { loadOutlook, parseMedianYears, parseNrtMonths, parseTile, trackRecord } from './outlook-data.js';
 
 const URLS = { unchecked: 'o/manifest.json', checked: 'o/hindcast/manifest.json', report: 'o/report.json' };
 
@@ -49,10 +49,23 @@ test('a missing month is left out; nothing loaded gives no months', async () => 
   assert.deepEqual((await loadOutlook({ fetchFn: fetchFrom({}), urls: URLS })).months, []);
 });
 
-test('a forward-looking output is not shown: its words are not approved', async () => {
+test('the current outlook (mode forecast) loads as the live month, first, with its build date', async () => {
   const f = files();
-  f['o/manifest.json'] = { ...f['o/manifest.json'], mode: 'forecast' };
-  assert.deepEqual((await loadOutlook({ fetchFn: fetchFrom(f), urls: URLS })).months.map((m) => m.target), ['2025-12']);
+  f['o/manifest.json'] = { ...f['o/manifest.json'], mode: 'forecast', target_month: '2026-11', last_observed_month: '2026-10', based_on_data_to: '2026-10-31', issued_at: '2026-11-17T05:03:44.959Z', median_years: [2012, 2025], nrt_months: ['2026-08', '2026-10'] };
+  f['o/hindcast/manifest.json'] = { ...f['o/hindcast/manifest.json'], median_years: [2012, 2024], nrt_months: ['2025-10', '2025-11'] };
+  const { months, liveFailed } = await loadOutlook({ fetchFn: fetchFrom(f), urls: URLS });
+  assert.deepEqual(months.map((m) => [m.target, m.live, m.checked]), [['2026-11', true, false], ['2025-12', false, true]]);
+  assert.equal(months[0].builtOn, '2026-11-17');
+  assert.deepEqual(months.map((m) => [m.medianYears, m.nrtMonths]), [[[2012, 2025], ['2026-08', '2026-10']], [[2012, 2024], null]], 'a checked month has no provisional months');
+  assert.equal(liveFailed, false);
+});
+
+test('an unknown mode is refused, and a failed current month is reported', async () => {
+  const f = files();
+  f['o/manifest.json'] = { ...f['o/manifest.json'], mode: 'nowcast' };
+  const r = await loadOutlook({ fetchFn: fetchFrom(f), urls: URLS });
+  assert.deepEqual(r.months.map((m) => m.target), ['2025-12']);
+  assert.equal(r.liveFailed, true);
 });
 
 test('without report.json there is no track record and no base rate', async () => {
@@ -62,4 +75,24 @@ test('without report.json there is no track record and no base rate', async () =
   assert.equal(track, null);
   assert.equal(months[0].baseRate, null);
   assert.equal(trackRecord(null, null), null);
+});
+
+test('median_years and nrt_months: absent or null is fine, a malformed value is refused', () => {
+  assert.deepEqual(parseMedianYears([2012, 2025]), [2012, 2025]);
+  assert.equal(parseMedianYears(undefined), null);
+  assert.deepEqual(parseNrtMonths(['2026-08', '2026-10']), ['2026-08', '2026-10']);
+  assert.equal(parseNrtMonths(null), null);
+  assert.equal(parseNrtMonths(undefined), null);
+  for (const bad of [[2025, 2012], ['2012', '2025'], [2012], 2012, [2012.5, 2025]]) assert.throws(() => parseMedianYears(bad), TypeError);
+  for (const bad of [['2026-10', '2026-08'], ['2026-13', '2026-13'], ['2026-8', '2026-10'], '2026-08', []]) assert.throws(() => parseNrtMonths(bad), TypeError);
+});
+
+test('a forecast manifest without nrt_months loads with no provisional months; a malformed one fails that month', async () => {
+  const f = files();
+  f['o/manifest.json'] = { ...f['o/manifest.json'], mode: 'forecast', target_month: '2026-11', based_on_data_to: '2026-10-31' };
+  const ok = await loadOutlook({ fetchFn: fetchFrom(f), urls: URLS });
+  assert.deepEqual([ok.months[0].target, ok.months[0].nrtMonths, ok.months[0].medianYears, ok.liveFailed], ['2026-11', null, null, false]);
+  f['o/manifest.json'] = { ...f['o/manifest.json'], nrt_months: ['2026-10'] };
+  const bad = await loadOutlook({ fetchFn: fetchFrom(f), urls: URLS });
+  assert.deepEqual([bad.months.map((m) => m.target), bad.liveFailed], [['2025-12'], true]);
 });

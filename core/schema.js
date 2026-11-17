@@ -90,6 +90,35 @@ export function validateManifest(m) {
   if (!Array.isArray(m.caveats) || m.caveats.some((c) => typeof c !== 'string')) {
     e.push(err('BAD_CAVEATS', 'caveats', 'caveats must be an array of ids'));
   }
+  if (m.nrt_months !== undefined) {
+    const n = m.nrt_months;
+    for (const s of SENSORS) {
+      if (!isObj(n) || !Array.isArray(n[s]) || n[s].some((x) => Number.isNaN(monthNum(x)))) {
+        e.push(err('BAD_NRT_MONTHS', `nrt_months.${s}`, `nrt_months.${s} must be an array of YYYY-MM`));
+      }
+    }
+  }
+  return e;
+}
+
+const isMonthPair = (v) => Array.isArray(v) && v.length === 2 && !Number.isNaN(monthNum(v[0])) && !Number.isNaN(monthNum(v[1])) && monthNum(v[0]) <= monthNum(v[1]);
+
+/**
+ * Outlook manifest (data/outlook/manifest.json) and its hindcast/manifest.json: only the
+ * caveat fields the app reads. `median_years` is [from, to] (years of the target month's usual
+ * median); `nrt_months` is [first, last] near-real-time input month or null (outlook only).
+ * @param {unknown} m @param {{hindcast?: boolean}} [opts]
+ */
+export function validateOutlookManifest(m, { hindcast = false } = {}) {
+  const e = [];
+  if (!isObj(m)) return [err('NOT_OBJECT', '', 'manifest must be an object')];
+  const y = m.median_years;
+  if (!Array.isArray(y) || y.length !== 2 || !y.every((v) => Number.isInteger(v) && v >= 1900 && v <= 2200) || y[0] > y[1]) {
+    e.push(err('BAD_MEDIAN_YEARS', 'median_years', 'median_years must be [from, to] years, from <= to'));
+  }
+  if (!hindcast && m.nrt_months !== null && !isMonthPair(m.nrt_months)) {
+    e.push(err('BAD_NRT_MONTHS', 'nrt_months', 'nrt_months must be null or [first, last] as YYYY-MM, first <= last'));
+  }
   return e;
 }
 

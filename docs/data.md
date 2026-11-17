@@ -395,6 +395,12 @@ For a human to eyeball on the FIRMS map (pan to the Pantanal, set the date to 20
 
 Written by `pipeline/outlook.js`; the fields and their meaning are in `docs/method.md` section 7. `tiles/<id>.json` (forecast: `p`, `no_skill`, `median`) and `hindcast/` (`manifest.json` plus `tiles/<id>.json`: the latest test month's `p` next to `observed`, `median` and `value`, out of sample). Neither is published yet (`pipeline/publish.js` does not copy them).
 
+Caveat fields, written so the app never hard-codes a month (`core/schema.js` `validateOutlookManifest`):
+
+- `median_years: [from, to]` in both manifests: first and last year of the same-calendar-month median of the target month (`core/baseline.js`, over the cells that have a median). Example: `[2012, 2025]` for 2026-11, `[2012, 2024]` for the 2025-12 hindcast.
+- `nrt_months: [first, last] | null` in the outlook manifest only: the near-real-time (NRT) months among the model inputs. Archive months count when the sensor that supplied them (S-NPP, else NOAA-20; MODIS is not used) is listed in the build manifest's `nrt_months`; every usable `--live` month counts. `null` when none, and also when the build manifest has no `nrt_months` and no live data is fed.
+- The build manifest gets `nrt_months: {modis, viirs, noaa20}` (arrays of `YYYY-MM`) from `node pipeline/build.js ... --products raw/area-2026/products.json` (`tools/fetch-area.mjs` writes that file; a mixed `SP+NRT` month counts as NRT). Without `--products` the field is absent. The 2026 Brazil build was not rerun: its `manifest.json` was patched with the same `nrtMonthsOf()` output (2026-11-17); the next full build writes it itself.
+
 ## Area API gap fill, 2026-01-01 to 2026-10-31 (2026-11-17)
 
 `node tools/fetch-area.mjs --from 2026-01-01 --to 2026-10-31` fills the gap after the 2025 country files from the FIRMS area API

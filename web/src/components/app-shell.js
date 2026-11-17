@@ -25,8 +25,8 @@ const EYEBROWS = {
   sensors: 'Sensors · two records, one series',
   anomalies: 'Anomalies · each month against its own history',
   live: 'Live · this fire season',
-  // The hindcast comes from the real archive even when the calendar runs on synthetic data.
-  hindcast: 'Hindcast · real FIRMS archive, Brazil',
+  // The outlook comes from real FIRMS data even when the calendar runs on synthetic data.
+  hindcast: 'Outlook · real FIRMS data, Brazil',
 };
 const sameBbox = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
 
@@ -47,7 +47,7 @@ export const heroModel = ({ view, bbox, region = null, name = null, from, to }, 
 };
 
 // One result group per view; a disabled view's group stays hidden.
-export const GROUP_IDS = ['calendar', 'sensors', 'anomalies', 'live', 'hindcast'];
+export const GROUP_IDS = ['calendar', 'sensors', 'anomalies', 'hindcast', 'live'];
 
 // NOTICE and LICENSE live in the repo root and are not deployed (.vercelignore), so they are
 // plain text here, not links.

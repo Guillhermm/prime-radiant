@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BANNED, COPY, MONTH_FACTS, dayAfter, dayName, monthName } from './outlook-copy.js';
+import { BANNED, COPY, MONTH_FACTS, SEASON_CAVEATS, dayAfter, dayName, monthName, monthSpan } from './outlook-copy.js';
 
-const dec = { target: '2025-12', checked: true, basedOn: '2025-11-30', trainedTo: '2020-12', archiveEnd: '2025-12', baseRate: 0.4512, summary: { brier: 0.2192, shareAbove: 0.3474, half: 202, halfAbove: 110 } };
-const jan = { target: '2026-01', checked: false, basedOn: '2025-12-31', trainedTo: '2020-12', archiveEnd: '2025-12', baseRate: null, summary: null };
+const dec = { target: '2025-12', checked: true, medianYears: [2012, 2024], basedOn: '2025-11-30', trainedTo: '2020-12', archiveEnd: '2025-12', baseRate: 0.4512, summary: { brier: 0.2192, shareAbove: 0.3474, half: 202, halfAbove: 110 } };
+const jan = { target: '2026-01', checked: false, medianYears: [2013, 2025], basedOn: '2025-12-31', trainedTo: '2020-12', archiveEnd: '2025-12', baseRate: null, summary: null };
+const nov = { target: '2026-11', checked: false, live: true, medianYears: [2012, 2025], nrtMonths: ['2026-08', '2026-10'], basedOn: '2026-10-31', builtOn: '2026-11-17', trainedTo: '2020-12', archiveEnd: '2026-10', baseRate: null, summary: null };
 const track = { bss: 0.0604, ci: [0.0454, 0.0772], from: '2022', to: '2025', trainedTo: '2020' };
 
 /** Every string COPY can produce for the two months, with the sample arguments the view passes. */
@@ -14,7 +15,7 @@ const allCopy = () => {
     else if (Array.isArray(v)) v.forEach(walk);
     else if (v && typeof v === 'object') Object.values(v).forEach(walk);
     else if (typeof v === 'function') {
-      for (const args of [[dec], [jan], [dec, 'happened'], [jan, 'hindcast'], [70, true], [30, false], [50, true], ['12', '9'], [true, '9'], [false, '9'], [track],
+      for (const args of [[dec], [jan], [nov], [nov, dec], [nov, 'hindcast'], [dec, 'happened'], [jan, 'hindcast'], [70, true], [30, false], [50, true], ['12', '9'], [true, '9'], [false, '9'], [track],
         [{ withLean: 2, called: 3, close: 1, noLean: 1 }], [{ above: 1, skill: 4 }], ['9.5°S 47.5°W', 'Tocantins'], [true], [false]]) {
         try { walk(v(...args)); } catch { /* a function that does not take these arguments */ }
       }
@@ -22,6 +23,7 @@ const allCopy = () => {
   };
   walk(COPY);
   walk(MONTH_FACTS);
+  walk(SEASON_CAVEATS);
   return out.filter(Boolean);
 };
 
@@ -54,13 +56,13 @@ test('gate V5 sentences built from the data files', () => {
   assert.equal(COPY.brier(dec), 'December 2025: Brier 0.22 (0 is perfect). The past-rate rule (based on whether last month was above usual) also scored 0.22; a flat 45% scored 0.24. One month says little.');
   assert.equal(COPY.aggregate(dec), 'Squares at 50% or more ended above usual 110 of 202 times (54%), against 35% of all squares.');
   assert.equal(COPY.baseRate(dec), 'In a typical month about 45% of squares end above usual; in December 2025, 35% did.');
-  assert.equal(COPY.track(track), 'Over 2022-2025 its Brier score was 6% better (95% CI 4.5-7.7%) than the past-rate rule, in squares with usual activity above 1. Trained on years to 2020; the model was chosen using 2022-2025 scores.');
+  assert.equal(COPY.track(track), 'Over 2022-2025 its Brier score was 6% better (95% CI 4.5–7.7%) than the past-rate rule, in squares with usual activity above 1. Trained on years to 2020; the model was chosen using 2022-2025 scores.');
   assert.equal(COPY.legendUsual(dec), "Usual is the median of this square's earlier Decembers, 2012-2024.");
   assert.equal(COPY.legendUsual(jan), "Usual is the median of this square's earlier Januaries, 2013-2025.");
 });
 
 test('a month the gate gave no figures for leaves those sentences out', () => {
-  const nov = { ...dec, target: '2025-11' };
+  const nov = { ...dec, target: '2025-11', medianYears: null };
   assert.equal(COPY.brier(nov), 'November 2025: Brier 0.22 (0 is perfect).');
   assert.equal(COPY.legendUsual(nov), null);
   assert.equal(COPY.baseRate({ ...dec, baseRate: null }), null);
@@ -81,4 +83,34 @@ test('the definition, the short month labels and the map subtitle follow the mon
   assert.equal(COPY.monthOptionShort(jan), 'Jan 2026 · not checked');
   assert.equal(COPY.mapSub(dec, 'happened'), 'Brazil only · 1° squares · outcome, December 2025');
   assert.equal(COPY.mapSub(dec, 'hindcast'), 'Brazil only · 1° squares · model trained on years to 2020');
+});
+
+test('the live outlook uses the gate V7 wording', () => {
+  assert.equal(COPY.title(nov), 'November 2026 outlook, from data through October 31 (does not include fires detected so far this month). November is a transition month; low confidence.');
+  assert.equal(COPY.title({ ...nov, target: '2026-12', basedOn: '2026-11-30' }), 'December 2026 outlook, from data through November 30 (does not include fires detected so far this month). December is a transition month; low confidence.');
+  assert.ok(COPY.title({ ...nov, target: '2027-06', basedOn: '2027-05-31' }).endsWith('so far this month).'), 'no transition sentence in June');
+  assert.equal(COPY.definition(nov, dec), 'An outlook runs the model on the latest complete month. The December 2025 hindcast shows how the same model did on a month we can check.');
+  assert.deepEqual(COPY.provisional(nov), ['Aug-Oct 2026 use near-real-time data; they will be replaced by final data.', 'Near-real-time months may include about 1% non-fire heat sources.']);
+  assert.deepEqual(COPY.provisional(dec), []);
+  assert.deepEqual(COPY.provisional({ ...nov, nrtMonths: null }), [], 'no near-real-time months, no provisional lines');
+  assert.equal(COPY.legendUsual(nov), "Usual is the median of this square's earlier Novembers, 2012-2025.");
+  assert.match(COPY.track({ bss: 0.0632, ci: [0.047, 0.0814], from: '2022', to: '2025', trainedTo: '2020' }), /was 6% better \(95% CI 4\.7–8\.1%\)/);
+  assert.equal(COPY.monthOption(nov), 'November 2026 · outlook');
+  assert.equal(COPY.monthOptionShort(nov), 'Nov 2026 · outlook');
+  assert.equal(COPY.noOutcome(nov), 'Not checked yet: November 2026 is still under way.');
+  assert.equal(COPY.mapSub(nov, 'hindcast'), 'Brazil only · 1° squares · data through 31 Oct 2026');
+  assert.equal(COPY.tagKind(nov), 'Outlook');
+  assert.equal(COPY.tagKind(dec), 'Hindcast');
+  assert.equal(COPY.tab, 'Outlook');
+  assert.equal(COPY.trackNote, 'Validated on standard-processing data (2022-2025); near-real-time months are provisional. August and September 2023 are missing from the test set (partial July 2023).');
+});
+
+test('a month outside the transition seasons gets no low-confidence clause', () => {
+  assert.equal(COPY.title({ ...nov, target: '2026-08', basedOn: '2026-07-31' }), 'August 2026 outlook, from data through July 31 (does not include fires detected so far this month).');
+});
+
+test('near-real-time spans read as one month, a range in one year, or across years', () => {
+  assert.equal(monthSpan(['2026-10', '2026-10']), 'Oct 2026');
+  assert.equal(monthSpan(['2026-08', '2026-10']), 'Aug-Oct 2026');
+  assert.equal(monthSpan(['2025-11', '2026-02']), 'Nov 2025-Feb 2026');
 });

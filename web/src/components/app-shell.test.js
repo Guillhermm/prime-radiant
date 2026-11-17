@@ -7,7 +7,7 @@ import { VIEWS } from '../views.js';
 test('disabled views are absent from the tabs', () => {
   const off = VIEWS.map((v) => ({ ...v, enabled: v.id !== 'live' }));
   assert.deepEqual(tabsModel(off, 'calendar').map((t) => [t.id, t.selected]), [['calendar', true], ['sensors', false], ['anomalies', false], ['hindcast', false]]);
-  assert.deepEqual(tabsModel(VIEWS, 'sensors').map((t) => [t.id, t.selected]), [['calendar', false], ['sensors', true], ['anomalies', false], ['live', false], ['hindcast', false]]);
+  assert.deepEqual(tabsModel(VIEWS, 'sensors').map((t) => [t.id, t.selected]), [['calendar', false], ['sensors', true], ['anomalies', false], ['hindcast', false], ['live', false]]);
 });
 
 test('tab keys wrap and ignore others', () => {
@@ -46,7 +46,7 @@ test('hero falls back to a custom area and to a prompt without an area', () => {
   assert.equal(heroModel({ view: 'live', bbox: [1, 2, 3, 4] }, { presets: [] }).title, 'Custom area');
   assert.equal(heroModel({ view: 'sensors', bbox: [1, 2, 3, 4] }, { synthetic: true }).eyebrow, 'Sensors · two records, one series · Synthetic data');
   assert.equal(heroModel({ view: 'anomalies', bbox: [1, 2, 3, 4] }).eyebrow, 'Anomalies · each month against its own history');
-  assert.equal(heroModel({ view: 'hindcast', bbox: [1, 2, 3, 4] }, { synthetic: true }).eyebrow, 'Hindcast · real FIRMS archive, Brazil', 'the hindcast is real data, never tagged synthetic');
+  assert.equal(heroModel({ view: 'hindcast', bbox: [1, 2, 3, 4] }, { synthetic: true }).eyebrow, 'Outlook · real FIRMS data, Brazil', 'the outlook is real data, never tagged synthetic');
   const none = heroModel({ view: 'calendar', bbox: null });
   assert.equal(none.title, 'Choose an area');
   assert.match(none.subtitle, /example area/);

@@ -2,6 +2,7 @@
  * Build CLI: FIRMS archive files -> tiles + manifest.
  *   node pipeline/build.js --in raw/country --in raw/firms-2026 --out data/ [--bbox w,s,e,n]
  *     [--domain pipeline/domain/brazil.geojson] [--admin1 pipeline/domain/brazil-admin1.geojson]
+ *     [--products raw/area-2026/products.json]  (writes nrt_months to the manifest)
  * With --domain, records outside the polygon are dropped (clipped_by_domain) after the bbox
  * prefilter and domain.json is written next to the manifest. Coverage still counts them.
  * Archive files only: NRT records (no `type` field) are skipped and counted. One year at a
@@ -19,7 +20,7 @@ import { checkBbox } from '../core/tiles.js';
 import { polygonsOf, bboxOfPolygons, createClipper } from '../core/domain.js';
 import { readFirms, newStats } from './read.js';
 import { binRecords, createBinResult } from './bin.js';
-import { createCoverage, buildManifest, coverageIndexes } from './manifest.js';
+import { createCoverage, buildManifest, coverageIndexes, nrtMonthsOf } from './manifest.js';
 import { compareTileIds, writeTileSet } from './write-tiles.js';
 import { compactInto, countsOf, createStore, tileIdsOf, totalsOf } from './compact.js';
 import { regionOf, writeOverview } from './overview.js';
@@ -49,9 +50,9 @@ export function inBbox([w, s, e, n], lon, lat) {
 
 /**
  * @param {{inputs: string[], outDir: string, bbox?: number[], month0?: string, dataVersion?: string,
- *   generatedAt?: string, baseUrl?: string, domainFile?: string, admin1File?: string, staticMask?: boolean}} o
+ *   generatedAt?: string, baseUrl?: string, domainFile?: string, admin1File?: string, staticMask?: boolean, productsFile?: string}} o
  */
-export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVersion, generatedAt = new Date().toISOString(), baseUrl = 'data/', domainFile, admin1File, staticMask = true }) {
+export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVersion, generatedAt = new Date().toISOString(), baseUrl = 'data/', domainFile, admin1File, staticMask = true, productsFile }) {
   const t0 = performance.now();
   if (bbox) checkBbox(bbox);
   let clipper, domainBox, domainInfo, region = null;
@@ -140,6 +141,7 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
   const tileIds = [...new Set([...tileIdsOf(store), ...Object.values(loose).flatMap((f) => Object.keys(f))])].sort(compareTileIds);
   const manifest = buildManifest({
     month0, days: coverage.days(), acquisition: coverage.acquisition(), tiles: tileIds, generatedAt, baseUrl, domain: domainInfo,
+    nrtMonths: productsFile ? nrtMonthsOf(JSON.parse(fs.readFileSync(productsFile, 'utf8'))) : undefined,
     dataVersion: dataVersion ?? generatedAt.slice(0, 10).replaceAll('-', ''),
   });
   const written = writeTileSet(tileIds, countsFor, coverageIndexes(manifest), outDir);
@@ -181,7 +183,7 @@ function joinBbox(argv) {
 async function main() {
   const { values } = parseArgs({ args: joinBbox(process.argv.slice(2)), options: {
     in: { type: 'string', multiple: true }, out: { type: 'string' }, bbox: { type: 'string' },
-    domain: { type: 'string' }, admin1: { type: 'string' }, 'no-static-mask': { type: 'boolean', default: false }, month0: { type: 'string' }, 'data-version': { type: 'string' }, 'base-url': { type: 'string' },
+    domain: { type: 'string' }, admin1: { type: 'string' }, 'no-static-mask': { type: 'boolean', default: false }, month0: { type: 'string' }, 'data-version': { type: 'string' }, 'base-url': { type: 'string' }, products: { type: 'string' },
   } });
   if (!values.in?.length || !values.out) {
     console.error('usage: node pipeline/build.js --in <dir|file> [--in ...] --out <dir> [--bbox w,s,e,n] [--domain file.geojson] [--month0 YYYY-MM]');
@@ -190,7 +192,7 @@ async function main() {
   const bbox = values.bbox ? values.bbox.split(',').map(Number) : undefined;
   const { stats } = await build({
     inputs: values.in, outDir: values.out, bbox, month0: values.month0,
-    domainFile: values.domain, admin1File: values.admin1, staticMask: !values['no-static-mask'], dataVersion: values['data-version'], baseUrl: values['base-url'],
+    domainFile: values.domain, admin1File: values.admin1, staticMask: !values['no-static-mask'], dataVersion: values['data-version'], baseUrl: values['base-url'], productsFile: values.products,
   });
   console.log(JSON.stringify(stats, null, 2));
 }

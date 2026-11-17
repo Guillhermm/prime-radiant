@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createCoverage, buildManifest, coverageIndexes } from './manifest.js';
+import { createCoverage, buildManifest, coverageIndexes, nrtMonthsOf } from './manifest.js';
 import { validateManifest } from '../core/schema.js';
 
 const rec = (sensor, satellite, utcDay, hasType = true) => ({ sensor, satellite, utcDay, hasType, lat: 0, lon: 0 });
@@ -79,4 +79,16 @@ test('a satellite month between its first and last month with no record is parti
   [rec('viirs', 'SNPP', '2022-05-01'), rec('viirs', 'SNPP', '2022-07-31')].forEach((r) => c.add(r));
   const m = buildManifest({ month0: '2000-01', days: c.days(), acquisition: c.acquisition(), tiles: [], dataVersion: 'v', generatedAt: 'x' });
   assert.ok(m.partial_months.viirs.includes('2022-06'));
+});
+
+test('nrtMonthsOf maps product families to sensors; mixed months count as NRT', () => {
+  const products = { products: { modis: { '2026-08': 'SP', '2026-09': 'NRT' }, 'viirs-snpp': { '2026-07': 'SP+NRT', '2026-08': 'NRT' }, 'viirs-noaa20': { '2026-08': 'SP' } } };
+  assert.deepEqual(nrtMonthsOf(products), { modis: ['2026-09'], viirs: ['2026-07', '2026-08'], noaa20: [] });
+  assert.deepEqual(nrtMonthsOf({}), { modis: [], viirs: [], noaa20: [] });
+});
+test('nrt_months passes through to a valid manifest, and is absent without products', () => {
+  const nrtMonths = nrtMonthsOf({ products: { modis: { '2012-03': 'NRT' } } });
+  const m = buildManifest({ month0: '2000-01', days: days(base), tiles: [], dataVersion: 'v', generatedAt: 'x', nrtMonths, caveats: [], domain: undefined });
+  assert.deepEqual(m.nrt_months, { modis: ['2012-03'], viirs: [], noaa20: [] });
+  assert.ok(!('nrt_months' in make(days(base))));
 });

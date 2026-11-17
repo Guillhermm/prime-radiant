@@ -416,7 +416,7 @@
 .ol-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .ol-head { display: grid; gap: 0.5rem; }
 .ol-head .eyebrow { margin: 0; }
-.ol-title { margin: 0; font-size: clamp(1.25rem, 1rem + 1vw, 1.625rem); line-height: 1.2; letter-spacing: -0.015em; text-wrap: balance; }
+.ol-title { margin: 0; font-size: 1.375rem; line-height: 1.2; letter-spacing: -0.015em; text-wrap: balance; }
 .ol-title .tag { vertical-align: 0.3em; }
 .tag-exp { border-color: var(--color-warn); color: var(--color-warn); }
 .tag-hc { border-style: solid; background: var(--color-surface-2); color: var(--color-text); }
@@ -506,3 +506,11 @@
 }
 .ol-plate .hm-readout { display: block; text-align: center; text-wrap: balance; }
 .ol-plate .hm-readout .hm-sw { display: inline-block; margin-inline-end: 0.375rem; vertical-align: -0.0625rem; }
+
+.ol-caveat-more { display: grid; gap: 0.125rem; margin-block-start: 0.375rem; }
+.ol-caveat-more:empty { display: none; }
+.ol-caveat-line { font-weight: 500; }
+.ol-live-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; color: var(--color-warn); font-size: 0.875rem; }
+.ol-live-failed[hidden] { display: none; }
+.ol-title { overflow-wrap: anywhere; }
+@media (max-width: 40rem) { .ol-title { font-size: 1.25rem; } }
