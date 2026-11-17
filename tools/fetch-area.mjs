@@ -1,19 +1,22 @@
 // Fills the archive gap after the yearly country files with the FIRMS area API (needs MAP_KEY in the
 // environment or in .env; the key is never logged, written or left in an error message).
 //   node tools/fetch-area.mjs --from 2026-01-01 --to 2026-10-31 [--out raw/area-2026] [--delay 1500]
-// Per sensor family and day the standard-processing (SP) product is used where FIRMS has it, else
-// near-real-time (NRT). Windows are at most 5 days, never cross the SP/NRT boundary, and are written
-// to <out>/<source>/<source>_<start>.csv (the modis_ prefix keeps MODIS out of the static-mask pass).
-// A window already on disk is kept, so an interrupted run resumes. NRT rows carry no `type` column:
+// Per sensor family and day the standard-processing (SP) product is used where FIRMS has it (asked of
+// the data availability endpoint each run), else near-real-time (NRT). Windows are at most 5 days,
+// never cross the SP/NRT boundary or a month end, and are written to
+// <out>/<source>/<source>_<start>_<end>.csv (the modis_ prefix keeps MODIS out of the static-mask pass).
+// A window already on disk is kept, so an interrupted run resumes; a file the plan no longer names
+// (NRT that SP now covers, a window cut short by an earlier --to) is deleted. NRT rows carry no `type` column:
 // the file gets `type` = 0 so the build reads them (an assumption, see docs/data.md).
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { polygonsOf, bboxOfPolygons } from '../core/domain.js';
 
 const BASE = 'https://firms.modaps.eosdis.nasa.gov/api/area/csv';
-/** Last day each SP product covers (checked against the data availability endpoint on 2026-11-17). */
+const AVAILABILITY = 'https://firms.modaps.eosdis.nasa.gov/api/data_availability/csv';
+/** Last day each SP product covered on 2026-11-17; a run replaces spTo with what the availability endpoint says. */
 export const FAMILIES = [
   { family: 'modis', sp: 'MODIS_SP', nrt: 'MODIS_NRT', spTo: '2026-08-31' },
   { family: 'viirs-snpp', sp: 'VIIRS_SNPP_SP', nrt: 'VIIRS_SNPP_NRT', spTo: '2026-07-31' },
@@ -25,15 +28,35 @@ const WINDOW = 5;
 const dayNum = (d) => Date.parse(`${d}T00:00:00Z`) / DAY;
 const dayStr = (n) => new Date(n * DAY).toISOString().slice(0, 10);
 
-/** Windows of at most 5 days from `from` to `to` inclusive, split where SP gives way to NRT. */
+const monthEnd = (n) => { const d = new Date(n * DAY); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0) / DAY; };
+
+/** Windows of at most 5 days from `from` to `to` inclusive, split where SP gives way to NRT and at month ends,
+ * so a finished month always maps to the same files. */
 export const plan = (from, to, families = FAMILIES) => families.flatMap(({ family, sp, nrt, spTo }) => {
   const out = [];
   const segments = [[dayNum(from), Math.min(dayNum(to), dayNum(spTo)), sp, 'SP'], [Math.max(dayNum(from), dayNum(spTo) + 1), dayNum(to), nrt, 'NRT']];
   for (const [a, b, source, product] of segments) {
-    for (let s = a; s <= b; s += WINDOW) out.push({ family, source, product, start: dayStr(s), days: Math.min(WINDOW, b - s + 1) });
+    for (let m = a; m <= b; m = monthEnd(m) + 1) {
+      const z = Math.min(b, monthEnd(m));
+      for (let s = m; s <= z; s += WINDOW) {
+        const days = Math.min(WINDOW, z - s + 1);
+        out.push({ family, source, product, start: dayStr(s), end: dayStr(s + days - 1), days });
+      }
+    }
   }
   return out;
 });
+
+export const fileOf = (w) => join(w.source, `${w.source.toLowerCase()}_${w.start}_${w.end}.csv`);
+
+/** FAMILIES with spTo taken from the availability CSV (data_id,min_date,max_date). */
+export const withCoverage = (csv, families = FAMILIES) => {
+  const max = new Map(csv.trim().split('\n').slice(1).map((l) => l.trim().split(',')).map(([id, , to]) => [id, to]));
+  return families.map((f) => {
+    if (!validDate(max.get(f.sp))) throw new Error(`fetch-area: the availability answer has no end date for ${f.sp}`);
+    return { ...f, spTo: max.get(f.sp) };
+  });
+};
 
 /** Product used per family and month, for the science gate: {family: {'2026-01': 'SP', '2026-09': 'NRT'}} (mixed months read 'SP+NRT'). */
 export const productsByMonth = (windows) => {
@@ -86,14 +109,36 @@ export const withType = (csv) => {
   return `${lines.map((l, i) => `${l.replace(/\r$/, '')},${i === 0 ? 'type' : '0'}`).join('\n')}\n`;
 };
 
-export const fetchArea = async ({ from, to, out, bbox, key, fetchFn = fetch, delay = 1500, sleep = sleepFor, retries = 2, log = console.log }) => {
+const coverage = async ({ key, fetchFn }) => {
+  const res = await fetchFn(`${AVAILABILITY}/${key}/ALL`);
+  const body = await res.text();
+  if (!res.ok || !body.startsWith('data_id,')) throw new Error(redact(`fetch-area: availability answered HTTP ${res.status}: ${body.slice(0, 120).replace(/\s+/g, ' ')}`, key));
+  return withCoverage(body);
+};
+
+/** Deletes the CSVs (and leftover .part files) under the source folders that `windows` does not name. */
+export const prune = async (out, windows, families = FAMILIES) => {
+  const keep = new Set(windows.map(fileOf));
+  const removed = [];
+  for (const source of families.flatMap((f) => [f.sp, f.nrt])) {
+    for (const name of await readdir(join(out, source)).catch(() => [])) {
+      const rel = join(source, name);
+      if (/\.csv(\.part)?$/.test(name) && !keep.has(rel)) { await rm(join(out, rel)); removed.push(rel); }
+    }
+  }
+  return removed;
+};
+
+export const fetchArea = async ({ from, to, out, bbox, key, families = null, fetchFn = fetch, delay = 1500, sleep = sleepFor, retries = 2, log = console.log }) => {
   if (!key) throw new Error('fetch-area: MAP_KEY is not set (environment or .env)');
   // The key becomes a URL path segment, so anything but letters and digits could reroute the request.
   if (!/^[A-Za-z0-9]+$/.test(key)) throw new Error('fetch-area: MAP_KEY must be letters and digits only');
-  const windows = plan(from, to);
+  const windows = plan(from, to, families ?? await coverage({ key, fetchFn }));
+  const removed = await prune(out, windows);
+  if (removed.length) log(`fetch-area: removed ${removed.length} files the plan no longer names`);
   let fetched = 0;
   for (const w of windows) {
-    const dest = join(out, w.source, `${w.source.toLowerCase()}_${w.start}.csv`);
+    const dest = join(out, fileOf(w));
     if (await present(dest)) continue;
     await mkdir(join(out, w.source), { recursive: true });
     const body = await getWindow({ w, bbox, key, fetchFn, sleep, retries });
@@ -106,7 +151,7 @@ export const fetchArea = async ({ from, to, out, bbox, key, fetchFn = fetch, del
   const products = productsByMonth(windows);
   await mkdir(out, { recursive: true });
   await writeFile(join(out, 'products.json'), `${JSON.stringify({ from, to, bbox, products }, null, 2)}\n`);
-  return { windows: windows.length, fetched, products };
+  return { windows: windows.length, fetched, removed: removed.length, products };
 };
 
 /** Domain bbox rounded outward to 0.01 degree. */

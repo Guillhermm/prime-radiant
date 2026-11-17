@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { liveCommands, outlookCommand, outlookDue, refresh } from './refresh-local.mjs';
+import { liveCommands, monthlyCommands, outlookCommand, outlookDue, previousMonthEnd, refresh } from './refresh-local.mjs';
 
 const roots = [];
 after(() => roots.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
@@ -47,8 +47,24 @@ test('live commands: Brazil only without a mask, share domain with one, --prev o
   assert.deepEqual(n.slice(0, 3), ['pipeline/live-merge.js', '--prev', 'data/live']);
 });
 
-test('outlook command reads the Brazil build and data/live, writes data/outlook', () => {
-  assert.deepEqual(outlookCommand(), ['pipeline/outlook.js', '--data', 'raw/build-brazil', '--live', 'data/live', '--out', 'data/outlook']);
+test('outlook command reads the 2026 Brazil build and data/live, writes data/outlook', () => {
+  assert.deepEqual(outlookCommand(), ['pipeline/outlook.js', '--data', 'raw/build-brazil-2026', '--live', 'data/live', '--out', 'data/outlook']);
+});
+
+test('previousMonthEnd: the last day of the month before, across a year end and a leap February', () => {
+  assert.equal(previousMonthEnd(new Date('2026-12-02T10:00:00')), '2026-11-30');
+  assert.equal(previousMonthEnd(new Date('2027-01-02T10:00:00')), '2026-12-31');
+  assert.equal(previousMonthEnd(new Date('2028-03-05T10:00:00')), '2028-02-29');
+});
+
+test('monthly commands: gap fill from 2026-01-01 through last month, build with the products file, then the outlook', () => {
+  const [fill, build, outlook] = monthlyCommands(new Date('2026-12-02T10:00:00'));
+  assert.deepEqual(fill, ['tools/fetch-area.mjs', '--from', '2026-01-01', '--to', '2026-11-30', '--out', 'raw/area-2026']);
+  assert.equal(build[0], 'pipeline/build.js');
+  assert.deepEqual(build.filter((a, i) => build[i - 1] === '--in'), ['raw/country', 'raw/area-2026']);
+  assert.equal(build[build.indexOf('--products') + 1], 'raw/area-2026/products.json');
+  assert.ok(build.includes('--admin1'));
+  assert.deepEqual(outlook, outlookCommand());
 });
 
 test('daily run on a day the outlook is current: live refreshed, outlook skipped', async () => {
@@ -61,13 +77,29 @@ test('daily run on a day the outlook is current: live refreshed, outlook skipped
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'data/outlook/manifest.json'))).issued_at, '2026-11-03T10:00:00');
 });
 
-test('first days of a new month: the outlook is rebuilt and swapped in', async () => {
+test('first days of a new month: gap fill, build and outlook run in order and are swapped in', async () => {
   const root = makeRoot({ issued: '2026-11-03T10:00:00' });
   const { r, ran } = await run(root, new Date('2026-12-02T10:00:00'));
   assert.deepEqual(r, { live: true, outlook: true });
-  assert.equal(ran.at(-1), 'pipeline/outlook.js');
+  assert.deepEqual(ran.slice(2), ['tools/fetch-area.mjs', 'pipeline/build.js', 'pipeline/outlook.js']);
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'data/outlook/manifest.json'))).fresh, true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'raw/build-brazil-2026/manifest.json'))).fresh, true);
+  assert.ok(!fs.existsSync(path.join(root, 'raw/build-new')));
 });
+
+for (const failOn of ['tools/fetch-area.mjs', 'pipeline/build.js']) {
+  test(`a failed ${failOn} keeps the previous build and outlook and skips what follows`, async () => {
+    const root = makeRoot({ issued: '2026-11-03T10:00:00' });
+    fs.mkdirSync(path.join(root, 'raw/build-brazil-2026'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'raw/build-brazil-2026/manifest.json'), '{"old":true}');
+    const { r, ran, logs } = await run(root, new Date('2026-12-02T10:00:00'), { failOn });
+    assert.equal(r.outlook, false);
+    assert.equal(ran.at(-1), failOn);
+    assert.ok(logs.some((l) => /FAILED, build and data\/outlook unchanged/.test(l)));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'raw/build-brazil-2026/manifest.json'))).old, true);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'data/outlook/manifest.json'))).issued_at, '2026-11-03T10:00:00');
+  });
+}
 
 test('a failed download leaves data/live alone and is logged; the outlook step still runs when due', async () => {
   const root = makeRoot({ issued: '2026-11-03T10:00:00' });

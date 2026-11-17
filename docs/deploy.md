@@ -104,7 +104,13 @@ Status: live. `pipeline/publish.js` and the publish workflow are unit tested wit
 
 ## Local refresh (launchd)
 
-`tools/refresh-local.mjs` keeps `data/live` and `data/outlook` current on one machine without publishing anything: daily it downloads the NOAA-20 NRT 7-day file and runs `pipeline/live.js` and `pipeline/live-merge.js` (Brazil only, or with the static mask when `raw/static-mask.json` exists), and from the 2nd of a month on, when `data/outlook` was issued in an earlier month, it runs `pipeline/outlook.js --data raw/build-brazil --live data/live --out data/outlook`. A failed step keeps the previous folder. Log: `logs/refresh-local.log` (gitignored). `--force-outlook` rebuilds regardless.
+`tools/refresh-local.mjs` keeps `data/live` and `data/outlook` current on one machine without publishing anything. Daily it downloads the NOAA-20 NRT 7-day file and runs `pipeline/live.js` and `pipeline/live-merge.js` (Brazil only, or with the static mask when `raw/static-mask.json` exists). From the 2nd of a month on, when `data/outlook` was issued in an earlier month, it runs three steps in order:
+
+1. `tools/fetch-area.mjs --from 2026-01-01 --to <last day of the previous month>` extends `raw/area-2026` (needs `MAP_KEY` in `.env`; see `docs/data.md`). Days that FIRMS now has as standard processing (SP) replace their near-real-time (NRT) files.
+2. `pipeline/build.js` rebuilds `raw/build-brazil-2026` from `raw/country` and `raw/area-2026`, with `--products` so the manifest carries `nrt_months`.
+3. `pipeline/outlook.js --data raw/build-brazil-2026 --live data/live --out data/outlook`.
+
+Each step writes to a temporary folder that replaces the old one only on success. A failed gap fill or build skips the outlook, so it is never rebuilt on a stale build; the next daily run tries again. Log: `logs/refresh-local.log` (gitignored). `--force-outlook` runs the monthly steps regardless. A full monthly run took 22 minutes and 690 MB on a MacBook Air (`docs/data.md`).
 
 Install:
 

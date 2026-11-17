@@ -1,4 +1,5 @@
-// Local refresh of data/live (daily) and data/outlook (monthly), the same steps live.yml runs in CI.
+// Local refresh of data/live (daily, the same steps live.yml runs in CI) and, monthly, the 2026 gap
+// fill, the Brazil build on top of it and data/outlook.
 //   node tools/refresh-local.mjs [--force-outlook]
 // Meant for launchd (tools/launchd, docs/deploy.md). Logs to logs/refresh-local.log (gitignored).
 // Nothing here publishes or touches R2.
@@ -30,7 +31,25 @@ export const liveCommands = ({ mask = null, maskVersion = null, prevExists = fal
   ['pipeline/live-merge.js', ...(prevExists ? ['--prev', 'data/live'] : []), '--next', 'raw/live-new', '--out', 'raw/live-merged'],
 ];
 
-export const outlookCommand = () => ['pipeline/outlook.js', '--data', 'raw/build-brazil', '--live', 'data/live', '--out', 'data/outlook'];
+/** The yearly country files end with 2025; the area API covers everything after. */
+export const AREA_FROM = '2026-01-01';
+export const BUILD_DIR = 'raw/build-brazil-2026';
+
+/** Last day of the month before `now`, local time, as YYYY-MM-DD. */
+export const previousMonthEnd = (now) => {
+  const d = new Date(now.getFullYear(), now.getMonth(), 0);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/** The monthly steps: gap fill through the end of last month, the Brazil build on it, then the outlook. */
+export const monthlyCommands = (now) => [
+  ['tools/fetch-area.mjs', '--from', AREA_FROM, '--to', previousMonthEnd(now), '--out', 'raw/area-2026'],
+  ['pipeline/build.js', '--in', 'raw/country', '--in', 'raw/area-2026', '--out', 'raw/build-new',
+    '--domain', 'pipeline/domain/brazil.geojson', '--admin1', 'pipeline/domain/brazil-admin1.geojson', '--products', 'raw/area-2026/products.json'],
+  outlookCommand(),
+];
+
+export const outlookCommand = () => ['pipeline/outlook.js', '--data', BUILD_DIR, '--live', 'data/live', '--out', 'data/outlook'];
 
 const defaultDeps = (root) => ({
   log: (s) => {
@@ -46,13 +65,14 @@ const defaultDeps = (root) => ({
     fs.writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
   },
   node: (args) => {
-    const r = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     if (r.status !== 0) throw new Error(`node ${args[0]} failed: ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' | ')}`);
     return r.stdout;
   },
 });
 
-/** Runs the daily live refresh, then the outlook when due. A failed step leaves data/live and data/outlook as they were. */
+/** Runs the daily live refresh, then the monthly steps when due. A failed step leaves data/live, the build and
+ * data/outlook as they were, and a failed gap fill or build skips the outlook so it is never rebuilt on stale data. */
 export const refresh = async ({ root, now = new Date(), forceOutlook = false, ...over }) => {
   const d = { ...defaultDeps(root), ...over };
   const rel = (p) => path.join(root, p);
@@ -77,16 +97,25 @@ export const refresh = async ({ root, now = new Date(), forceOutlook = false, ..
     result.error = e.message;
   }
   if (forceOutlook || outlookDue(now, issuedAtOf(rel('data/outlook')))) {
+    const [fill, build, outlook] = monthlyCommands(now);
+    let step = 'gap fill';
     try {
+      d.node(fill);
+      d.log(`gap fill: raw/area-2026 through ${previousMonthEnd(now)}`);
+      step = 'build';
+      fs.rmSync(rel('raw/build-new'), { recursive: true, force: true });
+      d.node(build);
+      swap(rel('raw/build-new'), rel(BUILD_DIR));
+      d.log(`build: ${BUILD_DIR} rebuilt`);
+      step = 'outlook';
       fs.rmSync(rel('raw/outlook-new'), { recursive: true, force: true });
-      const args = outlookCommand();
-      args[args.indexOf('--out') + 1] = 'raw/outlook-new';
-      d.node(args);
+      outlook[outlook.indexOf('--out') + 1] = 'raw/outlook-new';
+      d.node(outlook);
       swap(rel('raw/outlook-new'), rel('data/outlook'));
       result.outlook = true;
       d.log('outlook: data/outlook rebuilt');
     } catch (e) {
-      d.log(`outlook: FAILED, data/outlook unchanged: ${e.message}`);
+      d.log(`${step}: FAILED, ${step === 'outlook' ? 'data/outlook' : 'build and data/outlook'} unchanged: ${e.message}`);
       result.error ??= e.message;
     }
   } else d.log('outlook: not due');

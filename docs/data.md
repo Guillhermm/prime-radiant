@@ -406,8 +406,14 @@ Caveat fields, written so the app never hard-codes a month (`core/schema.js` `va
 `node tools/fetch-area.mjs --from 2026-01-01 --to 2026-10-31` fills the gap after the 2025 country files from the FIRMS area API
 (`MAP_KEY` from the environment or `.env`, never logged or written). Five-day windows over the Brazil domain bbox (the server
 answered "Invalid day range. Expects [1..5]" to 10), SP where it exists, else NRT: MODIS SP to 2026-08-31, VIIRS SP (S-NPP and
-NOAA-20) to 2026-07-31. Files: `raw/area-2026/<source>/<source>_<start>.csv`, plus `products.json` (product per sensor and month, for
-the science gate). Product per month: MODIS SP 2026-01 to 08, NRT 2026-09 and 10; S-NPP and NOAA-20 SP 2026-01 to 07, NRT 2026-08 to 10.
+NOAA-20) to 2026-07-31 on 2026-11-17. Each run reads the SP end dates from the FIRMS data availability endpoint
+(`/api/data_availability/csv/<key>/ALL`, columns `data_id,min_date,max_date`), so days that become SP replace their NRT files.
+Windows never cross a month end. Files: `raw/area-2026/<source>/<source>_<start>_<end>.csv`; a file the current plan does not
+name (NRT that SP now covers, a window cut short by an earlier `--to`) is deleted before downloading, so a manual run with a later `--from` deletes the earlier months. Plus `products.json` (product per sensor and month, for
+the science gate). `tools/refresh-local.mjs` runs this monthly through the end of the previous month (`docs/deploy.md`). First full run on 2026-11-17
+(MacBook Air, `refresh-local.mjs --force-outlook`, every window downloaded again under the new file names: 198 windows): gap fill
+8 min, build 13.5 min, outlook 26 s, 22 min in all, 690 MB peak memory. The rebuilt tiles were byte-identical to the build from
+the old files, and the outlook differed only in `issued_at`. Product per month: MODIS SP 2026-01 to 08, NRT 2026-09 and 10; S-NPP and NOAA-20 SP 2026-01 to 07, NRT 2026-08 to 10.
 Facts found: the area API writes `acq_time` without leading zeros (the reader now pads it); NRT rows carry no `type`, so the NRT
 files get `type` = 0 appended. That default is a team choice, not a FIRMS value (the static-source mask still applies;
 offshore, volcano and static types are not filtered in those months, about 1% MODIS type-2 leak, gate V7). NRT months
