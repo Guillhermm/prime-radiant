@@ -233,7 +233,12 @@ months, NOAA-20 for NOAA-20 x K months (`core/partial.js`).
 7. Near-real-time data cannot be filtered by type (no `type` field in NRT files). The live view
    states the bias: about 0.4-1.5% extra in Aug-Nov, up to 3-10% in Feb-May (gate V3), unless the
    archive's type-0 share is supplied, in which case live values are scaled by it. The live
-   comparison is approximate; see section 6b.
+   comparison is approximate; see section 6b. The 2026 archive gap fill (`tools/fetch-area.mjs`,
+   docs/data.md "Area API gap fill") uses NRT where no SP exists yet (MODIS 2026-09 and 10, VIIRS
+   2026-08 to 10). **Assumption (team choice, gate V7)**: those NRT rows default to `type = 0`, which is
+   not a FIRMS value; the static-source mask still applies, and about 1% non-fire heat sources may
+   remain. Those months are provisional and will be replaced by final data; `products.json` records
+   the product per sensor and month.
 8. Method not yet validated (preliminary) until gate V1.
 9. With a domain (the Brazil build), data cover only that outline (Natural Earth 10m, v5.1.2).
    Areas outside read as no data; border cells hold only detections inside the outline, so they

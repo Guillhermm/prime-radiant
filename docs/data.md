@@ -49,7 +49,8 @@ Earlier extent, two-tier (still buildable with `--scope brazil`):
   0 = 2,163,458, 1 = 6,484, 2 = 120,369, 3 = 12,169.
 
 NRT months (2026-09 onward) have no `type` field, so they cannot be filtered to
-vegetation fires; they are not mixed into the archive series (method note, caveat 7).
+vegetation fires. These request files are not mixed into the archive series (method note, caveat 7);
+the 2026 gap fill below does splice area API NRT months onto SP, as provisional months.
 
 ## Reproduce
 
@@ -402,7 +403,10 @@ answered "Invalid day range. Expects [1..5]" to 10), SP where it exists, else NR
 NOAA-20) to 2026-07-31. Files: `raw/area-2026/<source>/<source>_<start>.csv`, plus `products.json` (product per sensor and month, for
 the science gate). Product per month: MODIS SP 2026-01 to 08, NRT 2026-09 and 10; S-NPP and NOAA-20 SP 2026-01 to 07, NRT 2026-08 to 10.
 Facts found: the area API writes `acq_time` without leading zeros (the reader now pads it); NRT rows carry no `type`, so the NRT
-files get `type` = 0 appended, an **assumption** (the static-source mask still applies; offshore and volcano types are not
-filtered in those months), flagged for the science gate. Build: `node pipeline/build.js --in raw/country --in raw/area-2026 --out
+files get `type` = 0 appended. That default is a team choice, not a FIRMS value (the static-source mask still applies;
+offshore, volcano and static types are not filtered in those months, about 1% MODIS type-2 leak, gate V7). NRT months
+(MODIS 2026-09 and 10, VIIRS 2026-08 to 10) are **provisional**: they will be replaced by final (SP) data. `products.json`
+records the product used per sensor family and month (`SP`, `NRT` or `SP+NRT`) so each month's status is traceable.
+No source accepts or rejects splicing NRT onto SP; gate V7 accepted it as a labeled assumption. Build: `node pipeline/build.js --in raw/country --in raw/area-2026 --out
 raw/build-brazil-2026 --domain pipeline/domain/brazil.geojson --admin1 pipeline/domain/brazil-admin1.geojson` (665 s, 503 MB).
 S-NPP has real acquisition gaps in 2026-03, 04, 06 and 07 (partial months); NOAA-20 is complete.

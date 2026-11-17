@@ -179,3 +179,10 @@ test('csv: daynight is carried when the file has the column and absent otherwise
   assert.equal((await collect(withCol)).out[0].daynight, 'N');
   assert.equal('daynight' in (await collect(without)).out[0], false);
 });
+
+test('csv: acq_time without leading zeros (FIRMS area API) is read as HHMM', async () => {
+  const p = write('area.csv', `${MODIS_H}\n${modisRow(-10, -50, '2026-07-01', '58')}\n${modisRow(-10, -50, '2026-07-01', '314')}\n`);
+  const { out, stats } = await collect(p);
+  assert.equal(out.length, 2);
+  assert.equal(stats.rejected.time, undefined);
+});

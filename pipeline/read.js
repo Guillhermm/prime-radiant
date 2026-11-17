@@ -115,7 +115,7 @@ async function* readCsvStream(input, stats) {
     if (c.length !== idx.width) { reject(stats, 'columns'); continue; }
     const g = (k) => c[idx[k]].trim();
     const rec = normalize({
-      lat: g('latitude'), lon: g('longitude'), date: g('acq_date'), time: g('acq_time'),
+      lat: g('latitude'), lon: g('longitude'), date: g('acq_date'), time: g('acq_time').padStart(4, '0'), // the area API drops leading zeros (58 for 00:58)
       satellite: g('satellite'), type: 'type' in idx ? g('type') : undefined,
       daynight: 'daynight' in idx ? g('daynight') : undefined,
     }, stats);
