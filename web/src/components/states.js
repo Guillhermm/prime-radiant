@@ -4,6 +4,7 @@ import { MONTH_ABBR } from '../format.js';
 import { binClass, NODATA } from '../bins.js';
 import { h } from './h.js';
 import { icon } from './icons.js';
+import { REGION_COPY } from '../regions.js';
 
 export const LIVE_STALE_HOURS = 48;
 
@@ -47,6 +48,12 @@ export const stateModel = (state, { presets = [], region = null } = {}) => {
       return {
         kind: 'outside', role: 'status', busy: false, title: 'Outside the data domain', lines: [outsideLine(region), `${drawInside(region)}, or open an example.`],
         chips: presets.slice(0, 3).map((p) => ({ id: p.id, label: p.label })), action: { id: 'draw', label: drawInside(region) },
+      };
+    // A valid region id that the data does not hold: never zeros, a way back to the list instead.
+    case 'region-missing':
+      return {
+        kind: 'region-missing', role: 'status', busy: false, title: REGION_COPY.notFoundTitle, lines: [REGION_COPY.notFound(state.id)],
+        chips: [], action: { id: 'regions', label: 'Choose an area' },
       };
     case 'loading':
       return { kind: 'loading', role: 'status', busy: true, lines: ['Loading fire data for this area'], chips: [], action: null };
@@ -214,14 +221,14 @@ export const mount = (container, deps = {}) => {
     m.lines.forEach((t, i) => nodes.push(h('p', { class: i === 0 ? `state-line state-${m.kind}` : 'hint', text: t })));
     if (m.kind === 'loading') nodes.push(skeleton());
     if (m.action) {
-      const run = m.action.id === 'draw' ? (ev) => deps.onDraw?.(ev.currentTarget) : () => deps.onRetry?.();
-      nodes.push(h('button', { type: 'button', class: 'btn btn-primary state-action', onclick: run }, m.action.id === 'draw' ? icon('drawArea') : null, m.action.label));
+      const run = { draw: (ev) => deps.onDraw?.(ev.currentTarget), regions: (ev) => deps.onRegions?.(ev.currentTarget) }[m.action.id] ?? (() => deps.onRetry?.());
+      nodes.push(h('button', { type: 'button', class: 'btn btn-primary state-action', onclick: run }, m.action.id === 'draw' ? icon('drawArea') : m.action.id === 'regions' ? icon('region') : null, m.action.label));
     }
     if (m.chips.length) {
       nodes.push(h('div', { class: 'state-chips', role: 'group', 'aria-label': 'Examples' },
         m.chips.map((c) => h('button', { type: 'button', class: 'chip state-chip', 'data-preset': c.id, text: c.label, onclick: () => deps.onPick?.(c.id) }))));
     }
-    const card = m.kind === 'outside' ? ' card state-card' : '';
+    const card = m.kind === 'outside' || m.kind === 'region-missing' ? ' card state-card' : '';
     container.replaceChildren(h('div', { class: `state state-box-${m.kind}${card}`, role: m.role }, nodes));
   };
   const clear = () => { empty?.destroy(); empty = null; container.removeAttribute('aria-busy'); container.replaceChildren(); };

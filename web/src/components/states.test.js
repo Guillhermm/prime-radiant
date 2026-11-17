@@ -113,3 +113,11 @@ test('first-screen lede: the map flow with overview.json, the original line with
   assert.equal(heroLead({ overview: { year: 2025 }, first: 2000 }), 'Pick a square on the map or one of the hottest areas to preview its fire record since 2000. Then open the full calendar.');
   assert.equal(heroLead({ overview: { year: 2025 }, first: 2000, phone: true }), 'Tap a square or a hotspot to preview its fire record since 2000.');
 });
+
+test('a region missing from the data: a status card naming the id, a way back to the list, never zeros', () => {
+  const m = stateModel({ kind: 'region-missing', id: 'BR-ZZ' });
+  assert.equal(m.title, 'Region not found');
+  assert.deepEqual(m.lines, ['"BR-ZZ" isn\'t in this data. It may come from another build.']);
+  assert.equal(m.role, 'status');
+  assert.deepEqual(m.action, { id: 'regions', label: 'Choose an area' });
+});

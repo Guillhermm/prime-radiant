@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { IMMUTABLE, ROOT_CACHE, keepVersions, publish, publishLive, publishedManifest, rollback, sign, signingKey } from './publish.js';
+import { IMMUTABLE, ROOT_CACHE, keepVersions, publish, publishLive, publishOutlook, publishedManifest, rollback, sign, signingKey } from './publish.js';
 
 const ENV = { R2_ACCOUNT_ID: 'a'.repeat(32), R2_ACCESS_KEY_ID: 'AKID-TEST', R2_SECRET_ACCESS_KEY: 'secret-test-value', R2_BUCKET: 'prime-radiant-data' };
 const fixture = (rel) => fs.readFileSync(new URL(`../fixtures/${rel}`, import.meta.url));
@@ -174,4 +174,46 @@ test('live publish: under live/v/{fetched_at}/, root live/manifest.json last, ar
   assert.deepEqual(third.removed, ['20261114061000']);
   assert.ok(r2.store.has('v/20261115/manifest.json'), 'the archive is not touched');
   await assert.rejects(publishLive({ dir: makeLive('2026-11-16T06:10:00Z'), env: ENV, fetchFn: r2.fetchFn, log: () => {} }), /already published/);
+});
+
+const makeOutlook = ({ mode = 'forecast', tiles = ['x10y7'], skip = null } = {}) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-outlook-'));
+  dirs.push(dir);
+  fs.mkdirSync(path.join(dir, 'tiles'));
+  fs.mkdirSync(path.join(dir, 'hindcast/tiles'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ schema: 1, mode, target_month: '2026-12', tiles }));
+  fs.writeFileSync(path.join(dir, 'report.json'), '{}');
+  fs.writeFileSync(path.join(dir, 'hindcast/manifest.json'), '{}');
+  for (const id of tiles) if (id !== skip) fs.writeFileSync(path.join(dir, 'tiles', `${id}.json`), '{"p":[]}');
+  return dir;
+};
+
+test('outlook publish: files under outlook/, manifest last, stale keys removed, archive and live untouched', async () => {
+  const r2 = fakeR2({ 'manifest.json': '{}', 'live/manifest.json': '{}', 'outlook/tiles/old.json': '{}', 'outlook/manifest.json': '{"old":1}' });
+  const out = await publishOutlook({ dir: makeOutlook(), env: ENV, fetchFn: r2.fetchFn, log: () => {} });
+  assert.equal(out.sent, true);
+  assert.deepEqual(out.removed, ['outlook/tiles/old.json']);
+  assert.equal(JSON.parse(r2.store.get('outlook/manifest.json').body).target_month, '2026-12');
+  assert.ok(r2.store.has('outlook/tiles/x10y7.json') && r2.store.has('outlook/report.json') && r2.store.has('outlook/hindcast/manifest.json'));
+  assert.equal(r2.store.get('outlook/tiles/x10y7.json').headers['cache-control'], ROOT_CACHE);
+  assert.ok(!r2.store.has('outlook/tiles/old.json'));
+  assert.equal(r2.store.get('manifest.json').body, '{}');
+  const puts = r2.calls.filter((c) => c.method === 'PUT').map((c) => c.key);
+  assert.equal(puts.at(-1), 'outlook/manifest.json', 'the manifest is written last');
+  assert.ok(r2.calls.every((c) => c.method !== 'DELETE' || c.key.startsWith('outlook/')));
+});
+
+test('outlook publish: a hindcast is refused before anything is sent', async () => {
+  const r2 = fakeR2();
+  await assert.rejects(publishOutlook({ dir: makeOutlook({ mode: 'hindcast' }), env: ENV, fetchFn: r2.fetchFn, log: () => {} }), /only "forecast"/);
+  assert.equal(r2.calls.length, 0);
+});
+
+test('outlook publish: a manifest tile that is missing fails validation; dry run sends nothing', async () => {
+  const r2 = fakeR2();
+  await assert.rejects(publishOutlook({ dir: makeOutlook({ tiles: ['x10y7', 'x11y7'], skip: 'x11y7' }), env: ENV, fetchFn: r2.fetchFn, log: () => {} }), /tiles\/x11y7.json/);
+  const dry = await publishOutlook({ dir: makeOutlook(), env: ENV, fetchFn: r2.fetchFn, dryRun: true, log: () => {} });
+  assert.equal(dry.sent, false);
+  assert.equal(dry.keys.at(-1), 'outlook/manifest.json');
+  assert.equal(r2.calls.length, 0);
 });

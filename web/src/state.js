@@ -1,15 +1,18 @@
 import { VIEWS, DEFAULT_VIEW, isEnabledView } from './views.js';
+import { REGION_ID } from '../../core/schema.js';
 
 export const LAYERS = ['counts', 'anomaly'];
 export const DEFAULT_LAYER = 'counts';
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+export const REGION_ID_RE = REGION_ID;
 const NUM_RE = /^-?\d+(\.\d+)?$/;
 
 // maxAreaDeg2 (H4, area cap in square degrees) and span (manifest {from, to}) are not
 // final: with the defaults, the cap and the date span checks are off.
 export const defaultState = ({ span = null } = {}) => ({
   bbox: null,
+  region: null,
   name: null,
   from: span ? span.from : null,
   to: span ? span.to : null,
@@ -46,7 +49,8 @@ const validateMonth = (m, span) => {
 
 export const serializeHash = (state) => {
   const parts = [];
-  if (state.bbox) parts.push(`aoi=bbox:${state.bbox.join(',')}`);
+  if (state.region) parts.push(`aoi=region:${state.region}`);
+  else if (state.bbox) parts.push(`aoi=bbox:${state.bbox.join(',')}`);
   if (state.bbox && state.name) parts.push(`name=${encodeURIComponent(state.name)}`);
   if (state.from) parts.push(`from=${state.from}`);
   if (state.to) parts.push(`to=${state.to}`);
@@ -64,10 +68,15 @@ export const parseHash = (hash, { maxAreaDeg2 = Infinity, span = null, views = V
 
   if (params.has('aoi')) {
     const aoi = params.get('aoi');
-    const m = /^bbox:([^,]*),([^,]*),([^,]*),([^,]*)$/.exec(aoi);
+    const r = /^region:(.*)$/.exec(aoi);
+    if (r) {
+      if (REGION_ID_RE.test(r[1])) state.region = r[1];
+      else fail('region', 'aoi must be region:<id> with an id like BR-MT');
+    }
+    const m = r ? null : /^bbox:([^,]*),([^,]*),([^,]*),([^,]*)$/.exec(aoi);
     const parts = m ? m.slice(1) : [];
-    if (!m || !parts.every((p) => NUM_RE.test(p))) fail('bbox', 'aoi must be bbox:west,south,east,north');
-    else {
+    if (!r && (!m || !parts.every((p) => NUM_RE.test(p)))) fail('bbox', 'aoi must be bbox:west,south,east,north');
+    else if (m) {
       const bbox = parts.map(Number);
       const reason = validateBbox(bbox, { maxAreaDeg2 });
       if (reason) fail('bbox', reason);

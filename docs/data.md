@@ -255,6 +255,26 @@ the square, so the label names the 0.1 deg cells; the ranking is "most fire acti
 one sensor", not a lasting hotspot claim (only the top cell held its rank across 2023 to 2025); and
 border squares count only the part inside the domain.
 
+## Regions (overview.json `regions`, regions/*.json)
+
+Built (M4-G1 slice 2) when the admin-1 file is given (`--admin1`; features need `iso_3166_2`,
+`name`, `country`). `overview.json` gains `regions: [{id, name, country, value, cells, area_km2, res, bbox}]`,
+ranked by `value` (the overview's sensor and year, summed through the region mask), regions with no
+fire left out; `id` is the ISO 3166-2 code (`BR-MT`), `cells` the in-domain 0.1 deg cells,
+`area_km2` the in-domain cells' area ((0.1 x 111.32 km)^2 x cos(center latitude) each), `res` always 0.1, `bbox` the mask's. No polygons travel in it.
+`regions/<id>.json` is `{id, res, bbox, rows}`, `rows` the encoding of `domain.json` at 0.1 deg
+indexes. Rules in `docs/method.md` 2c.
+`core/schema.js` checks both (`validateOverview`, `validateRegionMask`). `core/aggregate.js`
+`seriesForAoi(bbox, tiles, manifest, {mask, domain})` sums a region: level = `mask.res`, only mask
+cells count, `domain.cells` is the mask's cells in the bbox. The fixture is `fixtures/regions/split.geojson`.
+Brazil build `20261115` (checked 2026-11-17, gate V6 membership): 27 regions at 0.1 deg, 108 KB of masks; each
+region's value equals an independent sum of the fine tiles over its mask file. The regions sum to 273,403
+against 274,291 for Brazil: 1,447 of the 72,147 domain cells (2.0%) fall in no admin-1 polygon (coast, borders),
+and every cell is counted once. Amazonas: 10,986, 12,771 cells, 1,576,449 km2. `countries[0].value` is
+274,289, not 274,291: two 1 deg squares, (-56, -25) and (-60, 5), have no fine-cell center inside any state
+(borders with Paraguay and Guyana), so `places.js` names no country for them and `countriesOf` drops their
+1 fire-cell-day each. The app opens a region from `#aoi=region:<id>`: `web/src/data-source.js` `loadRegion(id)` fetches the mask, its tiles at `res` and the fallback levels' tiles (with `global.json`); a missing file is an `http` error with `status` 404.
+
 ## Place names for the area field (places.json)
 
 `pipeline/build.js` also writes `places.json` (`pipeline/gazetteer.js`): the countries, states or
@@ -373,3 +393,16 @@ For a human to eyeball on the FIRMS map (pan to the Pantanal, set the date to 20
 ## Outlook output (`data/outlook`, not committed)
 
 Written by `pipeline/outlook.js`; the fields and their meaning are in `docs/method.md` section 7. `tiles/<id>.json` (forecast: `p`, `no_skill`, `median`) and `hindcast/` (`manifest.json` plus `tiles/<id>.json`: the latest test month's `p` next to `observed`, `median` and `value`, out of sample). Neither is published yet (`pipeline/publish.js` does not copy them).
+
+## Area API gap fill, 2026-01-01 to 2026-10-31 (2026-11-17)
+
+`node tools/fetch-area.mjs --from 2026-01-01 --to 2026-10-31` fills the gap after the 2025 country files from the FIRMS area API
+(`MAP_KEY` from the environment or `.env`, never logged or written). Five-day windows over the Brazil domain bbox (the server
+answered "Invalid day range. Expects [1..5]" to 10), SP where it exists, else NRT: MODIS SP to 2026-08-31, VIIRS SP (S-NPP and
+NOAA-20) to 2026-07-31. Files: `raw/area-2026/<source>/<source>_<start>.csv`, plus `products.json` (product per sensor and month, for
+the science gate). Product per month: MODIS SP 2026-01 to 08, NRT 2026-09 and 10; S-NPP and NOAA-20 SP 2026-01 to 07, NRT 2026-08 to 10.
+Facts found: the area API writes `acq_time` without leading zeros (the reader now pads it); NRT rows carry no `type`, so the NRT
+files get `type` = 0 appended, an **assumption** (the static-source mask still applies; offshore and volcano types are not
+filtered in those months), flagged for the science gate. Build: `node pipeline/build.js --in raw/country --in raw/area-2026 --out
+raw/build-brazil-2026 --domain pipeline/domain/brazil.geojson --admin1 pipeline/domain/brazil-admin1.geojson` (665 s, 503 MB).
+S-NPP has real acquisition gaps in 2026-03, 04, 06 and 07 (partial months); NOAA-20 is complete.

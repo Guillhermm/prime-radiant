@@ -7,6 +7,7 @@ import { syntheticModel } from './synthetic-band.js';
 import { h } from './h.js';
 import { icon, mark, svgEl } from './icons.js';
 import { trapTab } from './focus-trap.js';
+import { MIN_DENSITY_CELLS } from '../regions.js';
 
 // Acknowledgment wording is FIRMS' standard text; the manifest does not carry it yet.
 export const LANCE_ACKNOWLEDGMENT = "We acknowledge the use of data and/or imagery from NASA's Fire Information for Resource Management System (FIRMS) (https://earthdata.nasa.gov/firms), part of NASA's Earth Science Data and Information System (ESDIS).";
@@ -54,6 +55,15 @@ export const STEPS = [
   { title: 'Scale MODIS to VIIRS-equivalent', text: 'R is the ratio of VIIRS to MODIS counts over the full months both flew, 2012 to 2021, per area, with a 95% interval. MODIS × R fills the months before VIIRS, marked estimated. A sparse area borrows R from a wider region, marked low confidence.' },
   { title: 'Continue after S-NPP', text: 'K is the ratio of S-NPP to NOAA-20 counts over the months both flew. NOAA-20 × K continues the series after S-NPP, marked estimated.' },
   { title: 'Compare with the median', text: 'Each month is compared with the median of the same month in at least 5 earlier complete years. Anomalies show only once their science review has passed.' },
+];
+
+// docs/method.md 2c and gate V6; the boundary source is pipeline/domain/README.md.
+export const REGIONS_CREDIT = 'Region boundaries: Natural Earth admin-1 (public domain).';
+
+export const REGIONS_NOTE = [
+  "A region is a state or province from Natural Earth's admin-1 boundaries. We do not count fires inside the exact border: we count the 0.1° grid squares (about 11 km) that make up the region, and a square belongs to the region that holds its center.",
+  'Near a border, a few fires on one side may be counted on the other. Some coastal and border squares belong to no state, so the states do not add up to Brazil.',
+  `Density is fire-cell-days per 1,000 km² of the region's area inside the data domain. It is our own measure: INPE publishes state totals only. Regions with fewer than ${MIN_DENSITY_CELLS} squares show a density but are not ranked by it.`,
 ];
 
 const monthIdx = (m) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1;
@@ -150,7 +160,10 @@ export const mount = (container, deps) => {
             h('li', {}, h('i', { class: 'key-modis', 'aria-hidden': 'true' }), 'Violet half: MODIS'),
             h('li', {}, h('i', { class: 'key-viirs', 'aria-hidden': 'true' }), 'Orange half: VIIRS'),
             h('li', {}, h('i', { class: 'key-harm', 'aria-hidden': 'true' }), 'Yellow core: the harmonized series'))))),
+      deps.hasRegions?.() && h('section', { class: 'drawer-section', id: 'method-regions' },
+        h('h3', { tabindex: '-1', text: 'Regions' }), ...REGIONS_NOTE.map((t) => h('p', { text: t }))),
       section('Data', m.version && h('p', { class: 'mono', text: `Data version: ${m.version}` }), m.domain && h('p', { text: m.domain }), m.citation && h('p', { text: m.citation }), h('p', { text: m.acknowledgment }),
+        deps.hasRegions?.() && h('p', { text: REGIONS_CREDIT }),
         m.synthetic && h('p', { class: 'synth-note', text: `${m.synthetic.label}. ${m.synthetic.sentence}` })),
       section('Theme', theme));
     panel.addEventListener('keydown', onKeydown);
@@ -171,7 +184,8 @@ export const mount = (container, deps) => {
     if (t && w !== TIMELINE.width) svg.replaceWith(timelineSvg(t));
   };
 
-  const open = (from) => {
+  // `at: 'regions'` opens on the Regions note, for the calendar's "How regions are counted" link.
+  const open = (from, { at = null } = {}) => {
     if (isOpen) return;
     deps.beforeOpen?.();
     isOpen = true;
@@ -180,7 +194,9 @@ export const mount = (container, deps) => {
     button.setAttribute('aria-expanded', 'true');
     document.documentElement.classList.add('drawer-open');
     fitTimeline();
-    container.querySelector('#drawer-title').focus();
+    const target = at === 'regions' ? container.querySelector('#method-regions h3') : null;
+    if (target) target.scrollIntoView({ block: 'start' });
+    (target ?? container.querySelector('#drawer-title')).focus({ preventScroll: Boolean(target) });
   };
   const close = () => {
     if (!isOpen) return;

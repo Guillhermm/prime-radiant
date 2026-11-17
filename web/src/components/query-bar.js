@@ -4,6 +4,7 @@ import { h } from './h.js';
 import { icon } from './icons.js';
 import { bboxText } from './states.js';
 import { trapTab } from './focus-trap.js';
+import { regionChipLabel } from '../regions.js';
 import * as shareMenu from './share-menu.js';
 import * as aoiForm from './aoi-form.js';
 import * as dateRange from './date-range.js';
@@ -57,8 +58,10 @@ export const layerChoices = (views) => (isEnabledView('anomalies', views)
 export const mount = (container, {
   store, span = null, maxAreaDeg2 = Infinity, now, presets, mapSlot = null,
   goTo = (patch) => store.set(patch), onAoiInput = () => {}, onDrawMap = null, onMapToggle = null, onAreaChip = null, copy,
-  titleOf = (st) => st.name, loadPlaces,
+  titleOf = (st) => st.name, loadPlaces, regionOf = () => null,
 } = {}) => {
+  // A region's box (from the data) stands in for the committed bbox in the form and the share menu.
+  const boxOf = (st) => st.bbox ?? (st.region ? regionOf(st.region)?.bbox ?? null : null);
   let aoi = { valid: false };
   let dates = { valid: false };
   const apply = h('button', { type: 'button', class: 'btn btn-primary', disabled: true }, 'Apply');
@@ -72,8 +75,8 @@ export const mount = (container, {
   let aoiCtl = null;
   const nameCtl = nameField.mount(nameBox, { loadPlaces, onPick: (e) => aoiCtl?.set(e.bbox) });
   // The name field shows the committed area's title; with no area it says "Custom area".
-  const prefillName = (st) => nameCtl.set(st.bbox ? titleOf(st) : null, st.bbox);
-  aoiCtl = aoiForm.mount(aoiBox, { bbox: s.bbox, maxAreaDeg2, presets, onChange: (v) => { aoi = v; sync(); nameCtl.coords(v.bbox); onAoiInput(v); },
+  const prefillName = (st) => nameCtl.set(boxOf(st) ? titleOf(st) : null, boxOf(st));
+  aoiCtl = aoiForm.mount(aoiBox, { bbox: boxOf(s), maxAreaDeg2, presets, onChange: (v) => { aoi = v; sync(); nameCtl.coords(v.bbox); onAoiInput(v); },
     onPreset: (p) => { goTo(presetPatch(p, store.get(), span)); closeSheet(); } });
   const dateCtl = dateRange.mount(dateBox, { span, from: s.from ?? '', to: s.to ?? '', now, onChange: (v) => { dates = v; sync(); } });
 
@@ -134,14 +137,22 @@ export const mount = (container, {
     setExpanded(false);
     opener?.focus();
   };
-  const share = shareMenu.create({ getBbox: () => store.get().bbox, getName: () => (store.get().bbox ? store.get().name : null), ...(copy && { copy }) });
+  const share = shareMenu.create({ getBbox: () => boxOf(store.get()), getName: () => (store.get().region ? titleOf(store.get()) : store.get().bbox ? store.get().name : null), ...(copy && { copy }) });
   // The share button rides on the area chip; the pair wraps as one unit.
   const summary = h('div', { class: 'query-summary chips' }, h('span', { class: 'chip-split' }, areaChip, share.button), share.menu, rangeChip);
   const paintSummary = (st) => {
     const m = chipModel(st, span);
-    areaChip.replaceChildren(icon('areaDashed'), h('span', { class: m.named ? 'chip-text' : 'chip-text mono', text: m.area }), icon('pencil', 'chip-edit'));
+    const r = st.region && regionOf(st.region)?.name ? regionOf(st.region) : null;
+    if (st.region) {
+      // On phone CSS keeps the region name and drops ", Brazil" when space runs out; the full name stays in the label.
+      const text = r ? [h('span', { class: 'chip-name', text: r.name }), r.country ? h('span', { class: 'chip-country', text: `, ${r.country}` }) : null] : ['Region'];
+      areaChip.replaceChildren(icon('region'), h('span', { class: 'chip-text' }, ...text.filter(Boolean)), icon('pencil', 'chip-edit'));
+      areaChip.setAttribute('aria-label', r ? regionChipLabel(r) : 'Area: a region. Change area');
+    } else {
+      areaChip.replaceChildren(icon('areaDashed'), h('span', { class: m.named ? 'chip-text' : 'chip-text mono', text: m.area }), icon('pencil', 'chip-edit'));
+      areaChip.setAttribute('aria-label', m.areaLabel);
+    }
     rangeChip.replaceChildren(icon('calendar'), h('span', { class: 'chip-text', text: m.period }), icon('chevron', 'chip-edit'));
-    areaChip.setAttribute('aria-label', m.areaLabel);
     share.update();
     rangeChip.setAttribute('aria-label', m.periodLabel);
   };
@@ -170,11 +181,13 @@ export const mount = (container, {
   // Only when the committed values change: a view switch must not wipe an unapplied draft.
   let last = store.get();
   store.subscribe((st) => {
-    if (st.bbox !== last.bbox || st.name !== last.name || st.from !== last.from || st.to !== last.to) { prefillName(st); aoiCtl.set(st.bbox); dateCtl.set(st.from, st.to); }
+    if (st.bbox !== last.bbox || st.region !== last.region || st.name !== last.name || st.from !== last.from || st.to !== last.to) { prefillName(st); aoiCtl.set(boxOf(st)); dateCtl.set(st.from, st.to); }
     last = st;
     paintSummary(st);
   });
   return {
+    /** Repaints the chip and form once a region's name and box are known (overview.json or its mask arrived). */
+    refresh: () => { const st = store.get(); paintSummary(st); if (nameCtl.isPrefilled()) prefillName(st); if (st.region) aoiCtl.set(boxOf(st)); },
     aoi: aoiCtl,
     name: nameCtl,
     dates: dateCtl,

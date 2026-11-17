@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { validateManifest, validateTile, validateSeries, validateCalendarCell } from './schema.js';
+import { validateManifest, validateTile, validateSeries, validateCalendarCell, validateRegionMask, validateOverview } from './schema.js';
 
 const manifest = JSON.parse(readFileSync(new URL('../fixtures/manifest.json', import.meta.url), 'utf8'));
 const codes = (errs) => errs.map((e) => e.code);
@@ -136,4 +136,32 @@ test('series: outside-domain skips coverage but must be all null', () => {
   const flags = [{ month: null, flag: 'outside-domain' }];
   assert.deepEqual(validateSeries(series({ values: [null, null, null], flags }), { manifest }), []);
   assert.deepEqual(codes(validateSeries(series({ values: [null, 0, null], flags }))), ['VALUE_OUTSIDE_DOMAIN']);
+});
+
+const mask = (o = {}) => ({ id: 'BR-MT', res: 0.1, bbox: [-61, -18, -50, -7], rows: { 720: [[1190, 1200]] }, ...o });
+test('region mask: valid at both levels, errors are named', () => {
+  assert.deepEqual(validateRegionMask(mask()), []);
+  assert.deepEqual(codes(validateRegionMask(null)), ['NOT_OBJECT']);
+  assert.deepEqual(codes(validateRegionMask(mask({ id: '../x' }))), ['BAD_FIELD']);
+  assert.deepEqual(codes(validateRegionMask(mask({ res: 0.5 }))), ['BAD_FIELD']);
+  assert.deepEqual(codes(validateRegionMask(mask({ bbox: [-61, -18, -62, -7] }))), ['BAD_FIELD']);
+  assert.deepEqual(codes(validateRegionMask(mask({ rows: { 720: [[5, 4]] } }))), ['BAD_RUNS']);
+  assert.deepEqual(codes(validateRegionMask(mask({ res: 1 }))), ['BAD_FIELD']);
+});
+
+const overview = (regions) => ({
+  schema: 1, dataVersion: 'v', region: null, sensor: 'viirs', year: 2025, res: 1, unit: 'fire-cell-days', partial_months: [], cells: [], hotspots: [], regions,
+});
+const reg = (o = {}) => ({ id: 'BR-MT', name: 'Mato Grosso', country: 'Brazil', value: 10, cells: 5, area_km2: 600, res: 0.1, bbox: [-61, -18, -50, -7], ...o });
+test('overview regions: ranked, unique, each with id, value and cells', () => {
+  assert.deepEqual(validateOverview(overview([reg(), reg({ id: 'BR-PA', value: 4 })])), []);
+  assert.deepEqual(validateOverview({ ...overview([]), regions: undefined }), []);
+  assert.deepEqual(codes(validateOverview(overview([reg({ id: 'br-mt' })]))), ['BAD_REGION']);
+  assert.deepEqual(codes(validateOverview(overview([reg({ value: 0 })]))), ['BAD_REGION']);
+  assert.deepEqual(codes(validateOverview(overview([reg({ cells: 0 })]))), ['BAD_REGION']);
+  assert.deepEqual(codes(validateOverview(overview([reg({ res: 1 })]))), ['BAD_REGION']);
+  assert.deepEqual(codes(validateOverview(overview([reg({ area_km2: 0 })]))), ['BAD_REGION']);
+  assert.deepEqual(codes(validateOverview(overview([reg({ value: 1 }), reg({ id: 'BR-PA', value: 2 })]))), ['REGIONS_NOT_RANKED']);
+  assert.deepEqual(codes(validateOverview(overview([reg(), reg()]))), ['DUPLICATE_REGION']);
+  assert.deepEqual(codes(validateOverview({ ...overview([]), regions: {} })), ['BAD_FIELD']);
 });

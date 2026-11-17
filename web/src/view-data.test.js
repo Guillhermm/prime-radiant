@@ -132,3 +132,15 @@ test('a precomputed global level gives the same result as summing every coarse t
   assert.deepEqual(b.harmonized, a.harmonized);
   assert.deepEqual(b.allCells, a.allCells);
 });
+
+test('a region mask: the two halves of the fixture box add up to the box, each counts its own cells', async () => {
+  const { regionMasks } = await import('../../core/regions.js');
+  const masks = regionMasks(fx('regions/split.geojson'));
+  const sum = (s) => s.values.reduce((a, v) => a + (v ?? 0), 0);
+  const whole = result();
+  const parts = masks.map((mask) => buildResult({ bbox: mask.bbox, from: null, to: null, manifest, tiles, domain, mask }));
+  for (const id of ['modis', 'viirs', 'noaa20']) assert.equal(parts.reduce((a, r) => a + sum(r.sensors[id]), 0), sum(whole.sensors[id]), id);
+  assert.deepEqual(parts.map((r) => r.aoiCells), [5000, 5000]);
+  assert.deepEqual(parts.map((r) => r.region), masks.map((m) => ({ id: m.id })));
+  assert.equal(whole.region, null);
+});

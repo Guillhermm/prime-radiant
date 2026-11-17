@@ -31,15 +31,17 @@ const EYEBROWS = {
 const sameBbox = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
 
 // Text of the page hero: the area's name (its own, else the matching example area, else "Custom area") and the period.
-export const heroModel = ({ view, bbox, name = null, from, to }, { presets = [], span = null, synthetic = false } = {}) => {
+// A region (`region` id) is an area too; its `name` comes from the data, never the URL, so "Region" stands in until it arrives.
+export const heroModel = ({ view, bbox, region = null, name = null, from, to }, { presets = [], span = null, synthetic = false } = {}) => {
   const f = from ?? span?.from;
   const t = to ?? span?.to;
-  const preset = bbox ? presets.find((p) => sameBbox(p.bbox, bbox)) : null;
+  const has = Boolean(bbox || region);
+  const preset = bbox && !region ? presets.find((p) => sameBbox(p.bbox, bbox)) : null;
   let subtitle = 'Pick an example area or enter coordinates.';
-  if (bbox) subtitle = f && t ? `Fire-cell-days per month, ${f} to ${t}.` : '';
+  if (has) subtitle = f && t ? `Fire-cell-days per month, ${f} to ${t}.` : '';
   return {
     eyebrow: `${EYEBROWS[view] ?? 'Prime Radiant'}${synthetic && view !== 'hindcast' ? ' · Synthetic data' : ''}`,
-    title: bbox ? (name ?? preset?.label ?? 'Custom area') : 'Choose an area',
+    title: has ? (name ?? preset?.label ?? (region ? 'Region' : 'Custom area')) : 'Choose an area',
     subtitle,
   };
 };

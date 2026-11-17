@@ -74,8 +74,9 @@ export const fitWindow = (sensors, R, manifest) => {
  * are core's CalendarCells plus two view fields: `source` (what supplied the value) and
  * `medianYears` (the years core.baseline used for its median).
  */
-export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, global = null }) => {
-  const opts = domain ? { domain } : {};
+export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, global = null, mask = null }) => {
+  // A region's mask narrows the area level to its cells; the fallback levels keep their boxes (core).
+  const opts = { ...(domain ? { domain } : {}), ...(mask ? { mask } : {}) };
   const aoi = seriesForAoi(bbox, tiles, manifest, opts);
   const sensors = { modis: aoi.modis, viirs: aoi.viirs, noaa20: aoi.noaa20 };
   const core = harmonize(seriesForLevels(bbox, tiles, manifest, { ...opts, global }), manifest);
@@ -87,9 +88,11 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
   const sources = sourcesOf(harmonized, sensors, manifest);
   const allCells = toCalendar(harmonized, base, manifest).map((c, i) => ({ ...c, source: sources[i], medianYears: base.yearsUsed[i] }));
   // Density is per 0.1 degree cell holding data: inside the domain only, whatever level core summed.
-  const aoiCells = domain ? seriesForAoi(bbox, {}, manifest, { res: 0.1, domain }).domain.inside : cellCount(bbox, 0.1);
+  // A region's masked sum is already at 0.1 deg: its in-domain cells are the mask's.
+  const aoiCells = mask ? aoi.domain.inside
+    : domain ? seriesForAoi(bbox, {}, manifest, { res: 0.1, domain }).domain.inside : cellCount(bbox, 0.1);
   return {
-    bbox, from, to, manifest, sensors, harmonized, partialMonths,
+    bbox, from, to, manifest, sensors, region: mask ? { id: mask.id } : null, harmonized, partialMonths,
     domain: { ...aoi.domain, outside: aoi.domain.inside === 0, info: manifest.domain ?? null },
     series: sliceSeries(harmonized.series, from, to),
     cells: sliceCells(allCells, from, to),

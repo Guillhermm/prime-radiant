@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { toCsv } from '../../../core/index.js';
-import { areaSlug, csvExport, exportFilename } from './export-menu.js';
+import { areaSlug, csvExport, exportFilename, withRegionLines } from './export-menu.js';
+import { regionCsvLines } from '../regions.js';
 import { buildResult, csvMeta, sliceSeries } from '../view-data.js';
 
 const fx = (p) => JSON.parse(readFileSync(new URL(`../../../fixtures/${p}`, import.meta.url), 'utf8'));
@@ -66,4 +67,13 @@ test('exportFilename puts the area slug before the months, and leaves it out whe
   assert.equal(exportFilename(series, { area: 'Kasaï-Oriental, Democratic Republic of the Congo', ext: 'png' }), 'prime-radiant-kasai-oriental-democratic-republic-of-the-congo-2012-08-2012-10.png');
   assert.equal(exportFilename(series, { area: '東京' }), 'prime-radiant-2012-08-2012-10.csv');
   assert.equal(csvExport('sensors', { series, sensors: { modis: series, viirs: series, noaa20: series }, meta: { aoi: 'Pará, Brazil', bbox: [0, 0, 1, 1] } }).filename.startsWith('prime-radiant-sensors-para-brazil-2012-08'), true);
+});
+
+test('a region adds its area and boundary lines after the bbox line, commas escaped like the rest of the header', () => {
+  const text = toCsv('calendar', [], { aoi: 'Mato Grosso, Brazil', bbox: [-61.6, -18, -50.2, -7.4] });
+  const out = withRegionLines(text, regionCsvLines({ id: 'BR-MT', name: 'Mato Grosso', country: 'Brazil', cells: 9031, res: 0.1 })).split('\r\n');
+  const at = out.findIndex((l) => l.startsWith('# aoi bbox'));
+  assert.equal(out[at + 1], '# area: region BR-MT; Mato Grosso; Brazil');
+  assert.equal(out[at + 2], '# boundary: 0.1 degree squares; 9031 cells; each square assigned to the region holding its center');
+  assert.ok(out.slice(0, at + 3).every((l) => l.startsWith('#')));
 });

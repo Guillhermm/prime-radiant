@@ -1,6 +1,6 @@
-import { cellCenter } from './grid.js';
+import { cellCenter, parseTileId } from './grid.js';
 import { monthIndex } from './months.js';
-import { createDomain } from './domain.js';
+import { createDomain, createMask } from './domain.js';
 import { coverageLookup, checkBbox } from './tiles.js';
 
 /** Above this many fine (0.1 deg) cells in the AOI, seriesForAoi switches to the coarse level. */
@@ -42,6 +42,11 @@ export function cellCount(bbox, res = 0.1) {
  * flags `{month: null, flag}` with flag "outside-domain" or "partial-domain". Without a
  * domain, inside = cells and there is no flag.
  *
+ * Mask: with `opts.mask` (a region mask, core/regions.js) the level is `mask.res` whatever `opts.res`
+ * says, `tiles` is the flat map of that level, a cell counts only when its center is in the
+ * bbox and in the mask, `domain.cells` is the mask's cell count inside the bbox and `inside` its
+ * overlap with the domain. The bbox is normally `mask.bbox`.
+ *
  * Level: with `opts.res` set, that level is used and `tiles` is one flat map of tile id
  * to tile. Without it, `tiles` may be `{fine, coarse}` (each a map of tile id to tile):
  * the coarse level is used when the AOI holds more than MAX_FINE_CELLS fine cells and
@@ -50,13 +55,13 @@ export function cellCount(bbox, res = 0.1) {
  * @param {[number, number, number, number]} bbox [west, south, east, north] degrees
  * @param {Record<string, object> | {fine?: Record<string, object>, coarse?: Record<string, object>}} tiles tile objects keyed by tile id
  * @param {object} manifest validated manifest
- * @param {{res?: number, domain?: {rows: object}}} [opts] force a tile resolution, 0.1 or 1; a decoded domain.json to apply
+ * @param {{res?: number, domain?: {rows: object}, mask?: {res: number, rows: object}}} [opts] force a tile resolution, 0.1 or 1; a decoded domain.json to apply; a region mask
  * @returns {{modis: import('./index.js').Series, viirs: import('./index.js').Series, noaa20: import('./index.js').Series, res: number, domain: {cells: number, inside: number, partial: boolean}}} raw series (method {id:"raw", version:1}, comparable false), the resolution used and the domain count
  */
-export function seriesForAoi(bbox, tiles, manifest, { res, domain } = {}) {
+export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask } = {}) {
   checkBbox(bbox);
   const leveled = tiles.fine !== undefined || tiles.coarse !== undefined;
-  let use = res;
+  let use = mask ? mask.res : res;
   if (use === undefined) {
     use = leveled && tiles.coarse && cellCount(bbox, 0.1) > MAX_FINE_CELLS ? 1 : 0.1;
   }
@@ -65,13 +70,25 @@ export function seriesForAoi(bbox, tiles, manifest, { res, domain } = {}) {
   const m0 = monthIndex(manifest.month0);
   const span = monthIndex(manifest.last_month) - m0 + 1;
   const covered = coverageLookup(manifest);
-  const cells = cellCount(bbox, use);
+  const masked = mask ? createMask(mask) : null;
+  const xr = w <= e ? [centerRange(w, e, -180, use)] : [centerRange(w, 180, -180, use), centerRange(-180, e, -180, use)];
+  let cells = cellCount(bbox, use);
   let inside = cells;
-  if (domain) {
+  if (masked) {
+    const lookup = domain ? createDomain(domain) : null;
+    const [y0, y1] = centerRange(s, n, -90, use);
+    cells = 0;
+    inside = 0;
+    for (const [x0, x1] of xr) {
+      for (const [j, a, b] of masked.runs(x0, x1, y0, y1)) {
+        cells += b - a + 1;
+        inside += lookup ? lookup.count(a, b, j, j, use) : b - a + 1;
+      }
+    }
+  } else if (domain) {
     const lookup = createDomain(domain);
     const ys = centerRange(s, n, -90, use);
-    const xs = w <= e ? [centerRange(w, e, -180, use)] : [centerRange(w, 180, -180, use), centerRange(-180, e, -180, use)];
-    inside = xs.reduce((a, [x0, x1]) => a + lookup.count(x0, x1, ys[0], ys[1], use), 0);
+    inside = xr.reduce((a, [x0, x1]) => a + lookup.count(x0, x1, ys[0], ys[1], use), 0);
   }
   const flag = inside === 0 ? 'outside-domain' : inside < cells ? 'partial-domain' : null;
   const SENSORS = ['modis', 'viirs', 'noaa20'];
@@ -85,9 +102,10 @@ export function seriesForAoi(bbox, tiles, manifest, { res, domain } = {}) {
     const ne = cellCenter(id, per * per - 1, use);
     if (ne.lat < s || sw.lat > n || (w <= e ? ne.lon < w || sw.lon > e : ne.lon < w && sw.lon > e)) continue;
     const inc = new Uint8Array(per * per);
+    const { tx, ty } = masked ? parseTileId(id) : {};
     for (let c = 0; c < per * per; c++) {
       const { lon, lat } = cellCenter(id, c, use);
-      inc[c] = inLon(lon) && lat >= s && lat <= n ? 1 : 0;
+      inc[c] = inLon(lon) && lat >= s && lat <= n && (!masked || masked.has(tx * per + (c % per), ty * per + Math.floor(c / per))) ? 1 : 0;
     }
     for (let i = 0; i < t.cell.length; i++) {
       const month = t.month[i];
@@ -155,15 +173,16 @@ export function fallbackLevels(bbox, manifest) { // eslint-disable-line no-unuse
  * @param {[number, number, number, number]} bbox the AOI
  * @param {Record<string, object> | {fine?: object, coarse?: object}} tiles as for seriesForAoi
  * @param {object} manifest validated manifest
- * @param {{res?: number, domain?: {rows: object}, global?: {modis: object, viirs: object, noaa20: object}|null}} [opts] passed to
+ * @param {{res?: number, domain?: {rows: object}, mask?: {res: number, rows: object}, global?: {modis: object, viirs: object, noaa20: object}|null}} [opts] passed to
  *   seriesForAoi; `global` is the whole-world level precomputed by the build (global.json), so `tiles` then only
- *   needs the ring around the AOI
+ *   needs the ring around the AOI; `mask` (a region mask) applies to the `aoi` level only, the fallbacks keep their bboxes
  * @returns {{level: import('./index.js').FallbackLevel, modis: import('./index.js').Series, viirs: import('./index.js').Series, noaa20: import('./index.js').Series}[]}
  */
 export function seriesForLevels(bbox, tiles, manifest, { global = null, ...opts } = {}) {
+  const { mask, ...unmasked } = opts;
   return fallbackLevels(bbox, manifest).map(({ level, bbox: b }) => {
     if (level === 'global' && global) return { level, modis: global.modis, viirs: global.viirs, noaa20: global.noaa20 };
-    const { modis, viirs, noaa20 } = seriesForAoi(b, tiles, manifest, opts);
+    const { modis, viirs, noaa20 } = seriesForAoi(b, tiles, manifest, level === 'aoi' ? opts : unmasked);
     return { level, modis, viirs, noaa20 };
   });
 }

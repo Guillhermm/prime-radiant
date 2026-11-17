@@ -5,7 +5,9 @@
  *   node pipeline/overview.js --in <build dir> [--domain file.geojson] [--admin1 file.geojson]
  * With an admin-1 file, each hotspot carries `place: {country, state}` (pipeline/places.js), and
  * `countries` ranks the countries by the same numbers (countriesOf).
- * Reads manifest.json and tiles/1/*.json from the build and writes overview.json next to them.
+ * With an admin-1 file whose features carry `iso_3166_2`, `regions` ranks the regions by the same
+ * sensor and year (regionsOf) and regions/<id>.json holds each region's mask (core/regions.js).
+ * Reads manifest.json, domain.json and tiles from the build and writes overview.json and regions/ next to them.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,9 +15,15 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { cellCenter } from '../core/grid.js';
 import { monthIndex } from '../core/months.js';
-import { validateOverview } from '../core/schema.js';
+import { validateOverview, validateRegionMask } from '../core/schema.js';
+import { seriesForAoi } from '../core/aggregate.js';
+import { createDomain } from '../core/domain.js';
+import { tilesForBbox } from '../core/tiles.js';
+import { regionMasks } from '../core/regions.js';
 import { createPlaces } from './places.js';
 
+/** Side of a 0.1 deg cell on the meridian, km (0.1 x 111.32). */
+export const CELL_KM = 0.1 * 111.32;
 export const HOTSPOTS = 10;
 export const COUNTRY_HOTSPOTS = 3;
 export const MIN_APART_DEG = 3;
@@ -117,16 +125,68 @@ export const countriesOf = (cells, places) => {
     }));
 };
 
+/**
+ * Regions ranked by one sensor's fire-cell-days of the overview year, each summed with the
+ * region's mask by seriesForAoi (so opening a region in the app shows the same number).
+ * `cells` is the region's in-domain 0.1 deg cells; `area_km2` their summed area, (0.1 x 111.32 km)^2 x cos(center latitude) each.
+ * @param {object} manifest validated build manifest
+ * @param {{sensor: string, year: number}} source from pickSource
+ * @param {object[]} masks regionMasks output
+ * @param {(res: number, bbox: number[]) => Object<string, object>} tilesFor the tiles of one level that cover a bbox
+ * @param {{rows: object}|null} domain decoded domain.json
+ * @returns {object[]} overview `regions` entries, highest value first, regions with no fire left out
+ */
+export const regionsOf = (manifest, source, masks, tilesFor, domain = null) => {
+  const from = monthIndex(`${source.year}-01`) - monthIndex(manifest.month0);
+  const lookup = domain ? createDomain(domain) : null;
+  const out = [];
+  for (const mask of masks) {
+    const r = seriesForAoi(mask.bbox, tilesFor(mask.res, mask.bbox), manifest, { mask, domain });
+    const value = r[source.sensor].values.slice(from, from + 12).reduce((a, v) => a + (v ?? 0), 0);
+    if (value <= 0) continue;
+    let cells = 0;
+    let area = 0;
+    for (const [j, runs] of Object.entries(mask.rows)) {
+      const n = runs.reduce((a, [x0, x1]) => a + (lookup ? lookup.count(x0, x1, Number(j), Number(j)) : x1 - x0 + 1), 0);
+      cells += n;
+      area += n * CELL_KM ** 2 * Math.cos(((Number(j) + 0.5) / 10 - 90) * Math.PI / 180);
+    }
+    out.push({ id: mask.id, name: mask.name, country: mask.country, value, cells, area_km2: Math.round(area), res: mask.res, bbox: mask.bbox });
+  }
+  return out.sort((a, b) => b.value - a.value || (a.id < b.id ? -1 : 1));
+};
+
 /** The region label a domain file declares (`domain: {id, name}`), or null when it names none. */
 export const regionOf = (geojson) => (geojson?.domain?.name ? { id: String(geojson.domain.id), name: String(geojson.domain.name) } : null);
 
 /** Reads a build directory, writes overview.json into it; returns the overview or null when there is none to write. */
-export const writeOverview = (dir, region = null, places = null) => {
+export const writeOverview = (dir, region = null, places = null, admin1 = null) => {
   const read = (rel) => JSON.parse(fs.readFileSync(path.join(dir, rel), 'utf8'));
   const manifest = read('manifest.json');
   const coarse = Object.fromEntries(manifest.tiles.map((id) => [id, read(`tiles/1/${id}.json`)]));
   const overview = buildOverview(manifest, coarse, region, places);
   if (!overview) return null;
+  const masks = admin1 ? regionMasks(admin1) : [];
+  if (masks.length) {
+    const domain = fs.existsSync(path.join(dir, 'domain.json')) ? read('domain.json') : null;
+    const fineCache = new Map();
+    const tilesFor = (res, bbox) => {
+      if (fineCache.size > 40) fineCache.clear();
+      const ids = tilesForBbox(bbox, manifest);
+      return Object.fromEntries(ids.map((id) => [id, fineCache.get(id) ?? fineCache.set(id, read(`tiles/0.1/${id}.json`)).get(id)]));
+    };
+    overview.regions = regionsOf(manifest, overview, masks, tilesFor, domain);
+    const keep = new Map(masks.map((m) => [m.id, m]));
+    fs.rmSync(path.join(dir, 'regions'), { recursive: true, force: true });
+    fs.mkdirSync(path.join(dir, 'regions'), { recursive: true });
+    for (const { id } of overview.regions) {
+      const { res, bbox, rows } = keep.get(id);
+      const file = { id, res, bbox, rows };
+      const bad = validateRegionMask(file);
+      if (bad.length) throw new Error(`regions/${id}.json: ${bad.map((e) => `${e.code} ${e.path}`).join('; ')}`);
+      fs.writeFileSync(path.join(dir, 'regions', `${id}.json`), `${JSON.stringify(file)}\n`);
+    }
+  }
   const errors = validateOverview(overview);
   if (errors.length) throw new Error(`overview: ${errors.map((e) => `${e.code} ${e.path}`).join('; ')}`);
   fs.writeFileSync(path.join(dir, 'overview.json'), `${JSON.stringify(overview)}\n`);
@@ -140,6 +200,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     console.error('usage: node pipeline/overview.js --in <build dir>');
     process.exit(2);
   }
-  const o = writeOverview(values.in, values.domain ? regionOf(readJson(values.domain)) : null, values.admin1 ? createPlaces(readJson(values.admin1)) : null);
-  console.log(o ? `overview: ${o.sensor} ${o.year}, ${o.cells.length} cells, ${o.hotspots.length} hotspots` : 'overview: no VIIRS sensor covers a full year; nothing written');
+  const admin1 = values.admin1 ? readJson(values.admin1) : null;
+  const o = writeOverview(values.in, values.domain ? regionOf(readJson(values.domain)) : null, admin1 ? createPlaces(admin1) : null, admin1);
+  console.log(o ? `overview: ${o.sensor} ${o.year}, ${o.cells.length} cells, ${o.hotspots.length} hotspots${o.regions ? `, ${o.regions.length} regions` : ''}` : 'overview: no VIIRS sensor covers a full year; nothing written');
 }

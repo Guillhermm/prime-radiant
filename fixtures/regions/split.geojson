@@ -1,0 +1,4 @@
+{"type":"FeatureCollection","features":[
+{"type":"Feature","properties":{"name":"West half","country":"Fixtureland","iso_3166_2":"FX-W"},"geometry":{"type":"Polygon","coordinates":[[[-10,40],[-5,40],[-5,50],[-10,50],[-10,40]]]}},
+{"type":"Feature","properties":{"name":"East half","country":"Fixtureland","iso_3166_2":"FX-E"},"geometry":{"type":"Polygon","coordinates":[[[-5,40],[0,40],[0,50],[-5,50],[-5,40]]]}}
+]}

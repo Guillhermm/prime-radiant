@@ -200,6 +200,7 @@ export const drawerModel = (overview, { home = false } = {}) => {
     // Only a region has an edge that cuts squares; the global grid has none.
     border: region ? `Squares on the edge of ${region} count only the part inside it.` : null,
     rowSub: region,
+    source,
     primary,
   };
 };

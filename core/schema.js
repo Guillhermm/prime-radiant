@@ -290,6 +290,27 @@ export function validateDomain(d) {
   return e;
 }
 
+/** Region id: ISO 3166-2 code, also the file name under regions/ (core/regions.js). */
+export const REGION_ID = /^[A-Z]{2}-[A-Z0-9]{1,3}$/;
+
+/**
+ * regions/<id>.json (core/regions.js): a region's mask, `{id, res, bbox, rows}`. Rows are the
+ * domain.json encoding at 0.1 deg indexes.
+ * @returns {{code: string, path: string, message: string}[]}
+ */
+export function validateRegionMask(m) {
+  if (!isObj(m)) return [err('NOT_OBJECT', '', 'region mask must be an object')];
+  const e = [];
+  if (typeof m.id !== 'string' || !REGION_ID.test(m.id)) e.push(err('BAD_FIELD', 'id', 'id must be an ISO 3166-2 code such as BR-MT'));
+  if (m.res !== 0.1) e.push(err('BAD_FIELD', 'res', 'res must be 0.1'));
+  const b = m.bbox;
+  if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite) || b[0] < -180 || b[2] > 180 || b[1] < -90 || b[3] > 90 || b[2] <= b[0] || b[3] <= b[1]) {
+    e.push(err('BAD_FIELD', 'bbox', 'bbox must be [west, south, east, north] with west < east and south < north'));
+  }
+  e.push(...validateDomain(m));
+  return e;
+}
+
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Days since 1970-01-01 of a real "YYYY-MM-DD", or NaN. */
@@ -444,6 +465,23 @@ export function validateOverview(o) {
           && Array.isArray(c.top) && c.top.every((h) => isObj(h) && Array.isArray(h.bbox) && h.bbox.length === 4 && isCount(h.value) && h.value > 0);
         if (!ok) e.push(err('BAD_COUNTRY', `countries[${i}]`, 'a country must be {country, value > 0, bbox, top}, ranked by value'));
         else prev = c.value;
+      });
+    }
+  }
+  if (o.regions !== undefined) {
+    if (!Array.isArray(o.regions)) e.push(err('BAD_FIELD', 'regions', 'regions must be an array'));
+    else {
+      let prev = Infinity;
+      const ids = new Set();
+      o.regions.forEach((r, i) => {
+        const b = r?.bbox;
+        const ok = isObj(r) && REGION_ID.test(r.id) && typeof r.name === 'string' && r.name !== '' && typeof r.country === 'string'
+          && isCount(r.value) && r.value > 0 && isCount(r.cells) && r.cells > 0 && r.res === 0.1 && Number.isFinite(r.area_km2) && r.area_km2 > 0
+          && Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) && b[0] >= -180 && b[2] <= 180 && b[1] >= -90 && b[3] <= 90 && b[2] > b[0] && b[3] > b[1];
+        if (!ok) e.push(err('BAD_REGION', `regions[${i}]`, 'a region must be {id (ISO 3166-2), name, country, value > 0, cells > 0, area_km2 > 0, res 0.1, bbox}'));
+        else if (ids.has(r.id)) e.push(err('DUPLICATE_REGION', `regions[${i}]`, 'each region appears once'));
+        else if (r.value > prev) e.push(err('REGIONS_NOT_RANKED', `regions[${i}]`, 'regions must be sorted by value, highest first'));
+        if (ok) { prev = r.value; ids.add(r.id); }
       });
     }
   }

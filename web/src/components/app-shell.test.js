@@ -71,3 +71,10 @@ test('draw buttons use the rectangle with a pencil, the area chip a dashed recta
   assert.ok(ICON_NAMES.includes('drawArea') && ICON_NAMES.includes('areaDashed'));
   assert.ok(!ICON_NAMES.includes('area'), 'the old pentagon is gone');
 });
+
+test('hero for a region: its name from the data, "Region" until it arrives, never the id', () => {
+  assert.equal(heroModel({ view: 'calendar', bbox: [-61.6, -18, -50.2, -7.4], region: 'BR-MT', name: 'Mato Grosso, Brazil' }).title, 'Mato Grosso, Brazil');
+  const loading = heroModel({ view: 'calendar', bbox: null, region: 'BR-MT', name: null, from: '2001-01', to: '2002-01' });
+  assert.equal(loading.title, 'Region');
+  assert.match(loading.subtitle, /^Fire-cell-days per month/);
+});

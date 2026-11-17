@@ -1,0 +1,58 @@
+name: outlook
+# Monthly fire outlook (docs/deploy.md, "Monthly outlook"): rebuilds it from the published archive
+# and live data and publishes it under outlook/ in R2 only when the manifest's mode is "forecast".
+# A hindcast, or any failed step, leaves what is published as it was.
+on:
+  schedule:
+    - cron: '15 4 3 * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: outlook
+  cancel-in-progress: false
+jobs:
+  outlook:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Download the published archive build and live data
+        run: |
+          BASE=https://data.primeradiantdata.com
+          VERSION="$(curl -fsS $BASE/manifest.json | node -e 'let s="";process.stdin.on("data",(c)=>s+=c).on("end",()=>console.log(JSON.parse(s).dataVersion))')"
+          mkdir -p raw/build/tiles/1
+          curl -fsS -o raw/build/manifest.json "$BASE/v/$VERSION/manifest.json"
+          for id in $(node -e 'console.log(JSON.parse(require("fs").readFileSync("raw/build/manifest.json","utf8")).tiles.join(" "))'); do
+            curl -fsS -o "raw/build/tiles/1/$id.json" "$BASE/v/$VERSION/tiles/1/$id.json"
+          done
+          node --input-type=module -e '
+            import { readLive, writeLive } from "./pipeline/live-merge.js";
+            const live = await readLive(process.argv[1]);
+            if (live) writeLive({ manifest: live.manifest, tiles: new Map(Object.entries(live.tiles)) }, "raw/live");
+            else console.log("no published live data: outlook without it");
+          ' "$BASE"
+      - name: Build the outlook
+        run: |
+          if [ -f raw/live/manifest.json ]; then LIVE="--live raw/live"; else LIVE=""; fi
+          node pipeline/outlook.js --data raw/build $LIVE --out raw/outlook
+      - name: Test
+        run: node --test 'pipeline/*.test.js' 'core/*.test.js' 'test/integration/*.test.js'
+      - name: Publish to R2 (forecast only)
+        run: |
+          MODE="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("raw/outlook/manifest.json","utf8")).mode)')"
+          if [ "$MODE" != "forecast" ]; then
+            echo "outlook mode is $MODE, not forecast: nothing published"
+            exit 0
+          fi
+          node pipeline/publish.js --outlook --in raw/outlook
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}

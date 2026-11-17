@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createDataSource, tilesNeeded, tileUrl, domainUrl, overviewUrl, placesUrl, globalUrl, dataSourceConfig, DataSourceError } from './data-source.js';
+import { createDataSource, tilesNeeded, tileUrl, domainUrl, overviewUrl, placesUrl, globalUrl, regionUrl, dataSourceConfig, DataSourceError } from './data-source.js';
 import { buildGlobalLevel } from '../../pipeline/levels.js';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
@@ -229,4 +229,51 @@ test('global.json next to the tiles: the load carries it and skips the coarse ti
   const fx = fakeFetch();
   await createDataSource({ ...dataSourceConfig({ fixtures: true }), fetchFn: fx }).load(BOX);
   assert.equal(fx.calls.some((u) => u.endsWith('global.json')), false, 'fixture mode does not ask for it');
+});
+
+const MASK = { id: 'BR-MT', res: 0.1, bbox: [-10, 40, -9, 41], rows: { 1300: [[1700, 1709]], 1301: [[1700, 1709]] } };
+const withRegion = (file) => {
+  const f = fakeFetch();
+  const inner = async (url, o) => (url.endsWith('/regions/BR-MT.json') && file !== undefined
+    ? (f.calls.push(url), file === 404 ? { ok: false, status: 404, json: async () => ({}) } : { ok: true, status: 200, json: async () => file })
+    : f(url, o));
+  inner.calls = f.calls;
+  return inner;
+};
+
+test('regionUrl sits under base_url and rejects a malformed id', () => {
+  assert.equal(regionUrl(manifest, 'BR-MT', '../'), '../fixtures/regions/BR-MT.json');
+  assert.throws(() => regionUrl(manifest, '../x'), (e) => e.kind === 'invalid');
+});
+
+test('loadRegion fetches the mask, the tiles at its level that hold it, and the fallback levels\' tiles', async () => {
+  const f = withRegion(MASK);
+  const r = await src(f).loadRegion('BR-MT');
+  assert.equal(r.res, 0.1);
+  assert.deepEqual(r.region, MASK);
+  assert.equal(r.mask, r.region);
+  assert.deepEqual(r.bbox, MASK.bbox);
+  assert.deepEqual(Object.keys(r.tiles.fine), ['x17y13']);
+  assert.deepEqual(Object.keys(r.tiles.coarse), ['x17y13'], 'the coarse level the fallbacks read');
+  assert.equal(r.global, null, 'no global.json in the fixtures');
+  assert.ok(f.calls.includes('../fixtures/regions/BR-MT.json'));
+  assert.ok(f.calls.includes('../fixtures/tiles/0.1/x17y13.json'));
+});
+
+test('regionMask returns the cached, validated mask without loading tiles', async () => {
+  const f = withRegion(MASK);
+  const s = src(f);
+  assert.deepEqual(await s.regionMask('BR-MT'), MASK);
+  await s.loadRegion('BR-MT');
+  assert.equal(f.calls.filter((u) => u.endsWith('/regions/BR-MT.json')).length, 1);
+  assert.ok(!f.calls.slice(0, 2).some((u) => u.includes('/tiles/')));
+});
+
+test('loadRegion: a missing, malformed or mismatched region file is a typed error', async () => {
+  await assert.rejects(src(withRegion(404)).loadRegion('BR-MT'), (e) => e instanceof DataSourceError && e.kind === 'http' && e.status === 404);
+  await assert.rejects(src(withRegion({ ...MASK, id: 'BR-SP' })).loadRegion('BR-MT'), (e) => e.kind === 'invalid');
+  await assert.rejects(src(withRegion({ ...MASK, res: 0.5 })).loadRegion('BR-MT'), (e) => e.kind === 'invalid');
+  await assert.rejects(src(withRegion({ ...MASK, bbox: [1, 2] })).loadRegion('BR-MT'), (e) => e.kind === 'invalid');
+  await assert.rejects(src(withRegion({ ...MASK, rows: { 5: [[3, 1]] } })).loadRegion('BR-MT'), (e) => e.kind === 'invalid');
+  await assert.rejects(src(fakeFetch()).loadRegion('nope'), (e) => e.kind === 'invalid');
 });

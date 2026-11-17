@@ -156,3 +156,40 @@ export function createDomain(domain) {
   };
   return { has, count };
 }
+
+/**
+ * Lookup over a decoded mask, at the mask's own level (`mask.res`): rows and columns are
+ * cell indexes of that level (0.1 deg: lat -90 and lon -180 are index 0; 1 deg: same origin).
+ * @param {{res: number, rows: object}} mask
+ * @returns {{res: number, has: (x: number, y: number) => boolean,
+ *   runs: (x0: number, x1: number, y0: number, y1: number) => [number, number, number][]}}
+ *   `runs` lists the mask's [row, c0, c1] pieces clipped to the column and row ranges
+ */
+export function createMask(mask) {
+  const rows = new Map();
+  for (const [k, runs] of Object.entries(mask.rows)) {
+    const j = mask.res === 1 ? Math.floor(Number(k) / 10) : Number(k);
+    const into = rows.get(j) ?? rows.set(j, []).get(j);
+    for (const [a, b] of runs) into.push(mask.res === 1 ? [Math.floor(a / 10), Math.floor(b / 10)] : [a, b]);
+  }
+  for (const [j, runs] of rows) {
+    runs.sort((p, q) => p[0] - q[0]);
+    const merged = [];
+    for (const r of runs) {
+      const last = merged.at(-1);
+      if (last && r[0] <= last[1] + 1) last[1] = Math.max(last[1], r[1]);
+      else merged.push([...r]);
+    }
+    rows.set(j, merged);
+  }
+  const has = (x, y) => (rows.get(y) ?? []).some(([a, b]) => x >= a && x <= b);
+  const runs = (x0, x1, y0, y1) => {
+    const out = [];
+    for (const [j, rs] of rows) {
+      if (j < y0 || j > y1) continue;
+      for (const [a, b] of rs) if (Math.min(b, x1) >= Math.max(a, x0)) out.push([j, Math.max(a, x0), Math.min(b, x1)]);
+    }
+    return out;
+  };
+  return { res: mask.res, has, runs };
+}

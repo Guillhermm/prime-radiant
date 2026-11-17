@@ -11,3 +11,6 @@ data/
 node_modules/
 test-results/
 .DS_Store
+
+# Local refresh log (tools/refresh-local.mjs)
+logs/

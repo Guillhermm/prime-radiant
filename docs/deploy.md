@@ -97,6 +97,35 @@ Status: live. `pipeline/publish.js` and the publish workflow are unit tested wit
 - `.github/workflows/live.yml` (daily cron and `workflow_dispatch`) uses the four `R2_*` secrets; a failed step publishes
   nothing, so the app keeps the last live data and shows it as unavailable after 48 hours.
 
+## Monthly outlook (planned: workflow not active until the next push)
+
+- `.github/workflows/outlook.yml` (monthly cron on the 3rd, and `workflow_dispatch`) downloads the published archive build (`manifest.json` and `tiles/1/`) and the published live data, runs `node pipeline/outlook.js`, and publishes only when the manifest's `mode` is `forecast`; a `hindcast` is logged and skipped. It is committed but has not run: workflows start once the commit is pushed, and nothing is pushed until judging ends. Not verified: the download step and a first scheduled run.
+- `node pipeline/publish.js --outlook --in <dir> [--dry-run]` uploads `manifest.json`, `report.json`, `tiles/` and `hindcast/` to `outlook/` in the bucket (the layout the app reads as `data/outlook/`, `max-age=300`), writes the manifest last after listing the files back, and removes keys of the previous outlook that are gone. It refuses any mode but `forecast`. The app does not fetch `/data/outlook/` from production yet, so the Hindcast tab stays local-only until that is wired.
+
+## Local refresh (launchd)
+
+`tools/refresh-local.mjs` keeps `data/live` and `data/outlook` current on one machine without publishing anything: daily it downloads the NOAA-20 NRT 7-day file and runs `pipeline/live.js` and `pipeline/live-merge.js` (Brazil only, or with the static mask when `raw/static-mask.json` exists), and from the 2nd of a month on, when `data/outlook` was issued in an earlier month, it runs `pipeline/outlook.js --data raw/build-brazil --live data/live --out data/outlook`. A failed step keeps the previous folder. Log: `logs/refresh-local.log` (gitignored). `--force-outlook` rebuilds regardless.
+
+Install:
+
+```sh
+REPO=~/projects/nasa-challenge-2026/prime-radiant
+mkdir -p "$REPO/logs" ~/Library/LaunchAgents
+sed -e "s#__REPO__#$REPO#g" -e "s#__NODE__#$(command -v node)#" \
+  "$REPO/tools/launchd/systems.zenus.prime-radiant.refresh.plist" > ~/Library/LaunchAgents/systems.zenus.prime-radiant.refresh.plist
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/systems.zenus.prime-radiant.refresh.plist
+launchctl kickstart "gui/$(id -u)/systems.zenus.prime-radiant.refresh"   # optional first run
+```
+
+Uninstall:
+
+```sh
+launchctl bootout "gui/$(id -u)/systems.zenus.prime-radiant.refresh"
+rm ~/Library/LaunchAgents/systems.zenus.prime-radiant.refresh.plist
+```
+
+It runs daily at 09:30; a run missed while the Mac sleeps happens at wake. Not verified: the plist was linted with `plutil`, never loaded.
+
 ## Live proxy
 
 `api/live.js` is a Vercel Node function (`GET /api/live?bbox=w,s,e,n&days=1|2`) that queries the FIRMS area API. It is not used: the live view reads the daily job's data, which needs no key, and the proxy's union of sensors is not comparable to the band (gate V3). Status: built, unit tested with a stubbed `fetch`, deployed without `MAP_KEY` (answers 503).

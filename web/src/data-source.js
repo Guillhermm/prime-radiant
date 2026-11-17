@@ -1,16 +1,18 @@
-import { validateManifest, validateTile, validateDomain, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile } from '../../core/schema.js';
+import { validateManifest, validateTile, validateDomain, validateRegionMask, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile } from '../../core/schema.js';
 import { tilesForBbox, cellCount, fallbackLevels, MAX_FINE_CELLS } from '../../core/index.js';
 import { createDomain } from '../../core/domain.js';
 import { parseTileId } from '../../core/grid.js';
+import { REGION_ID_RE } from './state.js';
 
-// kind: 'network' | 'http' | 'parse' | 'invalid' | 'aborted' | 'bbox'
+// kind: 'network' | 'http' | 'parse' | 'invalid' | 'aborted' | 'bbox'; status is set on 'http'.
 export class DataSourceError extends Error {
-  constructor(kind, message, { cause, url, errors } = {}) {
+  constructor(kind, message, { cause, url, errors, status } = {}) {
     super(message, { cause });
     this.name = 'DataSourceError';
     this.kind = kind;
     this.url = url;
     this.errors = errors;
+    this.status = status;
   }
 }
 
@@ -50,6 +52,21 @@ export const placesUrl = (manifest, root = '') => `${baseOf(manifest, root)}plac
 
 /** URL of global.json, the whole-world fallback level the build precomputes. */
 export const globalUrl = (manifest, root = '') => `${baseOf(manifest, root)}global.json`;
+
+/** URL of a region's mask, data/regions/<id>.json under the manifest's base_url. Throws on a malformed id. */
+export const regionUrl = (manifest, id, root = '') => {
+  if (typeof id !== 'string' || !REGION_ID_RE.test(id)) throw new DataSourceError('invalid', `region id "${id}" is not like BR-MT`);
+  return `${baseOf(manifest, root)}regions/${id}.json`;
+};
+
+/** The 0.1 deg tiles a region needs: those of its bbox that hold at least one mask cell (masks are always 0.1 deg). */
+export const regionTiles = (region, manifest) => {
+  const lookup = createDomain(region);
+  return tilesForBbox(region.bbox, manifest).filter((id) => {
+    const { tx, ty } = parseTileId(id);
+    return lookup.count(tx * 100, tx * 100 + 99, ty * 100, ty * 100 + 99, 0.1) > 0;
+  });
+};
 
 /**
  * The tiles a query needs. harmonize falls back from the area to its 10 degree tiles, then the
@@ -101,7 +118,7 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
       if (signal?.aborted || cause?.name === 'AbortError') throw new DataSourceError('aborted', 'request aborted', { cause, url });
       throw new DataSourceError('network', `could not reach ${url}`, { cause, url });
     }
-    if (!res.ok) throw new DataSourceError('http', `${url} answered ${res.status}`, { url });
+    if (!res.ok) throw new DataSourceError('http', `${url} answered ${res.status}`, { url, status: res.status });
     try {
       return await res.json();
     } catch (cause) {
@@ -186,6 +203,61 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     return tile;
   };
 
+  // Fetches [level, res, id] jobs into tiles[level], at most `concurrency` at a time.
+  const fetchJobs = async (m, jobs, tiles, signal) => {
+    let next = 0;
+    const worker = async () => {
+      while (next < jobs.length) {
+        const [level, res, id] = jobs[next++];
+        tiles[level][id] = await fetchTile(m, res, id, signal);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
+    return tiles;
+  };
+
+  const jobsFor = (need) => [...need.fine.map((id) => ['fine', 0.1, id]), ...need.coarse.map((id) => ['coarse', 1, id])];
+
+  const regionCache = new Map();
+  const regionFile = async (m, id, signal) => {
+    if (regionCache.has(id)) return regionCache.get(id);
+    const url = regionUrl(m, id, root);
+    const r = await getJson(url, signal);
+    const errors = r?.id === id ? validateRegionMask(r) : [{ message: `file does not hold region ${id}` }];
+    if (errors.length) throw new DataSourceError('invalid', `region ${id}: ${errors[0].message}`, { url, errors });
+    regionCache.set(id, r);
+    return r;
+  };
+
+  /**
+   * Loads one region: its mask (domain format), the tiles at the mask's level that hold it, and
+   * what load(region.bbox) would fetch for the fallback levels. Resolves to load()'s result plus
+   * `{region, mask, res, bbox}`; pass `{domain, global, mask}` to buildResult with `bbox`.
+   * A missing or invalid region file rejects with a DataSourceError (a 404 has status 404).
+   */
+  const loadRegion = async (id) => {
+    current?.abort();
+    const ctrl = new AbortController();
+    current = ctrl;
+    const { signal } = ctrl;
+    try {
+      const m = await manifest();
+      const [d, global, region] = await Promise.all([domain(m), globalLevel(m), regionFile(m, id, signal)]);
+      if (signal.aborted) throw new DataSourceError('aborted', 'superseded by a newer query');
+      const need = tilesNeeded(region.bbox, m, d, { ringOnly: global !== null });
+      const own = new Set(need.fine);
+      const extra = regionTiles(region, m).filter((tid) => !own.has(tid)).map((tid) => ['fine', 0.1, tid]);
+      const tiles = await fetchJobs(m, [...jobsFor(need), ...extra], { fine: {}, coarse: {} }, signal);
+      return { manifest: m, domain: d, global, tiles, ids: need, region, mask: region, res: 0.1, bbox: region.bbox };
+    } catch (err) {
+      ctrl.abort();
+      throw err;
+    }
+  };
+
+  /** A region's validated mask, cached for the session; rejects like loadRegion. Does not abort a load. */
+  const regionMask = async (id) => regionFile(await manifest(), id);
+
   const load = async (bbox) => {
     current?.abort();
     const ctrl = new AbortController();
@@ -196,16 +268,7 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
       const [d, global] = await Promise.all([domain(m), globalLevel(m)]);
       if (signal.aborted) throw new DataSourceError('aborted', 'superseded by a newer query');
       const need = tilesNeeded(bbox, m, d, { ringOnly: global !== null });
-      const jobs = [...need.fine.map((id) => ['fine', 0.1, id]), ...need.coarse.map((id) => ['coarse', 1, id])];
-      const tiles = { fine: {}, coarse: {} };
-      let next = 0;
-      const worker = async () => {
-        while (next < jobs.length) {
-          const [level, res, id] = jobs[next++];
-          tiles[level][id] = await fetchTile(m, res, id, signal);
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
+      const tiles = await fetchJobs(m, jobsFor(need), { fine: {}, coarse: {} }, signal);
       return { manifest: m, domain: d, global, tiles, ids: need };
     } catch (err) {
       ctrl.abort(); // stops the sibling workers
@@ -247,5 +310,5 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     }
   };
 
-  return { manifest, overview, places, live, domain: async () => domain(await manifest()), load, cancel: () => current?.abort() };
+  return { manifest, overview, places, live, domain: async () => domain(await manifest()), load, loadRegion, regionMask, cancel: () => current?.abort() };
 };

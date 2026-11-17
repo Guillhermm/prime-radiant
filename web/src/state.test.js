@@ -7,7 +7,7 @@ import { VIEWS } from './views.js';
 const views = VIEWS.map((v) => ({ ...v, enabled: true }));
 
 const span = { from: '2012-01', to: '2025-12' };
-const full = { bbox: [-60.5, -15, -50, -5.25], name: 'São Félix & Co', from: '2020-01', to: '2023-12', view: 'sensors', layer: 'anomaly' };
+const full = { bbox: [-60.5, -15, -50, -5.25], region: null, name: 'São Félix & Co', from: '2020-01', to: '2023-12', view: 'sensors', layer: 'anomaly' };
 
 test('round trip parse(serialize(s)) equals s', () => {
   for (const [s, sp] of [[full, span], [defaultState(), null], [{ ...full, bbox: null, name: null }, span], [{ ...full, name: null }, span], [defaultState({ span }), span]]) {
@@ -148,4 +148,23 @@ test('an empty name falls back to no name with a reason', () => {
 test('a name without an area is dropped quietly, and never serialized', () => {
   assert.deepEqual(parseHash('#name=Pantanal'), { state: defaultState(), errors: [] });
   assert.equal(serializeHash({ ...defaultState(), name: 'Pantanal' }), '#view=calendar&layer=counts');
+});
+
+test('aoi=region:<id> parses, serializes and wins over a bbox', () => {
+  const r = parseHash('#aoi=region:BR-MT&view=calendar');
+  assert.equal(r.state.region, 'BR-MT');
+  assert.equal(r.state.bbox, null);
+  assert.equal(r.errors.length, 0);
+  assert.match(serializeHash(r.state), /^#aoi=region:BR-MT&/);
+  assert.equal(parseHash(serializeHash(r.state)).state.region, 'BR-MT');
+  assert.equal(serializeHash({ ...r.state, bbox: [1, 2, 3, 4] }).includes('bbox'), false);
+});
+
+test('a malformed region id falls back and reports it', () => {
+  for (const id of ['br-mt', 'BR-', 'BR-ABCD', '../x', 'BR-MT%2F..', 'BR_MT', '']) {
+    const r = parseHash(`#aoi=region:${id}`);
+    assert.equal(r.state.region, null, id);
+    assert.equal(r.errors[0].field, 'region', id);
+  }
+  assert.equal(defaultState().region, null);
 });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { seriesForAoi, cellCount, MAX_FINE_CELLS, fallbackLevels, seriesForLevels } from './aggregate.js';
 import { validateSeries } from './schema.js';
+import { regionMasks } from './regions.js';
 
 const fx = (p) => JSON.parse(readFileSync(new URL(`../fixtures/${p}`, import.meta.url), 'utf8'));
 const manifest = fx('manifest.json');
@@ -152,4 +153,47 @@ test('seriesForLevels: one entry per level, widening sums are monotone', () => {
   assert.equal(sum(r[1].modis.values), 35);
   assert.equal(sum(r[3].modis.values), 38);
   assert.ok(sum(r[0].modis.values) <= sum(r[1].modis.values));
+});
+
+test('mask: two regions that split the tile sum to the whole tile, cells and domain overlap included', () => {
+  const [w, e] = regionMasks(JSON.parse(readFileSync(new URL('../fixtures/regions/split.geojson', import.meta.url), 'utf8')));
+  const whole = seriesForAoi(tile, fine, manifest, { domain });
+  const a = seriesForAoi(w.bbox, fine, manifest, { mask: w, domain });
+  const b = seriesForAoi(e.bbox, fine, manifest, { mask: e, domain });
+  for (const s of ['modis', 'viirs', 'noaa20']) {
+    assert.deepEqual(a[s].values.map((v, i) => (v === null ? null : v + b[s].values[i])), whole[s].values, s);
+  }
+  assert.deepEqual([a.res, a.domain], [0.1, { cells: 5000, inside: 5000, partial: false }]);
+  assert.equal(a.domain.cells + b.domain.cells, whole.domain.cells);
+});
+
+test('mask: a cell outside the mask is not counted even when it is inside the bbox', () => {
+  const [w] = regionMasks(JSON.parse(readFileSync(new URL('../fixtures/regions/split.geojson', import.meta.url), 'utf8')));
+  const wide = seriesForAoi(tile, fine, manifest, { mask: w }); // bbox is the whole tile, mask only the west half
+  const west = seriesForAoi(w.bbox, fine, manifest, { mask: w });
+  assert.deepEqual(wide.viirs.values, west.viirs.values);
+  assert.deepEqual(wide.domain.cells, 5000);
+  const none = seriesForAoi(tile, fine, manifest, { mask: { res: 0.1, rows: { 0: [[0, 0]] } } });
+  assert.equal(none.domain.cells, 0);
+  assert.equal(sum(none.modis.values), 0);
+});
+
+test('mask: the mask level wins over opts.res and a domain that misses the mask nulls the series', () => {
+  const m = { res: 1, rows: Object.fromEntries(Array.from({ length: 10 }, (_, d) => [1300 + d, [[1700, 1709]]])) };
+  const r = seriesForAoi([-10, 40, -9, 41], { fine, coarse }, manifest, { res: 0.1, mask: m });
+  assert.equal(r.res, 1);
+  assert.deepEqual(r.domain, { cells: 1, inside: 1, partial: false });
+  assert.equal(r.modis.values.reduce((a, v) => a + v, 0), seriesForAoi([-10, 40, -9, 41], fine, manifest).modis.values.reduce((a, v) => a + v, 0));
+  const out = seriesForAoi([-10, 40, -9, 41], { fine, coarse }, manifest, { mask: m, domain: { rows: { 0: [[0, 0]] } } });
+  assert.equal(out.modis.values[0], null);
+  assert.deepEqual(out.modis.flags, [{ month: null, flag: 'outside-domain' }]);
+});
+
+test('seriesForLevels: the mask applies to the aoi level only', () => {
+  const [w] = regionMasks(JSON.parse(readFileSync(new URL('../fixtures/regions/split.geojson', import.meta.url), 'utf8')));
+  const [aoi, tiles] = seriesForLevels(w.bbox, fine, manifest, { mask: w });
+  const full = seriesForAoi(tile, fine, manifest);
+  assert.equal(aoi.level, 'aoi');
+  assert.ok(sum(aoi.viirs.values) < sum(full.viirs.values));
+  assert.equal(sum(tiles.viirs.values), sum(full.viirs.values));
 });

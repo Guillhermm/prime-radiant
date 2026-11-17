@@ -57,3 +57,9 @@ The pipeline also reads the dBase `.dbf` attribute table of FIRMS archive Shapef
 (upper-case field names, `ACQ_DATE` as YYYYMMDD; satellite codes Terra, Aqua, SNPP, N20, N21,
 checked on real files 2026-11-14). NRT `.dbf` files have no `TYPE` field. Tests build a tiny
 DBF in code (`pipeline/read.test.js`); no binary fixture is committed.
+
+## Regions
+
+`regions/split.geojson`: two admin-1 style regions that split the fixture box along lon -5
+(`FX-W` lon -10..-5, `FX-E` lon -5..0, both lat 40..50, 5,000 fine cells each, no cell shared).
+Used by `core/regions.test.js`, `core/aggregate.test.js` and `test/integration/regions.test.js`.

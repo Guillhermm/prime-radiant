@@ -1,8 +1,12 @@
-import { centerLabel, countryWindow, exactScope, matchScope, scopeOptions, dotPins, formatCount, HEAT_LABELS, hotspotRowsLabels, inWindow, isZoomable, listRanks, nearestSquare, regionalWindow, REGIONAL_WIDTH, regionCountry, sameBbox, scopeList, squareFits, squareFor, squareText, stepSquare, valueLine, worldWindow, ZOOM_ASPECT, zoomWindow } from '../places.js';
+import { SENSOR_NAME, centerLabel, countryWindow, exactScope, matchScope, scopeOptions, dotPins, formatCount, HEAT_LABELS, hotspotRowsLabels, inWindow, isZoomable, listRanks, nearestSquare, regionalWindow, REGIONAL_WIDTH, regionCountry, sameBbox, scopeList, squareFits, squareFor, squareText, stepSquare, valueLine, worldWindow, ZOOM_ASPECT, zoomWindow } from '../places.js';
 import { bboxText } from './states.js';
 import { comboKey } from './name-field.js';
 import { h } from './h.js';
 import { icon, svgEl } from './icons.js';
+import { segmented } from './segmented.js';
+import { regionList } from './region-list.js';
+import { isSyntheticManifest } from '../view-data.js';
+import { hasRegions, rankRegions, REGION_COPY, regionsIn, ringsPath } from '../regions.js';
 
 // SVG units per degree; the SVG scales to its box, so this only sets the stroke and pin proportions.
 const U = 10;
@@ -84,7 +88,24 @@ const mapSvg = (model, world = null, maxPins = Infinity) => {
     areaEl.removeAttribute('hidden');
   };
   const setArea = (bbox) => { area = bbox; placeArea(); };
-  svg.append(squares, areaEl, ...rings.hover.map((r) => r.el), ...rings.sel.map((r) => r.el), ...rings.focus.map((r) => r.el), pins);
+  // A region: its box dashed while the mask loads, then the stepped outline of the mask's squares.
+  const regionEl = svgEl('path', { class: 'hm-region', hidden: '' });
+  let region = null;
+  const toXY = ([lon, lat]) => [(lon - model.west) * U, (model.north - lat) * U];
+  const placeRegion = () => {
+    if (!region) { regionEl.setAttribute('hidden', ''); return; }
+    const loading = !region.rings;
+    const [w, so, e, n] = region.bbox;
+    const d = loading ? ringsPath([[[w, so], [e, so], [e, n], [w, n]]], toXY) : ringsPath(region.rings, toXY);
+    regionEl.setAttribute('d', d);
+    regionEl.classList.toggle('is-loading', loading);
+    regionEl.setAttribute('stroke-width', (loading ? 1.5 : 2.2) * k);
+    if (loading) regionEl.setAttribute('stroke-dasharray', `${4 * k} ${3 * k}`);
+    else regionEl.removeAttribute('stroke-dasharray');
+    regionEl.removeAttribute('hidden');
+  };
+  const setRegion = (next) => { region = next; placeRegion(); };
+  svg.append(squares, areaEl, regionEl, ...rings.hover.map((r) => r.el), ...rings.sel.map((r) => r.el), ...rings.focus.map((r) => r.el), pins);
   const place = (which, q) => {
     at[which] = q;
     const outer = Math.max(...rings[which].map((r) => r.pad)) * k;
@@ -116,6 +137,7 @@ const mapSvg = (model, world = null, maxPins = Infinity) => {
     }
     for (const which of Object.keys(at)) place(which, at[which]);
     placeArea();
+    placeRegion();
   };
   const setView = (win) => {
     const v = win ?? world;
@@ -128,7 +150,7 @@ const mapSvg = (model, world = null, maxPins = Infinity) => {
     return [model.west + pt.x / U, model.north - pt.y / U];
   };
   setView(null);
-  return { svg, place, recolor, setArea, setPins, setScale, setView, degAt, unitsWide: () => svg.viewBox.baseVal.width };
+  return { svg, place, recolor, setArea, setRegion, setPins, setScale, setView, degAt, unitsWide: () => svg.viewBox.baseVal.width };
 };
 
 /**
@@ -144,7 +166,7 @@ const mapSvg = (model, world = null, maxPins = Infinity) => {
  */
 export const mountHeatMap = (model, overview, { focus = null, onPick = () => {}, maxPins = Infinity, describe = null, zoom = null } = {}) => {
   const zoomable = zoom ?? isZoomable(model);
-  const { svg, place, recolor, setArea, setPins, setScale, setView, degAt, unitsWide } = mapSvg(model, zoomable ? worldWindow(model) : null, maxPins);
+  const { svg, place, recolor, setArea, setRegion, setPins, setScale, setView, degAt, unitsWide } = mapSvg(model, zoomable ? worldWindow(model) : null, maxPins);
   let announceTimer = 0;
   let resizeObs = null;
   let picked = null;
@@ -253,6 +275,8 @@ export const mountHeatMap = (model, overview, { focus = null, onPick = () => {},
     },
     reveal: (q) => { if (!model.byKey.has(q.key)) return; focusSq = q; place('focus', q); zoomToSquare(q); },
     setArea,
+    /** Outlines a region: `{bbox}` draws its box dashed (mask loading), `{bbox, rings}` the stepped outline; null clears it. */
+    setRegion,
     /** Pins for the squares the list shows (null: the overview's hotspots). */
     setPins: (ranks) => { setPins(ranks ?? model.ranks, { atWorld: Boolean(ranks) }); applyView(); },
     /** Shows a window around a country (null: the whole map); a window too wide to help is the whole map. */
@@ -292,6 +316,12 @@ export const legendEl = () => h('ul', { class: 'hm-legend', 'aria-label': 'Fire-
 
 
 let listIds = 0;
+// The drawer's Squares | Regions choice and the region sort last for the session, not across visits.
+let sessionMode = 'squares';
+let sessionSort = 'total';
+const WORLD_REGIONS = 10;
+/** Opens the next drawer list in Regions mode (the "Region not found" card's way back to the list). */
+export const preferRegions = () => { sessionMode = 'regions'; };
 
 /**
  * The country scope as an editable combobox (WAI-ARIA APG, list autocomplete, the Name field's keys):
@@ -380,8 +410,11 @@ const scopeCombo = ({ id, options, onPick }) => {
  * pins follow. The browser's region is the first suggestion under World when it has data.
  * hottestList({overview, model, map, limit, title, titleClass, rowSub, onPick(q)}) returns
  * {head, list, live, press(bbox)}: head is the title element, list the rows' host.
+ * With `regions` ({onPick(region), onMode(mode)}) and regions in overview.json, it also returns
+ * `controls`, the Squares | Regions and Total | Density switches (M4-G1 UI spec), plus mode(),
+ * scopeName() and pressRegion(id). Regions mode lists the scope's regions and hides the pins.
  */
-export const hottestList = ({ overview, model, map, limit, title, titleClass, rowSub = null, onPick, lang = globalThis.navigator?.language }) => {
+export const hottestList = ({ overview, model, map, limit, title, titleClass, rowSub = null, onPick, regions = null, lang = globalThis.navigator?.language }) => {
   const id = `hl-${++listIds}`;
   const list = h('div', { class: 'hl-host' });
   const live = h('p', { class: 'sr-only', 'aria-live': 'polite' });
@@ -389,6 +422,13 @@ export const hottestList = ({ overview, model, map, limit, title, titleClass, ro
   let pressed = null;
   const countries = scopeList(overview).kind === 'countries' ? overview.countries : null;
   let combo = null;
+  const withRegions = Boolean(regions) && hasRegions(overview);
+  let mode = withRegions ? sessionMode : 'squares';
+  let sort = sessionSort;
+  let scope = scopeList(overview, '');
+  let pressedRegion = null;
+  let regionCtl = null;
+  const scopeName = () => scope.country?.country ?? overview.region?.name ?? (countries ? 'the world' : 'the data');
 
   const squareRows = (items) => {
     const labels = hotspotRowsLabels(items);
@@ -402,7 +442,24 @@ export const hottestList = ({ overview, model, map, limit, title, titleClass, ro
     overview, prefix: 'Country', onClick: () => { setScope(c.country); combo.input.focus(); },
   }));
 
+  const renderRegions = () => {
+    const country = scope.country?.country ?? '';
+    const all = regionsIn(overview, country);
+    // World lists the top ten of every country in the current sort; a country lists all of its own.
+    const world = Boolean(countries) && !country;
+    regionCtl = regionList({
+      regions: world ? rankRegions(all, sort).slice(0, WORLD_REGIONS).map((x) => x.region) : all,
+      sort, year: overview.year, synthetic: isSyntheticManifest(overview), scopeName: scopeName(), country: !world,
+      pressed: pressedRegion, onPick: (r) => regions.onPick(r), onSquares: () => setMode('squares', { focus: true }),
+    });
+    rows = [];
+    list.replaceChildren(regionCtl.el);
+  };
+
   const render = (l) => {
+    scope = l;
+    if (mode === 'regions') { renderRegions(); return; }
+    regionCtl = null;
     const items = l.items.slice(0, limit);
     rows = l.kind === 'countries' ? countryRows(items) : squareRows(items);
     list.replaceChildren(rows.length
@@ -411,27 +468,80 @@ export const hottestList = ({ overview, model, map, limit, title, titleClass, ro
     pressRows(rows, pressed);
   };
 
+  const pinsFor = (l) => (mode === 'regions' ? new Map() : listRanks(l));
   const setScope = (name) => {
     const l = scopeList(overview, name);
     combo?.set(l.scope);
     render(l);
-    map.setPins(listRanks(l));
+    map.setPins(pinsFor(l));
     map.showBox(l.country ? countryWindow(l.country.bbox) : null);
-    live.textContent = l.country ? `Hottest in ${l.country.country}: ${rows.length} squares` : `Hottest countries, ${overview.year}`;
+    if (mode === 'regions') live.textContent = `Regions in ${scopeName()}: ${regionCtl?.rows.length ?? 0}`;
+    else live.textContent = l.country ? `Hottest in ${l.country.country}: ${rows.length} squares` : `Hottest countries, ${overview.year}`;
   };
 
+  let modeSeg = null;
+  let sortSeg = null;
+  let sortWrap = null;
+  // The world map's pins are the overview's hotspots (null), a country's its squares; regions have none.
+  const restorePins = () => map.setPins(mode === 'regions' ? new Map() : scope.kind === 'hotspots' ? null : listRanks(scope));
+  const setMode = (next, { focus = false } = {}) => {
+    if (next === mode) return;
+    mode = next;
+    sessionMode = next;
+    modeSeg?.set(next);
+    if (sortWrap) sortWrap.hidden = next !== 'regions';
+    render(scope);
+    restorePins();
+    regions?.onMode?.(next);
+    paintHead();
+    live.textContent = next === 'regions' ? `Regions in ${scopeName()}, ${REGION_COPY.sorted(sort).toLowerCase()}` : `Squares in ${scopeName()}`;
+    if (focus) modeSeg?.el.querySelector('[aria-checked="true"]')?.focus();
+  };
+  const setSort = (next) => {
+    sort = next;
+    sessionSort = next;
+    if (mode === 'regions') render(scope);
+    live.textContent = REGION_COPY.sorted(next);
+  };
+  let controls = null;
+  if (withRegions) {
+    modeSeg = segmented('Show', [{ id: 'squares', label: 'Squares', on: mode === 'squares' }, { id: 'regions', label: 'Regions', on: mode === 'regions' }], (id) => setMode(id));
+    sortSeg = segmented('Sort regions by', [
+      { id: 'total', label: 'Total', on: sort === 'total' },
+      { id: 'density', label: 'Density', on: sort === 'density' },
+    ], setSort);
+    sortWrap = h('div', { class: 'hl-sort', hidden: mode !== 'regions' }, sortSeg.el);
+    modeSeg.el.classList.add('hl-mode');
+    controls = h('div', { class: 'hl-controls' }, modeSeg.el, sortWrap);
+  }
+
   let head;
+  let headLabel = null;
+  let headYear = null;
   if (countries) {
     combo = scopeCombo({ id, options: scopeOptions(overview, regionCountry(lang, countries)), onPick: setScope });
-    head = h('h3', { class: `${titleClass} hl-title` },
-      h('label', { for: id, text: 'Hottest in' }), combo.el, h('span', { class: 'hl-year', text: `, ${overview.year}` }));
+    headLabel = h('label', { for: id, text: 'Hottest in' });
+    headYear = h('span', { class: 'hl-year', text: `, ${overview.year}` });
+    head = h('h3', { class: `${titleClass} hl-title` }, headLabel, combo.el, headYear);
     render(scopeList(overview, ''));
   } else {
     head = h('h3', { class: titleClass, text: title });
     render(scopeList(overview, ''));
   }
+  // Regions mode names what the count measures (gate V6, R2): fire activity, not heat.
+  const paintHead = () => {
+    const on = mode === 'regions';
+    const year = on ? REGION_COPY.headingYear(overview.year, SENSOR_NAME[overview.sensor]) : `, ${overview.year}`;
+    if (headLabel) { headLabel.textContent = on ? REGION_COPY.heading : 'Hottest in'; headYear.textContent = year; }
+    else head.textContent = on ? `${REGION_COPY.heading} ${scopeName()}${year}` : title;
+  };
+  paintHead();
+  if (mode === 'regions') restorePins();
   return {
-    head, list, live,
+    head, list, live, controls,
     press: (bbox) => { pressed = bbox; pressRows(rows, bbox); },
+    mode: () => mode,
+    scopeName,
+    pressRegion: (id) => { pressedRegion = id; regionCtl?.press(id); },
   };
 };

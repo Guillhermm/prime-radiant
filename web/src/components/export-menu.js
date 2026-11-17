@@ -41,6 +41,18 @@ export const csvExport = (kind, { series, cells, sensors, meta }) => ({
   text: kind === 'sensors' ? toCsv('sensors', { ...sensors, harmonized: series }, meta) : toCsv('calendar', cells, meta),
 });
 
+/**
+ * Adds a region's `# key: value` lines after the area lines of a CSV header, escaped the way
+ * core/csv.js escapes its own (commas to `;`, so a spreadsheet keeps each line in one cell).
+ */
+export const withRegionLines = (text, lines) => {
+  const meta = lines.map(([k, v]) => `# ${k}: ${String(v).replace(/[\r\n]+/g, ' ').replaceAll(',', ';').replaceAll('"', "'")}`);
+  const rows = text.split('\r\n');
+  const at = rows.findIndex((r) => r.startsWith('# aoi bbox'));
+  rows.splice(at < 0 ? 0 : at + 1, 0, ...meta);
+  return rows.join('\r\n');
+};
+
 export const SYNTHETIC_LINE = `# ${synthNote}`;
 
 /** Puts the synthetic warning on the first line of the file when the data is synthetic. */

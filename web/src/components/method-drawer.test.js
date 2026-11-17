@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LANCE_ACKNOWLEDGMENT, STEPS, TIMELINE, methodModel, statusText, timelineModel } from './method-drawer.js';
+import { LANCE_ACKNOWLEDGMENT, REGIONS_CREDIT, REGIONS_NOTE, STEPS, TIMELINE, methodModel, statusText, timelineModel } from './method-drawer.js';
 import { NO_GATES } from '../../../core/caveats.js';
 
 const manifest = {
@@ -61,4 +61,14 @@ test('drawer steps follow the validated method; synthetic note only for syntheti
   assert.match(STEPS[1].text, /2012 to 2021/);
   assert.equal(methodModel(manifest).synthetic, null);
   assert.match(methodModel({ dataVersion: 'synthetic-1' }).synthetic.sentence, /not real fire detections/);
+});
+
+test('regions note and credit follow gate V6: Natural Earth credit, states do not add up, density per km2 and our own, minimum of 100 squares', () => {
+  assert.equal(REGIONS_CREDIT, 'Region boundaries: Natural Earth admin-1 (public domain).');
+  const note = REGIONS_NOTE.join(' ');
+  assert.match(note, /Some coastal and border squares belong to no state, so the states do not add up to Brazil\./);
+  assert.match(note, /per 1,000 km²/);
+  assert.match(note, /our own measure: INPE publishes state totals only/);
+  assert.match(note, /fewer than 100 squares/);
+  assert.doesNotMatch(note, /add up to the country/);
 });

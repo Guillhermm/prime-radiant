@@ -32,6 +32,9 @@ import * as syntheticBand from './components/synthetic-band.js';
 import { icon } from './components/icons.js';
 import { previewLive } from './preview-stubs.js';
 import { createDataSource, dataSourceConfig } from './data-source.js';
+import { boundaryShort, regionCsvLines, regionTitle } from './regions.js';
+import { withRegionLines } from './components/export-menu.js';
+import { preferRegions } from './components/heat-map.js';
 import { liveInput, loadLiveTables, LIVE_REASONS } from './live-data.js';
 import { loadOutlook, OUTLOOK_URLS } from './outlook-data.js';
 import { buildResult, csvMeta, isSyntheticManifest, sliceSeries } from './view-data.js';
@@ -239,16 +242,17 @@ export const MOUNTS = {
       const input = t ? liveInput({ result: r, live, share: t.share, type0: t.type0 }) : { reason: LIVE_REASONS.unavailable, fetched_at: null };
       dot(input);
       if (ctl) ctl.update({ input });
-      else ctl = liveView.mount(el, { input, hrefFor: (e) => serializeHash({ ...store.get(), bbox: e.bbox, name: e.name, view: 'live' }) });
+      else ctl = liveView.mount(el, { input, hrefFor: (e) => serializeHash({ ...store.get(), region: null, bbox: e.bbox, name: e.name, view: 'live' }) });
     };
     data.subscribe(paint);
     paint(data.get());
   },
   // The hindcast's files (data/outlook) are loaded at start, since they decide whether its tab exists.
-  hindcast: (el, { store, outlook }) => {
+  hindcast: (el, { store, outlook, areaOf }) => {
     let ctl = null;
     let shown = null;
-    const show = (s) => {
+    const show = (st) => {
+      const s = areaOf(st);
       if (!s.bbox) return;
       const area = { bbox: s.bbox, name: s.name };
       const key = `${s.bbox.join()}|${s.name}`;
@@ -311,6 +315,27 @@ export const start = async (root = document.getElementById('app')) => {
   const span = manifest ? spanFromManifest(manifest) : null;
   const { state, errors } = parseHash(location.hash, { span, views });
   const store = createStore(state);
+  // A region (aoi=region:<id>) is an area whose box and name come from the data, never the URL:
+  // overview.json's regions, else the mask once loaded.
+  const masks = new Map();
+  const regionOf = (id) => {
+    const r = places.overview?.regions?.find((x) => x.id === id);
+    const m = masks.get(id);
+    return r ?? (m ? { id, name: null, country: '', bbox: m.bbox, cells: null, value: null } : null);
+  };
+  const hasArea = (s) => s.bbox !== null || Boolean(s.region);
+  // The state as an area for the views that read bbox and name.
+  const areaOf = (s) => {
+    if (!s.region) return s;
+    const r = regionOf(s.region);
+    return { ...s, bbox: r?.bbox ?? null, name: r?.name ? regionTitle(r) : null };
+  };
+  const loadMask = async (id) => {
+    if (masks.has(id)) return masks.get(id);
+    const m = await source.regionMask(id);
+    masks.set(id, m);
+    return m;
+  };
 
   const shell = appShell.mount(root, {
     views,
@@ -318,7 +343,7 @@ export const start = async (root = document.getElementById('app')) => {
     onView: (view) => {
       // Home does what the brand link does: an empty hash clears the area.
       if (view === 'home') location.hash = '';
-      else if (store.get().bbox) viewTransition(() => store.set({ view }));
+      else if (hasArea(store.get())) viewTransition(() => store.set({ view }));
       else openDefault(view, document.getElementById(`tab-${view}`));
     },
     previewIds: synthetic ? PREVIEW_VIEWS : [],
@@ -327,13 +352,18 @@ export const start = async (root = document.getElementById('app')) => {
   const { slots } = shell;
   const data = createStore({ status: 'idle', result: null, error: null });
   // Everything that changes the query goes through the hash; the hashchange listener feeds the store.
-  // A new area never inherits the previous one's name.
-  const goTo = (patch) => { location.hash = serializeHash({ ...store.get(), ...('bbox' in patch && !('name' in patch) ? { name: null } : {}), ...patch }); };
-  const titleOf = (s) => appShell.heroModel(s, { presets }).title;
+  // A new area never inherits the previous one's name, and a box replaces a region.
+  const goTo = (patch) => {
+    const reset = { ...('bbox' in patch && !('name' in patch) ? { name: null } : {}), ...('bbox' in patch && !('region' in patch) ? { region: null } : {}) };
+    location.hash = serializeHash({ ...store.get(), ...reset, ...patch });
+  };
+  const titleOf = (s) => appShell.heroModel(areaOf(s), { presets }).title;
 
   const status = h('p', { class: 'status', role: 'status' });
   const domainText = h('span');
-  const domainNote = h('p', { class: 'domain-note', hidden: true }, icon('info'), domainText);
+  const domainIcon = h('span', { class: 'domain-icon' }, icon('info'));
+  const regionLink = h('button', { type: 'button', class: 'btn-inline domain-link', hidden: true, text: 'How regions are counted', onclick: (ev) => drawer.open(ev.currentTarget, { at: 'regions' }) });
+  const domainNote = h('p', { class: 'domain-note', hidden: true }, domainIcon, domainText, regionLink);
   shell.context.append(status, h('div', { class: 'domain-row' }, domainNote));
   const showErrors = (list) => {
     status.textContent = list.length ? `Ignored from the link: ${list.map((e) => `${e.field} (${e.reason})`).join('; ')}` : '';
@@ -347,22 +377,30 @@ export const start = async (root = document.getElementById('app')) => {
     onMapToggle: () => (isPhone() ? map.ctl?.openFull() : map.ctl?.show()),
     onAreaChip: (chip) => areas.open(chip),
     titleOf,
+    regionOf,
     loadPlaces: () => source.places(),
   });
-  map.ctl = mapPicker.mount(slots.map, { bbox: state.bbox, onChange: (b) => qb.aoi.set(b) });
+  map.ctl = mapPicker.mount(slots.map, { bbox: areaOf(state).bbox, onChange: (b) => qb.aoi.set(b) });
 
   const drawer = methodDrawer.mount(slots.drawer, {
-    trigger: slots.method, manifest, beforeOpen: () => { map.ctl?.closeFull(); qb.close(); areas.close({ restore: false }); }, themeMount: (el) => themeControl.mount(el),
+    trigger: slots.method, manifest, hasRegions: () => Boolean(places.overview?.regions?.length), beforeOpen: () => { map.ctl?.closeFull(); qb.close(); areas.close({ restore: false }); }, themeMount: (el) => themeControl.mount(el),
   });
   // The place picker. Its primary keeps the view and changes only the area; from Home it opens the calendar.
   const areas = areaDrawer.mount(slots.areaDrawer, {
     trigger: slots.areas,
     getOverview: () => places,
-    isHome: () => store.get().bbox === null,
+    isHome: () => !hasArea(store.get()),
     currentBbox: () => store.get().bbox,
+    currentRegion: () => store.get().region,
+    loadMask,
+    onCommitRegion: (region) => {
+      const home = !hasArea(store.get());
+      goTo({ ...queryBar.presetPatch({ bbox: null }, store.get(), span), region: region.id, ...(home ? { view: 'calendar' } : {}) });
+      if (home) window.scrollTo({ top: 0 });
+    },
     beforeOpen: () => { map.ctl?.closeFull(); qb.close(); drawer.close(); },
     onCommit: (bbox) => {
-      const home = store.get().bbox === null;
+      const home = !hasArea(store.get());
       goTo({ ...queryBar.presetPatch({ bbox, name: placeLabel(placeAt(places.overview, bbox)) ?? centerLabel(bbox) }, store.get(), span), ...(home ? { view: 'calendar' } : {}) });
       if (home) window.scrollTo({ top: 0 });
     },
@@ -392,7 +430,9 @@ export const start = async (root = document.getElementById('app')) => {
       const r = data.get().result;
       if (!r) return null;
       const what = { series: r.series, cells: r.cells, sensors: slicedSensors(r), meta: csvMeta(r, { aoi: titleOf(store.get()) }) };
-      return csvExport(store.get().view === 'sensors' ? 'sensors' : 'calendar', what);
+      const file = csvExport(store.get().view === 'sensors' ? 'sensors' : 'calendar', what);
+      const region = r.region && regionOf(r.region.id);
+      return region?.cells != null ? { ...file, text: withRegionLines(file.text, regionCsvLines(region)) } : file;
     },
     // The image is the calendar of the area and period, whichever view is open.
     getImage: () => {
@@ -402,7 +442,7 @@ export const start = async (root = document.getElementById('app')) => {
     },
   });
 
-  const ctx = { store, slots, span, data, source, preview, synthetic, views, outlook, goTo, grids: [], verdict: null, setTabDot: shell.setTabDot };
+  const ctx = { store, slots, span, data, source, preview, synthetic, views, outlook, goTo, areaOf, grids: [], verdict: null, setTabDot: shell.setTabDot };
   const grid = () => ctx.grids[0]?.();
   const allGrids = () => ctx.grids.map((g) => g()).filter(Boolean);
   const detail = cellDetail.mount(slots.detail, {
@@ -448,7 +488,9 @@ export const start = async (root = document.getElementById('app')) => {
   // session, else the suggestion (the hottest hotspot, or the fixture area); with neither, the picker.
   let lastArea = state.bbox;
   let lastName = state.name;
+  let lastRegion = state.region;
   const openDefault = (view, from) => {
+    if (lastRegion) { goTo({ ...queryBar.presetPatch({ bbox: null }, store.get(), span), region: lastRegion, view }); window.scrollTo({ top: 0 }); return; }
     const pick = defaultArea({ last: lastArea, suggestion: presets[0]?.bbox ?? null });
     if (pick) openExample({ bbox: pick.bbox, name: pick.kind === 'last' ? lastName : presets[0]?.name ?? null }, { view });
     else areas.open(from);
@@ -465,6 +507,7 @@ export const start = async (root = document.getElementById('app')) => {
       openExample(preset, { view: 'calendar' });
     },
     onRetry: () => run(store.get()),
+    onRegions: (btn) => { preferRegions(); areas.open(btn); },
     onDraw: (btn) => qb.open('map', btn),
     onCoords: (btn) => qb.open('area', btn),
     // The first screen's map: a pick previews the area without touching the hash and becomes the
@@ -476,17 +519,18 @@ export const start = async (root = document.getElementById('app')) => {
   let shownState = null;
   const paintState = () => {
     const d = data.get();
-    const screen = states.screenState({ hasArea: store.get().bbox !== null, status: d.status, cells: d.result?.cells, outside: d.result?.domain.outside });
+    const screen = states.screenState({ hasArea: hasArea(store.get()), status: d.status, cells: d.result?.cells, outside: d.result?.domain.outside });
     // The hindcast reads its own files, already loaded: the archive's loading, error and outside states
     // are not about it, and hiding it while the archive loads made it paint twice.
-    const own = store.get().bbox !== null && store.get().view === 'hindcast';
+    const own = hasArea(store.get()) && store.get().view === 'hindcast';
     slots.empty.hidden = own || screen.kind === null;
     // Sensors, Anomalies and Live bring their own answer card.
     slots.verdict.hidden = !screen.results || store.get().view !== 'calendar';
-    slots.caveat.hidden = store.get().bbox === null;
+    slots.caveat.hidden = !hasArea(store.get());
     if (!screen.results) shell.groups.forEach((g) => { g.hidden = !own || g.dataset.for !== 'hindcast'; });
     exportCtl.setDisabled(screen.kind === 'outside' ? states.outsideExport(places.overview?.region?.name) : null);
-    const next = screen.kind === 'error' ? states.errorState(d.error, { offline: offline.state().online === false }) : screen.kind && { kind: screen.kind };
+    const next = screen.kind === 'error' ? (d.error?.kind === 'region-missing' ? { kind: 'region-missing', id: d.error.id } : states.errorState(d.error, { offline: offline.state().online === false }))
+      : screen.kind && { kind: screen.kind };
     const key = JSON.stringify(next);
     if (key === shownState) return;
     shownState = key;
@@ -499,36 +543,55 @@ export const start = async (root = document.getElementById('app')) => {
     detail.close({ restore: false });
     detail.update({ aoiCells: result.aoiCells });
     drawer.update({ manifest: result.manifest });
-    const note = states.domainNote(result.domain, places.overview?.region?.name);
-    domainText.textContent = note ?? '';
-    domainNote.hidden = !note;
+    paintNote(result);
     slots.version.textContent = `Data: ${result.manifest.dataVersion}`;
   });
+
+  // One pill under the title: the partial-domain notice, a region's boundary note, or both in one line.
+  const paintNote = (result) => {
+    const note = states.domainNote(result.domain, places.overview?.region?.name);
+    const region = result.region ? boundaryShort() : null;
+    domainText.textContent = [note, region].filter(Boolean).join(' ');
+    domainIcon.replaceChildren(icon(region && !note ? 'region' : 'info'));
+    regionLink.hidden = !region;
+    domainNote.hidden = !note && !region;
+  };
 
   for (const [name, mountFn] of Object.entries(MOUNTS)) mountFn(slots[name], ctx);
 
   const standalone = Boolean(globalThis.matchMedia?.('(display-mode: standalone)').matches);
   let iosShown = false;
   const offerIosCard = ({ status: st }) => {
-    if (iosShown || st !== 'ready' || !store.get().bbox || !showIosHint(navigator, { standalone })) return;
+    if (iosShown || st !== 'ready' || !hasArea(store.get()) || !showIosHint(navigator, { standalone })) return;
     iosShown = true;
     closeIosHint(); // shown once: the key is written as it appears
     document.body.append(iosCard());
   };
   data.subscribe(offerIosCard);
 
+  const loadArea = async (s) => {
+    if (!s.region) return { bbox: s.bbox, ...(await source.load(s.bbox)) };
+    const reg = await source.loadRegion(s.region);
+    masks.set(s.region, reg.region);
+    qb.refresh();
+    return reg;
+  };
+  // A 404 for a valid id: the region is not in this build.
+  const isMissing = (err) => err?.kind === 'http' && err.status === 404;
+
   let seq = 0;
-  const run = async ({ bbox, from, to }) => {
+  const run = async (s) => {
+    const { from, to } = s;
     const mine = ++seq;
-    if (!bbox) { source.cancel(); data.set({ status: 'idle', result: null, error: null }); return; }
+    if (!hasArea(s)) { source.cancel(); data.set({ status: 'idle', result: null, error: null }); return; }
     data.set({ status: 'loading', error: null });
     try {
-      const { manifest: m, tiles, domain, global } = await source.load(bbox);
+      const { bbox, manifest: m, tiles, domain, global, mask = null } = await loadArea(s);
       if (mine !== seq) return;
-      data.set({ status: 'ready', result: buildResult({ bbox, from, to, manifest: m, tiles, domain, global }), error: null });
+      data.set({ status: 'ready', result: buildResult({ bbox, from, to, manifest: m, tiles, domain, global, mask }), error: null });
     } catch (err) {
       if (mine !== seq || err?.kind === 'aborted') return;
-      data.set({ status: 'error', error: err });
+      data.set({ status: 'error', error: s.region && isMissing(err) ? { kind: 'region-missing', id: s.region } : err });
     }
   };
 
@@ -536,7 +599,7 @@ export const start = async (root = document.getElementById('app')) => {
   window.addEventListener('offline', () => { shownState = null; paintState(); });
 
   const render = (s) => {
-    shell.update({ view: s.view, hasArea: s.bbox !== null, hero: appShell.heroModel(s, { presets, span, synthetic }) });
+    shell.update({ view: s.view, hasArea: hasArea(s), hero: appShell.heroModel(areaOf(s), { presets, span, synthetic }) });
     paintState();
   };
   data.subscribe(() => render(store.get()));
@@ -565,7 +628,7 @@ export const start = async (root = document.getElementById('app')) => {
     });
   });
   // Home is the bare `#`: going there drops every parameter and closes whatever was open over the page.
-  const hashOf = (s) => (s.bbox ? serializeHash(s) : '');
+  const hashOf = (s) => (hasArea(s) ? serializeHash(s) : '');
   const closeAll = () => {
     detail.close({ restore: false });
     drawer.close();
@@ -576,12 +639,13 @@ export const start = async (root = document.getElementById('app')) => {
   };
   let lastQuery = state;
   store.subscribe((s) => {
-    if (s.bbox) { lastArea = s.bbox; lastName = s.name; }
-    if (!s.bbox && lastQuery.bbox) closeAll();
+    if (s.region) lastRegion = s.region;
+    else if (s.bbox) { lastArea = s.bbox; lastName = s.name; lastRegion = null; }
+    if (!hasArea(s) && hasArea(lastQuery)) closeAll();
     const next = hashOf(s);
     if (location.hash !== next) location.hash = next;
     render(s);
-    if (s.bbox !== lastQuery.bbox || s.from !== lastQuery.from || s.to !== lastQuery.to) {
+    if (s.bbox !== lastQuery.bbox || s.region !== lastQuery.region || s.from !== lastQuery.from || s.to !== lastQuery.to) {
       lastQuery = s;
       run(s);
     }
@@ -602,6 +666,7 @@ export const start = async (root = document.getElementById('app')) => {
     // The first screen updates in place, so its Radiant is not drawn twice; any other state is redrawn.
     if (!stateView.refresh()) shownState = null;
     render(store.get());
+    qb.refresh();
     areas.update();
   });
   return store;

@@ -102,3 +102,8 @@ test('Brazil south of the equator peaks in Aug-Oct, and extreme years stand out'
   assert.ok([8, 9, 10].includes(byMonth.indexOf(Math.max(...byMonth)) + 1));
   assert.ok(years[2010] > 1.5 * years[2009], `2010 ${years[2010]} vs 2009 ${years[2009]}`);
 });
+
+test('regions carry their in-domain area in km2 from the pipeline (gate V6)', () => {
+  assert.ok(data.overview.regions.length > 0);
+  for (const r of data.overview.regions) assert.ok(r.res === 0.1 && r.area_km2 > 0 && r.area_km2 < r.cells * 124, r.id);
+});

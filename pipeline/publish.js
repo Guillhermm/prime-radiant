@@ -3,6 +3,7 @@
  *   node pipeline/publish.js --in raw/build [--dry-run]
  *   node pipeline/publish.js --rollback <dataVersion>
  *   node pipeline/publish.js --live --in raw/live
+ *   node pipeline/publish.js --outlook --in data/outlook
  * Env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET.
  *
  * Bucket layout: v/{dataVersion}/... holds one build, immutable; manifest.json at the root
@@ -264,6 +265,40 @@ export const publishLive = async ({ dir, env, fetchFn = fetch, dryRun = false, l
   return { version, previous, kept: [...keep], removed: drop, sent: true };
 };
 
+/**
+ * Publish an outlook folder (pipeline/outlook.js output) under outlook/, laid out as the app reads
+ * data/outlook: manifest.json, report.json, tiles/ and hindcast/. Only a forecast is published:
+ * a hindcast manifest (mode other than "forecast") is refused. Files are mutable (ROOT_CACHE),
+ * manifest.json is written last, and keys left over from the previous outlook are removed after it.
+ */
+export const publishOutlook = async ({ dir, env, fetchFn = fetch, dryRun = false, log = console.log }) => {
+  const read = (rel) => JSON.parse(fs.readFileSync(path.join(dir, rel), 'utf8'));
+  const manifest = read('manifest.json');
+  if (manifest.mode !== 'forecast') throw new Error(`publish: outlook mode is ${JSON.stringify(manifest.mode)}, only "forecast" is published`);
+  if (manifest.schema !== 1 || !Array.isArray(manifest.tiles) || !manifest.tiles.length) throw new Error('publish: outlook manifest.json fails validation');
+  const files = walk(dir);
+  for (const id of manifest.tiles) if (!files.includes(`tiles/${id}.json`)) throw new Error(`publish: tiles/${id}.json is listed in the outlook manifest but missing`);
+  if (!files.includes('report.json')) throw new Error('publish: outlook report.json is missing');
+  for (const f of files) JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+  const uploads = files.filter((f) => f !== 'manifest.json');
+  const keys = [...uploads.map((f) => `outlook/${f}`), 'outlook/manifest.json'];
+  log(`publish: outlook ${manifest.target_month} valid, ${keys.length} files to outlook/`);
+  if (dryRun) return { target: manifest.target_month, keys, sent: false };
+
+  const r2 = createR2({ ...r2Config(env), fetchFn });
+  const put = (f) => r2.put(`outlook/${f}`, fs.readFileSync(path.join(dir, f)), { contentType: TYPES[path.extname(f)] ?? 'application/octet-stream', cacheControl: ROOT_CACHE });
+  await pool(uploads, CONCURRENCY, put);
+  const listed = new Set((await r2.list('outlook/')).keys);
+  const missing = keys.slice(0, -1).filter((k) => !listed.has(k));
+  if (missing.length) throw new Error(`publish: ${missing.length} outlook keys missing after upload (first: ${missing[0]}); outlook/manifest.json was not changed`);
+  await put('manifest.json');
+  log('publish: outlook/manifest.json written');
+  const stale = [...listed].filter((k) => !keys.includes(k));
+  await pool(stale, CONCURRENCY, (k) => r2.del(k));
+  if (stale.length) log(`publish: removed ${stale.length} stale outlook keys`);
+  return { target: manifest.target_month, keys, removed: stale, sent: true };
+};
+
 /** Point the root manifest back at an earlier version still in the bucket. */
 export const rollback = async ({ version, env, fetchFn = fetch, log = console.log }) => {
   if (!VERSION.test(version ?? '')) throw new Error('publish: --rollback needs a dataVersion');
@@ -277,13 +312,13 @@ export const rollback = async ({ version, env, fetchFn = fetch, log = console.lo
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { values } = parseArgs({ options: { in: { type: 'string' }, 'dry-run': { type: 'boolean', default: false }, rollback: { type: 'string' }, live: { type: 'boolean', default: false } } });
+  const { values } = parseArgs({ options: { in: { type: 'string' }, 'dry-run': { type: 'boolean', default: false }, rollback: { type: 'string' }, live: { type: 'boolean', default: false }, outlook: { type: 'boolean', default: false } } });
   if (!values.rollback && !values.in) {
-    console.error('usage: node pipeline/publish.js --in <build dir> [--live] [--dry-run] | --rollback <dataVersion>');
+    console.error('usage: node pipeline/publish.js --in <build dir> [--live|--outlook] [--dry-run] | --rollback <dataVersion>');
     process.exit(2);
   }
   const run = values.rollback
     ? rollback({ version: values.rollback, env: process.env })
-    : (values.live ? publishLive : publish)({ dir: values.in, env: process.env, dryRun: values['dry-run'] });
+    : (values.outlook ? publishOutlook : values.live ? publishLive : publish)({ dir: values.in, env: process.env, dryRun: values['dry-run'] });
   run.catch((e) => { console.error(e.message); process.exit(1); });
 }

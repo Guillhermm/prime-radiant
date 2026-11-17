@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildOverview, countriesOf, fullYear, pickHotspots, pickSource, regionOf } from './overview.js';
+import { buildOverview, countriesOf, fullYear, pickHotspots, pickSource, regionOf, regionsOf } from './overview.js';
 import { validateOverview } from '../core/schema.js';
 import { cellId } from '../core/grid.js';
 import { monthIndex } from '../core/months.js';
@@ -104,4 +104,16 @@ test('the overview carries countries only with a place lookup, and the schema ch
   assert.deepEqual(validateOverview(o), []);
   const two = { ...o, countries: [{ ...o.countries[0], value: 1 }, o.countries[0]] };
   assert.deepEqual(validateOverview(two).map((e) => e.code), ['BAD_COUNTRY']);
+});
+
+test('regionsOf: ranks by the overview year through the mask, drops a region with no fire, and ties go to the lower id', () => {
+  const m = manifest();
+  const tiles = { x12y8: { cell: [5, 5, 6], month: [idx('2025-01'), idx('2024-12'), idx('2025-02')], modis: [0, 0, 0], viirs: [3, 100, 3], noaa20: [null, 1, null] } };
+  const mask = (id, cols) => ({ id, name: id, country: 'T', res: 0.1, bbox: [-60, -10, -59, -9], rows: { 800: cols } });
+  const got = regionsOf(m, { sensor: 'viirs', year: 2025 }, [mask('XX-C', [[1205, 1205]]), mask('XX-B', [[1205, 1205]]), mask('XX-A', [[1205, 1206]]), mask('XX-Z', [[1250, 1250]])], () => tiles, null);
+  assert.deepEqual(got.map((r) => [r.id, r.value, r.cells]), [['XX-A', 6, 2], ['XX-B', 3, 1], ['XX-C', 3, 1]]);
+  // one cell at the equator row 800 (lat -10.0 to -9.9): (11.132 km)^2 x cos(9.95 deg)
+  assert.equal(got[1].area_km2, Math.round(11.132 ** 2 * Math.cos(9.95 * Math.PI / 180)));
+  assert.equal(got[0].area_km2, Math.round(2 * 11.132 ** 2 * Math.cos(9.95 * Math.PI / 180)));
+  assert.deepEqual(validateOverview({ ...buildOverview(m, coarse), regions: got }), []);
 });

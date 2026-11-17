@@ -16,6 +16,8 @@ const ICONS = {
   pencil: [['path', { d: 'M14 5l5 5L9 20H4v-5z' }]],
   // A selected area: dashed rectangle. Round caps add a unit to each dash, so 2 on 4 reads as 4 on 2.
   areaDashed: [['rect', { x: 3, y: 5, width: 18, height: 14, rx: 2, 'stroke-dasharray': '2 4' }]],
+  // A region drawn with grid squares: a stepped outline, the shape the map draws for it.
+  region: [['path', { d: 'M7 4h6v3h4v4h3v6h-5v3H9v-4H5v-6h2z', 'stroke-width': 1.5 }]],
   // Rounded rectangle open at the lower right, where a pencil crosses the corner.
   drawArea: [['path', { d: 'M10 16H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3' }], ['path', { d: 'M20.4 10.9l2.2 2.2-7 7-3.6 1.4 1.4-3.6z' }], ['path', { d: 'M13.4 17.9l2.2 2.2' }]],
   chevron: [['path', { d: 'M6 9l6 6 6-6' }]],

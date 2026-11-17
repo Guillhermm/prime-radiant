@@ -148,9 +148,10 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
   // The live job applies the same mask to near-real-time records, which carry no type.
   if (mask) fs.writeFileSync(path.join(outDir, 'static-mask.json'), serializeMask(mask));
   fs.writeFileSync(path.join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-  const places = admin1File ? createPlaces(JSON.parse(fs.readFileSync(admin1File, 'utf8'))) : null;
+  const admin1 = admin1File ? JSON.parse(fs.readFileSync(admin1File, 'utf8')) : null;
+  const places = admin1 ? createPlaces(admin1) : null;
   writeGlobalLevel(outDir);
-  const overview = writeOverview(outDir, region, places);
+  const overview = writeOverview(outDir, region, places, admin1);
   const placeNames = writePlaces(outDir, clipper?.domain ?? null);
 
   const fcd = totalsOf(store);

@@ -55,6 +55,25 @@ not checked end to end), **assumption** (a choice the team made) or **unverified
   is null (no data), never 0. **Assumption**: the FIRMS country files use a border close
   to Natural Earth's; detections between the two lines are dropped and counted.
 
+## 2c. Regions (M4-G1, gate V6)
+
+- A region is one admin-1 polygon (`pipeline/domain/brazil-admin1.geojson`, Natural Earth
+  10m v5.1.2, id `iso_3166_2`). Its mask is a set of grid cells (`core/regions.js`).
+- Every region is built at 0.1 degrees, Amazonas included: it owns the 0.1 degree cells whose
+  **center** it contains. A cell goes to the first region (file order) that contains its center,
+  so no cell is counted for two regions and the regions never overlap. (A 1 degree majority
+  variant for large regions was dropped: it double-counted 1,773 fire-cell-days.)
+- Some coastal and border cells belong to no state, so the states do not add up to Brazil
+  (the domain cells outside every admin-1 polygon; see `docs/data.md`). Never add regions up to a country.
+- Ranking value: the one sensor and year of the overview (section above), summed over the mask by
+  `seriesForAoi(..., {mask})`, so the number in the list is the number the region shows when
+  opened. Observed counts, no harmonization factor.
+- Density is per km2, not per cell: `area_km2` is the sum over the region's in-domain 0.1 degree
+  cells of (0.1 x 111.32 km)^2 x cos(center latitude), and the app shows fire-cell-days per
+  1,000 km2. It is our own measure (INPE publishes totals only).
+- Gate V6 (2026-11-17, accepted with caveats): membership and the per-km2 divisor are the changes above;
+  a minimum size for ranking (100 cells) and the one-year, one-sensor basis are app-side caveats.
+
 ## 3. Eras
 
 **Verified** against the FIRMS FAQ and the NASA outage alert of 2026-11-02.
