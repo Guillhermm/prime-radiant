@@ -209,15 +209,14 @@ test('draw modal: Draw an area arms Draw; one toolbar row reached by keyboard; a
     await page.click('.cta .btn-primary');
     await page.until(`document.querySelector('.map-canvas .leaflet-pane') && document.querySelector('.map-canvas').getBoundingClientRect().height > 100`, 'the map opens');
     await settle(page);
-    const tools = `[...document.querySelectorAll('.map-bar .map-tool')]`;
+    const tools = `[...document.querySelectorAll('.map-bar .map-tool')].filter((b) => b.offsetParent)`;
     assert.deepEqual(await page.evaluate(`${tools}.map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-pressed') ?? b.getAttribute('aria-expanded') ?? b.getAttribute('aria-disabled')])`),
-      [['Draw a rectangle', 'true'], ['Clear area', 'true'], ['Hide map', 'true']], 'armed: Draw pressed, nothing to clear, map open');
+      [['Rectangle', 'true'], ['Circle', 'false'], ['Triangle', 'false'], ['Polygon', 'false'], ['Freehand lasso', 'false'], ['Clear area', 'true'], ['Hide map', 'true']], 'armed: Rectangle pressed, nothing to clear, map open');
     assert.equal(await page.evaluate(`document.querySelector('.map-status').textContent`), 'Click two opposite corners.');
     assert.equal(await page.evaluate(`document.activeElement.classList.contains('map-draw')`), true);
     const row = await page.evaluate(`(() => { const r = [document.querySelector('.map-label'), ...${tools}].map((e) => e.getBoundingClientRect()); return { tops: new Set(r.slice(1).map((x) => Math.round(x.top))).size, size: r.slice(1).map((x) => x.width), labelMid: Math.round(r[0].top + r[0].height / 2) - Math.round(r[1].top + r[1].height / 2) }; })()`);
-    assert.deepEqual([row.tops, row.size, Math.abs(row.labelMid) <= 1], [1, [44, 44, 44], true], 'label and three 2.75rem buttons on one row');
-    await page.press('Tab');
-    await page.press('Tab');
+    assert.deepEqual([row.tops, row.size, Math.abs(row.labelMid) <= 1], [1, Array(7).fill(44), true], 'label and seven 2.75rem buttons on one row');
+    for (let i = 0; i < 6; i++) await page.press('Tab');
     assert.deepEqual(await page.evaluate(`[document.activeElement.classList.contains('map-toggle'), getComputedStyle(document.activeElement).outlineStyle !== 'none']`), [true, true], 'Tab reaches Clear then Map, with a visible focus ring');
 
     // Two clicks on the map: a synthetic click carries the coordinates Leaflet reads.
@@ -234,7 +233,7 @@ test('draw modal: Draw an area arms Draw; one toolbar row reached by keyboard; a
   } finally { await page.close(); }
 });
 
-test('draw modal on phone: Cancel, the title and Done on top; Draw and Clear float over the map; the status pill sits above the credit', { skip }, async () => {
+test('draw modal on phone: Cancel, the title and Done on top; the tools dock at the bottom center above the credit, the status pill above them', { skip }, async () => {
   const page = await open(400);
   try {
     await page.until(`document.querySelector('.cta .btn')`, 'first-run buttons');
@@ -244,18 +243,19 @@ test('draw modal on phone: Cancel, the title and Done on top; Draw and Clear flo
     const m = await page.evaluate(`(() => {
       const r = (s) => document.querySelector(s).getBoundingClientRect();
       const shown = [...document.querySelectorAll('.map-bar .map-tool')].filter((b) => b.offsetParent);
+      const dock = r('.map-bar');
       return {
         bar: [...document.querySelectorAll('.map-full-bar > *')].map((e) => e.textContent),
         tools: shown.map((b) => b.getAttribute('aria-label')),
         row: new Set(shown.map((b) => Math.round(b.getBoundingClientRect().top))).size,
-        over: r('.map-bar').top >= r('.map-canvas').top && r('.map-bar').right <= r('.map-canvas').right && r('.map-bar').right > r('.map-canvas').right - 30,
-        pill: r('.map-status').bottom <= r('.map-canvas .leaflet-control-attribution').top,
+        over: dock.bottom <= r('.map-canvas .leaflet-control-attribution').top && Math.abs((dock.left + dock.right) / 2 - innerWidth / 2) <= 1 && dock.left >= 16,
+        pill: r('.map-status').bottom <= dock.top - 8,
         status: document.querySelector('.map-status').textContent,
         pressed: document.querySelector('.map-draw').getAttribute('aria-pressed'),
       };
     })()`);
     assert.deepEqual(m, {
-      bar: ['Cancel', 'Draw an area', 'Done'], tools: ['Draw a rectangle', 'Clear area'], row: 1, over: true, pill: true, status: 'Click two opposite corners.', pressed: 'true',
+      bar: ['Cancel', 'Draw an area', 'Done'], tools: ['Rectangle', 'Circle', 'Triangle', 'Polygon', 'Freehand lasso', 'Undo last point', 'Clear area'], row: 1, over: true, pill: true, status: 'Click two opposite corners.', pressed: 'true',
     });
     assert.deepEqual(page.problems, []);
   } finally { await page.close(); }
@@ -1978,7 +1978,7 @@ test('regions: the drawer lists regions by total or density, a row outlines the 
     const formNote = `${top.name}: boundary from 0.1° squares. These numbers are its bounding box.`;
     assert.equal(await page.evaluate(note), formNote, 'the Area fields say they hold the bounding box');
     await page.evaluate(`document.querySelector('.map-draw').getAttribute('aria-pressed') === 'true' || document.querySelector('.map-draw').click()`);
-    assert.equal(await page.evaluate(`document.querySelector('.map-status').textContent`), `${top.name} boundary. Draw a box to replace it.`);
+    assert.equal(await page.evaluate(`document.querySelector('.map-status').textContent`), `${top.name} boundary. Draw a shape to replace it.`);
     const clickAt = (fx, fy) => page.evaluate(`(() => { const c = document.querySelector('.map-canvas'); const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.x + r.width * ${fx}, clientY: r.y + r.height * ${fy} })); })()`);
     await clickAt(0.4, 0.4);
     assert.equal(await page.evaluate(`document.querySelector('.map-status').textContent`), 'First corner set. Click the opposite corner.', 'the corners hint after the first click');
@@ -2030,5 +2030,125 @@ test('regions: an id the data does not hold shows Region not found, which opens 
     await page.until(`document.querySelector('.area-drawer .rl-rows')`, 'drawer in Regions mode');
     assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, 'no horizontal scroll at 400');
     assert.deepEqual(page.problems.filter((p) => !/regions\/BR-ZZ\.json/.test(p)), []);
+  } finally { await page.close(); }
+});
+
+// Drawing: synthetic clicks and pointer strokes at fractions of the visible map, which Leaflet reads by coordinates.
+const mapAt = (type, fx, fy, extra = '') => `(() => { const c = [...document.querySelectorAll('.map-canvas')].find((x) => x.offsetParent); const r = c.getBoundingClientRect(); c.dispatchEvent(new ${type === 'click' ? 'MouseEvent' : 'PointerEvent'}('${type}', { bubbles: true, clientX: r.x + r.width * ${fx}, clientY: r.y + r.height * ${fy}${extra} })); })()`;
+const mapClicks = async (page, pts) => { for (const [x, y] of pts) await page.evaluate(mapAt('click', x, y)); };
+const mapStatus = `document.querySelector('.map-status').textContent`;
+const lasso = async (page, n = 60) => {
+  const pen = ', pointerId: 9, isPrimary: true, button: 0';
+  const at = (i) => [0.5 + 0.25 * Math.cos((i / n) * 2 * Math.PI), 0.5 + 0.25 * Math.sin((i / n) * 2 * Math.PI)];
+  await page.evaluate(mapAt('pointerdown', ...at(0), pen));
+  for (let i = 1; i < n; i++) await page.evaluate(mapAt('pointermove', ...at(i), pen));
+  await page.evaluate(mapAt('pointerup', ...at(n - 1), pen));
+};
+
+test('draw tools at 1280: circle fills the Circle fields, triangle and polygon keep the box with a note, a crossing click is refused, the lasso commits a poly: link', { skip }, async () => {
+  const page = await open(1280);
+  try {
+    await page.until(`document.querySelector('.cta .btn')`, 'first-run buttons');
+    await settle(page);
+    await page.click('.cta .btn-primary');
+    await page.until(`document.querySelector('.map-canvas .leaflet-pane') && document.querySelector('.map-canvas').getBoundingClientRect().height > 100`, 'the map opens');
+    await settle(page);
+    assert.deepEqual(await page.evaluate(`(() => { const b = document.querySelector('.map-draw'); return [document.activeElement === b, getComputedStyle(b, '::after').opacity, getComputedStyle(b).outlineStyle]; })()`), [true, '0', 'none'], 'opened by a click: focus on Rectangle with no tooltip and no ring');
+    const toolXs = `[...document.querySelectorAll('.map-bar .map-shapes .map-tool, .map-misc .map-tool, .map-label')].map((b) => Math.round(b.getBoundingClientRect().x)).join()`;
+    const idleXs = await page.evaluate(toolXs);
+
+    await page.click('.map-circle');
+    assert.equal(await page.evaluate(`(() => { const b = document.querySelector('.map-circle'); const probe = document.createElement('i'); probe.style.color = getComputedStyle(document.documentElement).getPropertyValue('--color-accent'); document.body.append(probe); const want = getComputedStyle(probe).color; probe.remove(); return b.getAttribute('aria-pressed') === 'true' && getComputedStyle(b).backgroundColor === want; })()`), true, 'the armed tool is filled with the accent');
+    assert.equal(await page.evaluate(mapStatus), 'Click the center of the circle.');
+    await mapClicks(page, [[0.5, 0.5]]);
+    assert.equal(await page.evaluate(toolXs), idleXs, 'Undo appearing moves neither the tools nor the Map label');
+    assert.equal(await page.evaluate(`document.querySelector('.map-canvas').classList.contains('is-sketching')`), true, 'the area in place dims while a shape is drawn');
+    assert.equal(await page.evaluate(mapStatus), 'Click the edge to set the radius.');
+    assert.equal(await page.evaluate(`!document.querySelector('.map-actions').classList.contains('is-idle') && document.querySelector('.map-finish').hidden`), true, 'Undo shows, Finish is for polygons');
+    await mapClicks(page, [[0.6, 0.5]]);
+    assert.match(await page.evaluate(mapStatus), /^Area set: circle of [\d,]+ km around \d+\.\d\d°[NS], \d+\.\d\d°[EW], [\d,]+ squares of 0\.1°\.$/);
+    assert.deepEqual(await page.evaluate(`[document.querySelector('.aoi-shape [aria-checked="true"]').textContent, document.querySelector('#aoi-km').value !== '', document.querySelector('#aoi-south').offsetParent === null, document.querySelector('.map-circle').getAttribute('aria-pressed')]`), ['Circle', true, true, 'false'], 'the Circle fields hold it and the tool disarms');
+    assert.equal(await page.evaluate(`document.querySelectorAll('.map-canvas svg path').length`), 2, 'the drawn circle (dashed) and its squares (solid)');
+
+    await page.click('.map-triangle');
+    await mapClicks(page, [[0.3, 0.3], [0.7, 0.3]]);
+    assert.equal(await page.evaluate(mapStatus), 'Point 2 of 3 set.');
+    await mapClicks(page, [[0.5, 0.7]]);
+    assert.match(await page.evaluate(mapStatus), /^Area set: shape of [\d,]+ squares? of 0\.1°, within /);
+    assert.deepEqual(await page.evaluate(`[document.querySelector('.aoi-shape [aria-checked="true"]'), document.querySelector('.aoi-shape [tabindex="0"]').textContent, document.querySelector('#aoi-note').textContent]`), [null, 'Box', 'Drawn shape: 0.1° squares inside it. These numbers are its bounding box.'], 'a polygon is neither Box nor Circle; Box keeps the tab stop');
+
+    await page.click('.map-poly');
+    await mapClicks(page, [[0.3, 0.3], [0.7, 0.3], [0.7, 0.7]]);
+    assert.equal(await page.evaluate(`document.querySelector('.map-finish').disabled`), false, 'Finish from three points');
+    await mapClicks(page, [[0.5, 0.2]]);
+    assert.deepEqual(await page.evaluate(`[${mapStatus}, document.querySelector('.map-status').classList.contains('is-error')]`), ['That edge would cross another. Click somewhere else or undo.', true], 'the crossing click is refused');
+    await mapClicks(page, [[0.3, 0.7]]);
+    assert.equal(await page.evaluate(mapStatus), '4 points. Click the first point, double-click or press Enter to close.');
+    await page.click('.map-undo');
+    assert.equal(await page.evaluate(mapStatus), '3 points. Click the first point, double-click or press Enter to close.');
+    await mapClicks(page, [[0.3, 0.7]]);
+    await page.evaluate(`document.querySelector('.map-canvas').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+    assert.match(await page.evaluate(mapStatus), /^Area set: shape of /, 'Enter closes the polygon');
+
+    await page.click('.map-lasso');
+    assert.equal(await page.evaluate(`document.querySelector('.map-canvas').classList.contains('is-lasso') && getComputedStyle(document.querySelector('.map-canvas')).touchAction`), 'none');
+    await lasso(page);
+    assert.match(await page.evaluate(mapStatus), /^Area set: shape of /);
+    await settle(page);
+    await page.click('.query-form .actions .btn-primary');
+    await page.until(`location.hash.startsWith('#aoi=poly:')`, 'Apply commits the lasso as poly:');
+    const ring = await page.evaluate(`location.hash.match(/aoi=poly:([^&]*)/)[1].split(';')`);
+    assert.ok(ring.length >= 3 && ring.length <= 100 && ring.every((p) => /^-?\d+\.\d\d,-?\d+\.\d\d$/.test(p)), `${ring.length} vertices at 2 decimals`);
+    assert.deepEqual(page.problems, []);
+  } finally { await page.close(); }
+});
+
+test('draw tools at 390: a polygon by taps closes on its first point from the dock, and the link holds poly:', { skip }, async () => {
+  const page = await browser.newPage({ width: 390, height: 860, downloadDir });
+  // A finger: (pointer: coarse), so the hints say Tap.
+  await page.emulateDevice({ userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36', platform: 'Android', maxTouchPoints: 5 });
+  await page.goto(`${base}/?fixtures=1`);
+  try {
+    await page.until(`document.querySelector('.cta .btn')`, 'first-run buttons');
+    await settle(page);
+    await page.click('.cta .btn-primary');
+    await page.until(`document.querySelector('.map-panel.is-full .map-canvas .leaflet-pane')`, 'full map');
+    await settle(page);
+    await page.click('.map-poly');
+    assert.equal(await page.evaluate(mapStatus), 'Tap to add points. Tap the first point to close.');
+    await mapClicks(page, [[0.3, 0.3], [0.7, 0.35], [0.6, 0.7]]);
+    assert.deepEqual(await page.evaluate(`[${mapStatus}, !document.querySelector('.map-finish-chip').hidden, document.querySelector('.map-finish').offsetParent]`),
+      ['3 points. Tap the first point or Finish to close.', true, null], 'Finish shape rides above the dock; the toolbar Finish is not in the dock');
+    await mapClicks(page, [[0.3, 0.3]]);
+    assert.match(await page.evaluate(mapStatus), /^Area set: shape of /, 'tapping the first point closes it');
+    await page.click('.map-done');
+    await settle(page);
+    await page.click('.query-form .actions .btn-primary');
+    await page.until(`location.hash.startsWith('#aoi=poly:')`, 'the link holds the polygon');
+    assert.equal(await page.evaluate(`location.hash.match(/aoi=poly:([^&]*)/)[1].split(';').length`), 3);
+    assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, 'no horizontal scroll at 390');
+    assert.deepEqual(page.problems, []);
+  } finally { await page.close(); }
+});
+
+test('a circle: link loads the calendar through the mask path, says its squares, and the CSV names the circle', { skip }, async () => {
+  const page = await open(1280, '#aoi=circle:-52.50,-12.50,80&view=calendar', synthBase);
+  try {
+    await page.until(CALENDAR_READY, 'calendar for the circle');
+    assert.match(await page.evaluate(`document.querySelector('.domain-note').textContent`), /Boundary drawn with 0\.1° squares\.How drawn areas are counted$/);
+    assert.deepEqual(await page.evaluate(`[document.querySelector('.area-chip .chip-text').textContent, document.querySelector('.area-chip').getAttribute('aria-label')]`),
+      ['Circle 80 km · 12.50°S 52.50°W', 'Area: circle of 80 km around 12.50°S, 52.50°W. Change area'], 'the chip names the circle, not its box');
+    await page.click('.domain-link');
+    await page.until(`document.activeElement?.closest('#method-drawn')`, 'About opens on Drawn areas');
+    assert.equal(await page.evaluate(`document.querySelector('#method-drawn p').textContent`), 'A drawn area counts the 0.1° squares whose center is inside it, the same rule as states.');
+    await page.press('Escape');
+    const before = new Set(await readdir(downloadDir));
+    await exportAs(page, 'csv');
+    let file;
+    for (let i = 0; i < 50 && !file; i++) { file = (await readdir(downloadDir)).find((f) => f.endsWith('.csv') && !before.has(f)); if (!file) await wait(100); }
+    assert.ok(file, 'a CSV is saved');
+    const text = await readFile(join(downloadDir, file), 'utf8');
+    assert.ok([text].some((t) => /# area: circle of 80 km around -52\.5; -12\.5\r\n# boundary: 0\.1 degree squares; \d+ cells; each square whose center is inside the shape/.test(t)), 'the CSV header names the circle and its squares');
+    assert.deepEqual(page.problems, []);
   } finally { await page.close(); }
 });

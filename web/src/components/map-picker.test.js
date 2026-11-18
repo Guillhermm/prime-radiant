@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ARM_TEXT, areaSetText, bboxFromCorners, isTooSmall, bboxToBounds, boundsToBbox, ringsToLatLngs, outlineHint } from './map-picker.js';
+import { ARM_TEXT, areaSetText, bboxFromCorners, isTooSmall, bboxToBounds, boundsToBbox, ringsToLatLngs, outlineHint, stepText, crossText, tooSmallBox, TOOLS } from './map-picker.js';
 
 test('corners in any order give [west, south, east, north]', () => {
   const a = { lat: -15.3, lng: -55 };
@@ -57,6 +57,31 @@ test('outline rings swap to [lat, lng] for Leaflet, holes kept as their own ring
 });
 
 test('outlineHint names the region shown, with a fallback when its name is not known yet', () => {
-  assert.equal(outlineHint('Maranhão'), 'Maranhão boundary. Draw a box to replace it.');
-  assert.equal(outlineHint(null), 'Region boundary. Draw a box to replace it.');
+  assert.equal(outlineHint('Maranhão'), 'Maranhão boundary. Draw a shape to replace it.');
+  assert.equal(outlineHint(null), 'Region boundary. Draw a shape to replace it.');
+});
+
+test('five tools, named as their tooltips', () => {
+  assert.deepEqual(TOOLS.map((t) => t.label), ['Rectangle', 'Circle', 'Triangle', 'Polygon', 'Freehand lasso']);
+});
+
+test('every step of every tool has its line', () => {
+  assert.deepEqual([0, 1].map((n) => stepText('rect', n)), [ARM_TEXT, 'First corner set. Click the opposite corner.']);
+  assert.deepEqual([0, 1].map((n) => stepText('circle', n)), ['Click the center of the circle.', 'Click the edge to set the radius.']);
+  assert.deepEqual([0, 1, 2].map((n) => stepText('triangle', n)), ['Click three points.', 'Point 1 of 3 set.', 'Point 2 of 3 set.']);
+  assert.deepEqual([0, 1, 2, 5, 100].map((n) => stepText('poly', n)), [
+    'Click to add points. Click the first point to close.', '1 point. Keep clicking.', '2 points. Keep clicking.',
+    '5 points. Click the first point, double-click or press Enter to close.', 'Point limit reached. Close the shape.']);
+  assert.equal(stepText('poly', 4, { touch: true }), '4 points. Tap the first point or Finish to close.');
+  assert.equal(stepText('lasso', 0), 'Drag around the area. Release to close.');
+});
+
+test('the hints say Tap for a finger and Click otherwise, for every tool', () => {
+  assert.deepEqual(['rect', 'circle', 'triangle', 'poly'].map((t) => stepText(t, 0, { touch: true })),
+    ['Tap two opposite corners.', 'Tap the center of the circle.', 'Tap three points.', 'Tap to add points. Tap the first point to close.']);
+  assert.deepEqual([stepText('rect', 1, { touch: true }), stepText('circle', 1, { touch: true }), stepText('poly', 2, { touch: true })],
+    ['First corner set. Tap the opposite corner.', 'Tap the edge to set the radius.', '2 points. Keep tapping.']);
+  assert.equal(crossText(), 'That edge would cross another. Click somewhere else or undo.');
+  assert.equal(crossText({ touch: true }), 'That edge would cross another. Tap somewhere else or undo.');
+  assert.equal(tooSmallBox({ touch: true }), 'That area is too small. Tap two corners at least 0.1 degrees apart.');
 });

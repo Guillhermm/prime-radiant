@@ -13,8 +13,10 @@ test('apply requires both parts valid', () => {
   assert.equal(canApply(undefined, dates), false);
 });
 
-test('applyPatch carries bbox and dates, or null', () => {
-  assert.deepEqual(applyPatch(aoi, dates), { bbox: [0, 0, 1, 1], name: null, from: '2020-01', to: '2020-12' });
+test('applyPatch carries bbox, shape and dates, or null', () => {
+  assert.deepEqual(applyPatch(aoi, dates), { bbox: [0, 0, 1, 1], shape: null, name: null, from: '2020-01', to: '2020-12' });
+  const circle = { kind: 'circle', lon: 0.5, lat: 0.5, km: 30 };
+  assert.equal(applyPatch({ ...aoi, shape: circle }, dates).shape, circle);
   assert.equal(applyPatch(aoi, dates, '  Pantanal\n').name, 'Pantanal');
   assert.equal(applyPatch(aoi, dates, '   ').name, null, 'a blank name is no name');
   assert.equal(applyPatch({ valid: false }, dates), null);

@@ -1,5 +1,6 @@
 import { VIEWS, DEFAULT_VIEW, isEnabledView } from './views.js';
 import { REGION_ID } from '../../core/schema.js';
+import { parseShapeParam, shapeBbox, shapeParam } from './shapes.js';
 
 export const LAYERS = ['counts', 'anomaly'];
 export const DEFAULT_LAYER = 'counts';
@@ -12,6 +13,8 @@ const NUM_RE = /^-?\d+(\.\d+)?$/;
 // final: with the defaults, the cap and the date span checks are off.
 export const defaultState = ({ span = null } = {}) => ({
   bbox: null,
+  // A drawn circle or polygon (shapes.js); bbox is then its bounding box, so box readers keep working.
+  shape: null,
   region: null,
   name: null,
   from: span ? span.from : null,
@@ -50,6 +53,7 @@ const validateMonth = (m, span) => {
 export const serializeHash = (state) => {
   const parts = [];
   if (state.region) parts.push(`aoi=region:${state.region}`);
+  else if (state.shape) parts.push(`aoi=${shapeParam(state.shape)}`);
   else if (state.bbox) parts.push(`aoi=bbox:${state.bbox.join(',')}`);
   if (state.bbox && state.name) parts.push(`name=${encodeURIComponent(state.name)}`);
   if (state.from) parts.push(`from=${state.from}`);
@@ -73,9 +77,12 @@ export const parseHash = (hash, { maxAreaDeg2 = Infinity, span = null, views = V
       if (REGION_ID_RE.test(r[1])) state.region = r[1];
       else fail('region', 'aoi must be region:<id> with an id like BR-MT');
     }
-    const m = r ? null : /^bbox:([^,]*),([^,]*),([^,]*),([^,]*)$/.exec(aoi);
+    const sh = /^(circle|poly):/.test(aoi) ? parseShapeParam(aoi) : null;
+    if (sh?.shape) { state.shape = sh.shape; state.bbox = shapeBbox(sh.shape); }
+    else if (sh) fail('shape', sh.reason);
+    const m = r || sh ? null : /^bbox:([^,]*),([^,]*),([^,]*),([^,]*)$/.exec(aoi);
     const parts = m ? m.slice(1) : [];
-    if (!r && (!m || !parts.every((p) => NUM_RE.test(p)))) fail('bbox', 'aoi must be bbox:west,south,east,north');
+    if (!r && !sh && (!m || !parts.every((p) => NUM_RE.test(p)))) fail('bbox', 'aoi must be bbox:west,south,east,north');
     else if (m) {
       const bbox = parts.map(Number);
       const reason = validateBbox(bbox, { maxAreaDeg2 });
@@ -130,7 +137,8 @@ export const createStore = (initial) => {
     set(patch) {
       const next = { ...state, ...patch };
       if (Object.keys(next).every((k) => next[k] === state[k] ||
-        (Array.isArray(next[k]) && Array.isArray(state[k]) && next[k].join() === state[k].join()))) return;
+        (Array.isArray(next[k]) && Array.isArray(state[k]) && next[k].join() === state[k].join()) ||
+        (k === 'shape' && next[k] && state[k] && shapeParam(next[k]) === shapeParam(state[k])))) return;
       state = next;
       listeners.forEach((fn) => fn(state));
     },

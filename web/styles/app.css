@@ -181,6 +181,8 @@ a { color: inherit; text-underline-offset: 0.2em; }
 .chip .icon { color: var(--color-accent); }
 .chip .chip-edit { color: var(--color-text-muted); }
 .chip-text { min-inline-size: 0; overflow-wrap: anywhere; }
+/* A drawn shape's chip stays on one line and trails off on a narrow screen. */
+.chip-text.chip-shape { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* The share button is attached to the area chip, one pill split in two. */
 .chip-split { display: inline-flex; max-inline-size: 100%; }
 .chip-split:has(.share-chip:not([hidden])) .area-chip { border-start-end-radius: 0; border-end-end-radius: 0; }
@@ -235,6 +237,7 @@ html.query-open:has(.query-form.is-centered) { overflow: hidden; }
 .query-form fieldset { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
 .query-form legend { padding: 0; margin-block-end: 0.5rem; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-text-muted); }
 .aoi-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+.aoi .aoi-shape { margin-block-end: 0.75rem; }
 .date-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
 .field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.8125rem; font-weight: 500; color: var(--color-text-muted); }
 .field input {
@@ -275,14 +278,34 @@ html.query-open:has(.query-form.is-centered) { overflow: hidden; }
 
 .map-panel { border-radius: var(--radius-ctl); }
 .map-panel .skip-link { position: absolute; }
-/* One toolbar: the legend-style label, then Draw, Clear and Map. */
+/* One toolbar: the legend-style label, the five draw tools, Undo and Finish while a shape is in progress, then Clear and Map. */
 .map-bar { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
 .map-label { font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-text-muted); }
-.map-tools { display: flex; gap: 0.25rem; }
+.map-tools, .map-shapes, .map-actions, .map-misc { display: flex; align-items: center; gap: 0.25rem; }
+.map-tools { margin-inline-start: auto; }
+.map-actions::before, .map-misc::before { content: ""; inline-size: 1px; block-size: 1.5rem; margin-inline: 0.25rem; background: var(--color-border); }
+/* Undo and Finish float over the map's top right while a shape is in progress, so the toolbar never shifts. */
+.map-bar { position: relative; }
+.map-actions {
+  position: absolute; z-index: calc(var(--z-map) + 1); inset-block-start: calc(100% + 0.875rem); inset-inline-end: 0.5rem;
+  padding: 0.25rem; border-radius: var(--radius-ctl); background: var(--color-surface); box-shadow: var(--shadow-overlay);
+  transition: opacity var(--dur-2) var(--ease-enter);
+}
+.map-actions::before { display: none; }
+@starting-style { .map-actions { opacity: 0; } }
+.map-actions.is-idle { display: none; }
+.map-finish { min-block-size: 2.25rem; padding: 0 0.875rem 0 0.75rem; gap: 0.375rem; font-size: 0.8125rem; }
+.map-finish .icon { inline-size: 1rem; block-size: 1rem; }
+.map-finish-chip { display: none; }
 .map-tool { position: relative; inline-size: 2.75rem; block-size: 2.75rem; border-color: transparent; background: transparent; color: var(--color-text-muted); }
 .map-tool .icon { inline-size: 1.25rem; block-size: 1.25rem; }
 .map-tool:hover:not([aria-disabled="true"]) { background: var(--color-surface-2); color: var(--color-text); border-color: transparent; }
-.map-tool:is([aria-pressed="true"], [aria-expanded="true"]), .map-tool:is([aria-pressed="true"], [aria-expanded="true"]):hover { background: var(--color-accent-soft); color: var(--color-accent); }
+.map-tool[aria-expanded="true"], .map-tool[aria-expanded="true"]:hover { background: var(--color-accent-soft); color: var(--color-accent); }
+/* The armed tool: a solid accent fill, the on-accent icon. */
+.map-tool[aria-pressed="true"], .map-tool[aria-pressed="true"]:hover:not([aria-disabled="true"]) { background: var(--color-accent); color: var(--color-accent-text); }
+/* Focus moved by script after a pointer action (the map opening) shows neither ring nor tip; the keyboard brings both back. */
+.map-tool.is-quiet:focus-visible { outline: none; box-shadow: none; }
+.map-tool.is-quiet:not(:hover)::after { opacity: 0; }
 .map-tool[aria-disabled="true"] { opacity: 0.4; cursor: not-allowed; }
 .map-tool::after {
   content: attr(data-tip); position: absolute; inset-block-end: calc(100% + 0.375rem); inset-inline-end: 0; z-index: var(--z-popover);
@@ -290,16 +313,32 @@ html.query-open:has(.query-form.is-centered) { overflow: hidden; }
   font-size: 0.75rem; font-weight: 500; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity var(--dur-1) linear;
 }
 .map-tool:is(:hover, :focus-visible)::after { opacity: 1; transition-delay: 400ms; }
+/* The first tool's tip opens toward the map, not past the panel's edge. */
+.map-shapes .map-tool:first-child::after { inset-inline: 0 auto; }
 /* The collapse animates the grid row from 0fr to 1fr: a height change without measuring it. */
 .map-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 200ms ease-out; }
 .map-body.is-collapsed { grid-template-rows: 0fr; }
 .map-body-inner { position: relative; min-block-size: 0; overflow: hidden; }
 .map-canvas { position: relative; z-index: var(--z-map); isolation: isolate; block-size: clamp(14rem, 30vh, 20rem); margin-block-start: 0.375rem; border: 1px solid var(--color-border-strong); border-radius: var(--radius-ctl); overflow: hidden; }
 .map-canvas.is-drawing { cursor: crosshair; }
+/* The lasso owns one-finger drags; pinch zoom and the zoom buttons still work. */
+.map-canvas.leaflet-container.is-lasso { touch-action: none; }
 .map-status { margin-block: 0.375rem 0; color: var(--color-text-muted); font-size: 0.8125rem; }
-.map-status:empty { display: none; }
+.map-status:has(> [role="status"]:empty) { display: none; }
+.map-status.is-error { color: var(--color-error); }
+.map-warn { inline-size: 1rem; block-size: 1rem; margin-inline-end: 0.375rem; vertical-align: -0.1875rem; }
+.map-live { font-variant-numeric: tabular-nums; }
+.map-radius span {
+  display: inline-block; transform: translate(-50%, -50%); padding: 0.125rem 0.5rem; border-radius: var(--radius-pill);
+  background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-overlay); font-size: 0.75rem; font-weight: 600; white-space: nowrap;
+}
+.map-canvas path.map-enter { animation: map-fade var(--dur-3) var(--ease-std); }
+/* The area in place dims while a new shape is drawn over it. */
+.map-canvas path.map-committed { transition: opacity var(--dur-2) var(--ease-std); }
+.map-canvas.is-sketching path.map-committed { opacity: 0.4; }
+@keyframes map-fade { from { opacity: 0; } }
 .map-full-bar { display: none; }
-@media (prefers-reduced-motion: reduce) { .map-body { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .map-body, .map-actions, .map-canvas path.map-committed { transition: none; } .map-canvas path.map-enter { animation: none; } }
 
 /* Leaflet loads its stylesheet after this one, hence the longer selectors. */
 .map-panel .map-canvas .leaflet-bar { border: 1px solid var(--color-border-strong); border-radius: var(--radius-ctl); overflow: hidden; box-shadow: none; }
@@ -652,21 +691,32 @@ html.sheet-open, html.drawer-open { overflow: hidden; }
   .map-full-title { margin: 0; font-size: 1rem; font-weight: 700; }
   .map-panel.is-full .map-cancel { justify-self: start; }
   .map-panel.is-full .map-done { justify-self: end; min-block-size: 2.5rem; padding: 0 1.125rem; }
-  /* The tools float over the map's top right; the label and the Map toggle have no job full screen. */
+  /* The tools dock at the bottom center, in thumb reach, clear of the map credit; the label and the Map toggle have no job full screen. */
   .map-panel.is-full .map-bar, .map-panel.is-full .map-body { grid-area: 2 / 1; }
   .map-panel.is-full .map-bar {
-    position: relative; z-index: calc(var(--z-map) + 1); align-self: start; justify-self: end; margin: 0.75rem;
+    position: relative; z-index: calc(var(--z-map) + 1); align-self: end; justify-self: center; margin: 0 0.75rem calc(1.75rem + env(safe-area-inset-bottom, 0px));
     padding: 0.25rem; border-radius: var(--radius-ctl); background: var(--color-surface); box-shadow: var(--shadow-overlay);
   }
+  .map-panel.is-full .map-actions, .map-panel.is-full .map-actions.is-idle { display: flex; position: static; padding: 0; background: none; box-shadow: none; }
+  .map-panel.is-full .map-actions::before { display: block; }
+  .map-panel.is-full .map-finish, .map-panel.is-full .map-misc::before { display: none; }
   .map-panel.is-full .map-label, .map-panel.is-full .map-toggle { display: none; }
   .map-panel.is-full .map-tool::after { display: none; }
   .map-panel.is-full .map-body, .map-panel.is-full .map-body-inner { min-block-size: 0; }
   .map-panel.is-full .map-canvas { block-size: 100%; margin: 0; border: 0; border-radius: 0; }
+  /* The status pill (and Finish shape, once a polygon can close) sits 0.5rem above the dock. */
+  .map-panel.is-full .map-hud {
+    position: absolute; z-index: calc(var(--z-map) + 1); inset-block-end: calc(5.5rem + env(safe-area-inset-bottom, 0px)); inset-inline: 0.75rem;
+    display: flex; flex-direction: column; align-items: center; gap: 0.5rem; pointer-events: none;
+  }
+  .map-panel.is-full .map-hud > * { pointer-events: auto; }
   .map-panel.is-full .map-status {
-    position: absolute; z-index: calc(var(--z-map) + 1); inset-block-end: calc(1.75rem + env(safe-area-inset-bottom, 0px)); inset-inline: 0.75rem;
-    justify-self: center; inline-size: fit-content; max-inline-size: calc(100% - 1.5rem); margin: 0 auto; padding: 0.5rem 0.875rem;
+    inline-size: fit-content; max-inline-size: 100%; margin: 0; padding: 0.5rem 0.875rem;
     border-radius: var(--radius-pill); background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-overlay); text-align: center;
   }
+  .map-panel.is-full .map-status.is-error { color: var(--color-error); }
+  .map-panel.is-full .map-finish-chip { display: inline-flex; min-block-size: 2.75rem; box-shadow: var(--shadow-overlay); }
+  .map-panel.is-full .map-finish-chip .icon { inline-size: 1rem; block-size: 1rem; }
   body.map-open { overflow: hidden; }
   .verdict { grid-template-columns: 1fr; gap: 0.75rem; }
   .radiant-card, .facts { display: none; }

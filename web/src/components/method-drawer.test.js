@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LANCE_ACKNOWLEDGMENT, REGIONS_CREDIT, REGIONS_NOTE, STEPS, TIMELINE, methodModel, statusText, timelineModel } from './method-drawer.js';
+import { DRAWN_AREA_NOTE, LANCE_ACKNOWLEDGMENT, REGIONS_CREDIT, REGIONS_NOTE, STEPS, TIMELINE, methodModel, statusText, timelineModel } from './method-drawer.js';
 import { NO_GATES } from '../../../core/caveats.js';
 
 const manifest = {
@@ -71,4 +71,8 @@ test('regions note and credit follow gate V6: Natural Earth credit, states do no
   assert.match(note, /our own measure: INPE publishes state totals only/);
   assert.match(note, /fewer than 100 squares/);
   assert.doesNotMatch(note, /add up to the country/);
+});
+
+test('the drawn-area line states the center rule, the same as states', () => {
+  assert.equal(DRAWN_AREA_NOTE, 'A drawn area counts the 0.1° squares whose center is inside it, the same rule as states.');
 });

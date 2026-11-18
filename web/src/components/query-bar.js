@@ -5,6 +5,7 @@ import { icon } from './icons.js';
 import { bboxText } from './states.js';
 import { trapTab } from './focus-trap.js';
 import { regionChipLabel, regionFormNote } from '../regions.js';
+import { shapeChipLabel, shapeChipText } from '../shapes.js';
 import * as shareMenu from './share-menu.js';
 import * as aoiForm from './aoi-form.js';
 import * as dateRange from './date-range.js';
@@ -15,7 +16,7 @@ export const canApply = (aoi, dates) => Boolean(aoi?.valid && dates?.valid);
 
 // Patch for store.set, or null when the draft is not applicable. A blank name is no name.
 export const applyPatch = (aoi, dates, name = null) => (canApply(aoi, dates)
-  ? { bbox: aoi.bbox, name: cleanName(name), from: dates.from, to: dates.to }
+  ? { bbox: aoi.bbox, shape: aoi.shape ?? null, name: cleanName(name), from: dates.from, to: dates.to }
   : null);
 
 // A preset goes straight to the hash (acceptance: presets set the hash), keeping the dates in
@@ -77,13 +78,15 @@ export const mount = (container, {
   // The name field shows the committed area's title; with no area it says "Custom area".
   // While the fields hold a region's box, a note says so (gone once the user edits or draws).
   const setAoi = (st) => {
-    aoiCtl.set(boxOf(st));
+    aoiCtl.set(boxOf(st), st.shape ?? null);
     const name = st.region && !st.bbox ? regionOf(st.region)?.name : null;
     if (name && boxOf(st)) aoiCtl.note(regionFormNote(name));
   };
   const prefillName = (st) => nameCtl.set(boxOf(st) ? titleOf(st) : null, boxOf(st));
-  aoiCtl = aoiForm.mount(aoiBox, { bbox: boxOf(s), maxAreaDeg2, presets, onChange: (v) => { aoi = v; sync(); nameCtl.coords(v.bbox); onAoiInput(v); },
+  aoiCtl = aoiForm.mount(aoiBox, { bbox: boxOf(s), shape: s.shape ?? null, maxAreaDeg2, presets, onChange: (v) => { aoi = v; sync(); nameCtl.coords(v.bbox); onAoiInput(v); },
     onPreset: (p) => { goTo(presetPatch(p, store.get(), span)); closeSheet(); } });
+  // The first Area field of the current mode (South for a box, Latitude for a circle).
+  const aoiFocus = { focus: () => aoiCtl.focus() };
   const dateCtl = dateRange.mount(dateBox, { span, from: s.from ?? '', to: s.to ?? '', now, onChange: (v) => { dates = v; sync(); } });
 
   prefillName(s);
@@ -154,6 +157,9 @@ export const mount = (container, {
       const text = r ? [h('span', { class: 'chip-name', text: r.name }), r.country ? h('span', { class: 'chip-country', text: `, ${r.country}` }) : null] : ['Region'];
       areaChip.replaceChildren(icon('region'), h('span', { class: 'chip-text' }, ...text.filter(Boolean)), icon('pencil', 'chip-edit'));
       areaChip.setAttribute('aria-label', r ? regionChipLabel(r) : 'Area: a region. Change area');
+    } else if (st.shape && !st.name) {
+      areaChip.replaceChildren(icon(st.shape.kind === 'circle' ? 'toolCircle' : 'toolPolygon'), h('span', { class: 'chip-text chip-shape', text: shapeChipText(st.shape) }), icon('pencil', 'chip-edit'));
+      areaChip.setAttribute('aria-label', shapeChipLabel(st.shape));
     } else {
       areaChip.replaceChildren(icon('areaDashed'), h('span', { class: m.named ? 'chip-text' : 'chip-text mono', text: m.area }), icon('pencil', 'chip-edit'));
       areaChip.setAttribute('aria-label', m.areaLabel);
@@ -167,7 +173,7 @@ export const mount = (container, {
   areaChip.addEventListener('click', () => {
     if (onAreaChip) { closeSheet(); onAreaChip(areaChip); return; }
     if (isSheetOpen() && opener === areaChip) closeSheet();
-    else openSheet(areaChip, form.querySelector('#aoi-south'));
+    else openSheet(areaChip, aoiFocus);
   });
   rangeChip.addEventListener('click', () => (isSheetOpen() && opener === rangeChip ? closeSheet() : openSheet(rangeChip, form.querySelector('#date-from'))));
   closeBtn.addEventListener('click', closeSheet);
@@ -187,7 +193,7 @@ export const mount = (container, {
   // Only when the committed values change: a view switch must not wipe an unapplied draft.
   let last = store.get();
   store.subscribe((st) => {
-    if (st.bbox !== last.bbox || st.region !== last.region || st.name !== last.name || st.from !== last.from || st.to !== last.to) { prefillName(st); setAoi(st); dateCtl.set(st.from, st.to); }
+    if (st.bbox !== last.bbox || st.shape !== last.shape || st.region !== last.region || st.name !== last.name || st.from !== last.from || st.to !== last.to) { prefillName(st); setAoi(st); dateCtl.set(st.from, st.to); }
     last = st;
     paintSummary(st);
   });
@@ -200,7 +206,7 @@ export const mount = (container, {
     actions,
     /** Opens the form from a trigger outside the chips: 'area' focuses South, 'map' also opens the map. */
     open: (target, from) => {
-      openSheet(from ?? areaChip, target === 'period' ? form.querySelector('#date-from') : form.querySelector('#aoi-south'), { centered: true });
+      openSheet(from ?? areaChip, target === 'period' ? form.querySelector('#date-from') : aoiFocus, { centered: true });
       opener = from ?? areaChip;
       if (target === 'map') onMapToggle?.();
     },

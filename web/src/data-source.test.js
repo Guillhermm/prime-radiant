@@ -260,6 +260,16 @@ test('loadRegion fetches the mask, the tiles at its level that hold it, and the 
   assert.ok(f.calls.includes('../fixtures/tiles/0.1/x17y13.json'));
 });
 
+test('loadShape loads a drawn mask through the region path: same tiles, no region file', async () => {
+  const f = withRegion(MASK);
+  const { id, ...drawn } = MASK;
+  const r = await src(f).loadShape(drawn);
+  assert.equal(r.mask, drawn);
+  assert.deepEqual(r.bbox, MASK.bbox);
+  assert.deepEqual([Object.keys(r.tiles.fine), Object.keys(r.tiles.coarse)], [['x17y13'], ['x17y13']]);
+  assert.equal(f.calls.some((u) => u.includes('/regions/')), false);
+});
+
 test('regionMask returns the cached, validated mask without loading tiles', async () => {
   const f = withRegion(MASK);
   const s = src(f);

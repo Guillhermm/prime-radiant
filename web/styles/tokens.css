@@ -27,6 +27,8 @@
   --color-accent-text: #0c0d17;
   /* Lines drawn on the OSM tiles, which are light in both themes: the light accent, never redefined. */
   --color-map-ink: #0050d8;
+  /* A refused or failed shape on the map: the light theme's error red, about 7.8:1 on the light tiles. */
+  --color-map-error: #a4161a;
   --color-cta: #4da3ff;
   --color-cta-text: #0c0d17;
   --color-focus: #4da3ff;

@@ -274,7 +274,7 @@ against 274,291 for Brazil: 1,447 of the 72,147 domain cells (2.0%) fall in no a
 and every cell is counted once. Amazonas: 10,986, 12,771 cells, 1,576,449 km2. `countries[0].value` is
 274,289, not 274,291: two 1 deg squares, (-56, -25) and (-60, 5), have no fine-cell center inside any state
 (borders with Paraguay and Guyana), so `places.js` names no country for them and `countriesOf` drops their
-1 fire-cell-day each. The app opens a region from `#aoi=region:<id>`: `web/src/data-source.js` `loadRegion(id)` fetches the mask, its tiles at `res` and the fallback levels' tiles (with `global.json`); a missing file is an `http` error with `status` 404.
+1 fire-cell-day each. The app opens a region from `#aoi=region:<id>`: `web/src/data-source.js` `loadRegion(id)` fetches the mask, its tiles at `res` and the fallback levels' tiles (with `global.json`); a missing file is an `http` error with `status` 404. A drawn circle or polygon (`#aoi=circle:` or `#aoi=poly:`) takes the same path: `web/src/shapes.js` `shapeMask` builds the mask in the browser (a 0.1 deg cell is in when its center is inside the shape) and `loadShape(mask)` fetches its tiles as `loadRegion` does.
 
 ## Place names for the area field (places.json)
 

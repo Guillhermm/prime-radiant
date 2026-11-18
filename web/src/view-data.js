@@ -92,7 +92,7 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
   const aoiCells = mask ? aoi.domain.inside
     : domain ? seriesForAoi(bbox, {}, manifest, { res: 0.1, domain }).domain.inside : cellCount(bbox, 0.1);
   return {
-    bbox, from, to, manifest, sensors, region: mask ? { id: mask.id } : null, harmonized, partialMonths,
+    bbox, from, to, manifest, sensors, region: mask?.id ? { id: mask.id } : null, masked: Boolean(mask), harmonized, partialMonths,
     domain: { ...aoi.domain, outside: aoi.domain.inside === 0, info: manifest.domain ?? null },
     series: sliceSeries(harmonized.series, from, to),
     cells: sliceCells(allCells, from, to),

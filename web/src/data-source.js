@@ -229,20 +229,16 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     return r;
   };
 
-  /**
-   * Loads one region: its mask (domain format), the tiles at the mask's level that hold it, and
-   * what load(region.bbox) would fetch for the fallback levels. Resolves to load()'s result plus
-   * `{region, mask, res, bbox}`; pass `{domain, global, mask}` to buildResult with `bbox`.
-   * A missing or invalid region file rejects with a DataSourceError (a 404 has status 404).
-   */
-  const loadRegion = async (id) => {
+  // A mask (a region's file, or a drawn shape's cells) loads like a region: its own 0.1 deg tiles
+  // plus what load(mask.bbox) fetches for the fallback levels.
+  const loadMasked = async (getMask) => {
     current?.abort();
     const ctrl = new AbortController();
     current = ctrl;
     const { signal } = ctrl;
     try {
       const m = await manifest();
-      const [d, global, region] = await Promise.all([domain(m), globalLevel(m), regionFile(m, id, signal)]);
+      const [d, global, region] = await Promise.all([domain(m), globalLevel(m), getMask(m, signal)]);
       if (signal.aborted) throw new DataSourceError('aborted', 'superseded by a newer query');
       const need = tilesNeeded(region.bbox, m, d, { ringOnly: global !== null });
       const own = new Set(need.fine);
@@ -254,6 +250,17 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
       throw err;
     }
   };
+
+  /**
+   * Loads one region: its mask (domain format), the tiles at the mask's level that hold it, and
+   * what load(region.bbox) would fetch for the fallback levels. Resolves to load()'s result plus
+   * `{region, mask, res, bbox}`; pass `{domain, global, mask}` to buildResult with `bbox`.
+   * A missing or invalid region file rejects with a DataSourceError (a 404 has status 404).
+   */
+  const loadRegion = (id) => loadMasked((m, signal) => regionFile(m, id, signal));
+
+  /** Loads a drawn shape's mask (shapes.shapeMask) the way loadRegion loads a region's. */
+  const loadShape = (mask) => loadMasked(async () => mask);
 
   /** A region's validated mask, cached for the session; rejects like loadRegion. Does not abort a load. */
   const regionMask = async (id) => regionFile(await manifest(), id);
@@ -310,5 +317,5 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     }
   };
 
-  return { manifest, overview, places, live, domain: async () => domain(await manifest()), load, loadRegion, regionMask, cancel: () => current?.abort() };
+  return { manifest, overview, places, live, domain: async () => domain(await manifest()), load, loadRegion, loadShape, regionMask, cancel: () => current?.abort() };
 };

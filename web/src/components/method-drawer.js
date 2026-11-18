@@ -66,6 +66,9 @@ export const REGIONS_NOTE = [
   `Density is fire-cell-days per 1,000 km² of the region's area inside the data domain. It is our own measure: INPE publishes state totals only. Regions with fewer than ${MIN_DENSITY_CELLS} squares show a density but are not ranked by it.`,
 ];
 
+/** One line on drawn areas (circle, triangle, polygon, lasso): the states' rule (gate V6). */
+export const DRAWN_AREA_NOTE = 'A drawn area counts the 0.1° squares whose center is inside it, the same rule as states.';
+
 const monthIdx = (m) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1;
 const mon = (m) => `${MONTH_ABBR[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 
@@ -162,6 +165,7 @@ export const mount = (container, deps) => {
             h('li', {}, h('i', { class: 'key-harm', 'aria-hidden': 'true' }), 'Yellow core: the harmonized series'))))),
       deps.hasRegions?.() && h('section', { class: 'drawer-section', id: 'method-regions' },
         h('h3', { tabindex: '-1', text: 'Regions' }), ...REGIONS_NOTE.map((t) => h('p', { text: t }))),
+      h('section', { class: 'drawer-section', id: 'method-drawn' }, h('h3', { tabindex: '-1', text: 'Drawn areas' }), h('p', { text: DRAWN_AREA_NOTE })),
       section('Data', m.version && h('p', { class: 'mono', text: `Data version: ${m.version}` }), m.domain && h('p', { text: m.domain }), m.citation && h('p', { text: m.citation }), h('p', { text: m.acknowledgment }),
         deps.hasRegions?.() && h('p', { text: REGIONS_CREDIT }),
         m.synthetic && h('p', { class: 'synth-note', text: `${m.synthetic.label}. ${m.synthetic.sentence}` })),
@@ -184,7 +188,7 @@ export const mount = (container, deps) => {
     if (t && w !== TIMELINE.width) svg.replaceWith(timelineSvg(t));
   };
 
-  // `at: 'regions'` opens on the Regions note, for the calendar's "How regions are counted" link.
+  // `at: 'regions'` or `at: 'drawn'` opens on that note, for the calendar's boundary link.
   const open = (from, { at = null } = {}) => {
     if (isOpen) return;
     deps.beforeOpen?.();
@@ -194,7 +198,7 @@ export const mount = (container, deps) => {
     button.setAttribute('aria-expanded', 'true');
     document.documentElement.classList.add('drawer-open');
     fitTimeline();
-    const target = at === 'regions' ? container.querySelector('#method-regions h3') : null;
+    const target = at ? container.querySelector(`#method-${at} h3`) : null;
     if (target) target.scrollIntoView({ block: 'start' });
     (target ?? container.querySelector('#drawer-title')).focus({ preventScroll: Boolean(target) });
   };

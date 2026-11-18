@@ -7,7 +7,7 @@ import { VIEWS } from './views.js';
 const views = VIEWS.map((v) => ({ ...v, enabled: true }));
 
 const span = { from: '2012-01', to: '2025-12' };
-const full = { bbox: [-60.5, -15, -50, -5.25], region: null, name: 'São Félix & Co', from: '2020-01', to: '2023-12', view: 'sensors', layer: 'anomaly' };
+const full = { bbox: [-60.5, -15, -50, -5.25], shape: null, region: null, name: 'São Félix & Co', from: '2020-01', to: '2023-12', view: 'sensors', layer: 'anomaly' };
 
 test('round trip parse(serialize(s)) equals s', () => {
   for (const [s, sp] of [[full, span], [defaultState(), null], [{ ...full, bbox: null, name: null }, span], [{ ...full, name: null }, span], [defaultState({ span }), span]]) {
@@ -167,4 +167,38 @@ test('a malformed region id falls back and reports it', () => {
     assert.equal(r.errors[0].field, 'region', id);
   }
   assert.equal(defaultState().region, null);
+});
+
+test('aoi=circle: and aoi=poly: parse to a shape whose bbox is its bounding box, and round trip', () => {
+  const c = parseHash('#aoi=circle:-46.12,-8.40,50&name=Fire%20ring&view=calendar');
+  assert.deepEqual([c.errors, c.state.shape, c.state.name], [[], { kind: 'circle', lon: -46.12, lat: -8.4, km: 50 }, 'Fire ring']);
+  assert.deepEqual(c.state.bbox, [-46.58, -8.85, -45.66, -7.95]);
+  const p = parseHash('#aoi=poly:-50,-10;-46,-12;-45,-8&view=calendar');
+  assert.deepEqual([p.errors, p.state.shape.ring, p.state.bbox], [[], [[-50, -10], [-46, -12], [-45, -8]], [-50, -12, -45, -8]]);
+  for (const st of [c.state, p.state]) {
+    assert.deepEqual(parseHash(serializeHash(st), { views }).state, st);
+    assert.match(serializeHash(st), /^#aoi=(circle|poly):/);
+  }
+  assert.equal(serializeHash(p.state).startsWith('#aoi=poly:-50.00,-10.00;-46.00,-12.00;-45.00,-8.00&'), true);
+});
+
+test('a link with more decimals is rounded to 2 before anything reads it', () => {
+  assert.deepEqual(parseHash('#aoi=circle:-46.1249,-8.4,49.6').state.shape, { kind: 'circle', lon: -46.12, lat: -8.4, km: 50 });
+});
+
+test('a bad shape in the link falls back to no area with the reason', () => {
+  for (const h of ['#aoi=circle:0,0,5000', '#aoi=circle:x', '#aoi=poly:0,0;1,1;1,0;0,1', '#aoi=poly:0,0;1,1', '#aoi=poly:0.01,0.01;0.04,0.01;0.01,0.04']) {
+    const r = parseHash(h);
+    assert.deepEqual([r.state.shape, r.state.bbox, r.errors[0]?.field], [null, null, 'shape'], h);
+  }
+});
+
+test('the store treats the same shape from a new parse as unchanged', () => {
+  const store = createStore(parseHash('#aoi=circle:1,2,30').state);
+  let calls = 0;
+  store.subscribe(() => { calls += 1; });
+  store.set(parseHash('#aoi=circle:1,2,30').state);
+  assert.equal(calls, 0);
+  store.set(parseHash('#aoi=circle:1,2,31').state);
+  assert.equal(calls, 1);
 });

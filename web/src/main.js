@@ -33,6 +33,7 @@ import { icon } from './components/icons.js';
 import { previewLive } from './preview-stubs.js';
 import { createDataSource, dataSourceConfig } from './data-source.js';
 import { boundaryShort, outlineRings, regionCsvLines, regionTitle } from './regions.js';
+import { shapeCsvLines, shapeMask, shapeParam } from './shapes.js';
 import { withRegionLines } from './components/export-menu.js';
 import { preferRegions } from './components/heat-map.js';
 import { liveInput, loadLiveTables, LIVE_REASONS } from './live-data.js';
@@ -242,7 +243,7 @@ export const MOUNTS = {
       const input = t ? liveInput({ result: r, live, share: t.share, type0: t.type0 }) : { reason: LIVE_REASONS.unavailable, fetched_at: null };
       dot(input);
       if (ctl) ctl.update({ input });
-      else ctl = liveView.mount(el, { input, hrefFor: (e) => serializeHash({ ...store.get(), region: null, bbox: e.bbox, name: e.name, view: 'live' }) });
+      else ctl = liveView.mount(el, { input, hrefFor: (e) => serializeHash({ ...store.get(), region: null, shape: null, bbox: e.bbox, name: e.name, view: 'live' }) });
     };
     data.subscribe(paint);
     paint(data.get());
@@ -361,9 +362,12 @@ export const start = async (root = document.getElementById('app')) => {
   const { slots } = shell;
   const data = createStore({ status: 'idle', result: null, error: null });
   // Everything that changes the query goes through the hash; the hashchange listener feeds the store.
-  // A new area never inherits the previous one's name, and a box replaces a region.
+  // A new area never inherits the previous one's name, and a box replaces a region or a drawn shape.
   const goTo = (patch) => {
-    const reset = { ...('bbox' in patch && !('name' in patch) ? { name: null } : {}), ...('bbox' in patch && !('region' in patch) ? { region: null } : {}) };
+    const reset = {
+      ...('bbox' in patch && !('name' in patch) ? { name: null } : {}), ...('bbox' in patch && !('region' in patch) ? { region: null } : {}),
+      ...('bbox' in patch && !('shape' in patch) ? { shape: null } : {}),
+    };
     location.hash = serializeHash({ ...store.get(), ...reset, ...patch });
   };
   const titleOf = (s) => appShell.heroModel(areaOf(s), { presets }).title;
@@ -371,7 +375,8 @@ export const start = async (root = document.getElementById('app')) => {
   const status = h('p', { class: 'status', role: 'status' });
   const domainText = h('span');
   const domainIcon = h('span', { class: 'domain-icon' }, icon('info'));
-  const regionLink = h('button', { type: 'button', class: 'btn-inline domain-link', hidden: true, text: 'How regions are counted', onclick: (ev) => drawer.open(ev.currentTarget, { at: 'regions' }) });
+  // A region's note opens on Regions; a drawn shape's on Drawn areas.
+  const regionLink = h('button', { type: 'button', class: 'btn-inline domain-link', hidden: true, text: 'How regions are counted', onclick: (ev) => drawer.open(ev.currentTarget, { at: store.get().shape ? 'drawn' : 'regions' }) });
   const domainNote = h('p', { class: 'domain-note', hidden: true }, domainIcon, domainText, regionLink);
   shell.context.append(status, h('div', { class: 'domain-row' }, domainNote));
   const showErrors = (list) => {
@@ -381,7 +386,7 @@ export const start = async (root = document.getElementById('app')) => {
   const map = {};
   const qb = queryBar.mount(slots.query, {
     store, span, goTo, presets, mapSlot: slots.map,
-    onAoiInput: (v) => { if (v.valid) map.ctl?.setBbox(v.bbox, outlineFor(v.bbox)); },
+    onAoiInput: (v) => { if (v.valid) map.ctl?.setBbox(v.bbox, v.shape ? null : outlineFor(v.bbox), v.shape); },
     onDrawMap: () => map.ctl?.openFull(),
     onMapToggle: () => (isPhone() ? map.ctl?.openFull() : map.ctl?.show()),
     onAreaChip: (chip) => areas.open(chip),
@@ -389,7 +394,7 @@ export const start = async (root = document.getElementById('app')) => {
     regionOf,
     loadPlaces: () => source.places(),
   });
-  map.ctl = mapPicker.mount(slots.map, { bbox: areaOf(state).bbox, outline: outlineFor(areaOf(state).bbox), onChange: (b) => qb.aoi.set(b) });
+  map.ctl = mapPicker.mount(slots.map, { bbox: areaOf(state).bbox, shape: state.shape, outline: outlineFor(areaOf(state).bbox), onChange: (b, sh) => qb.aoi.set(b, sh) });
 
   const drawer = methodDrawer.mount(slots.drawer, {
     trigger: slots.method, manifest, hasRegions: () => Boolean(places.overview?.regions?.length), beforeOpen: () => { map.ctl?.closeFull(); qb.close(); areas.close({ restore: false }); }, themeMount: (el) => themeControl.mount(el),
@@ -441,6 +446,8 @@ export const start = async (root = document.getElementById('app')) => {
       const what = { series: r.series, cells: r.cells, sensors: slicedSensors(r), meta: csvMeta(r, { aoi: titleOf(store.get()) }) };
       const file = csvExport(store.get().view === 'sensors' ? 'sensors' : 'calendar', what);
       const region = r.region && regionOf(r.region.id);
+      const { shape } = store.get();
+      if (r.masked && !r.region && shape) return { ...file, text: withRegionLines(file.text, shapeCsvLines(shape, shapeMask(shape))) };
       return region?.cells != null ? { ...file, text: withRegionLines(file.text, regionCsvLines(region)) } : file;
     },
     // The image is the calendar of the area and period, whichever view is open.
@@ -556,13 +563,14 @@ export const start = async (root = document.getElementById('app')) => {
     slots.version.textContent = `Data: ${result.manifest.dataVersion}`;
   });
 
-  // One pill under the title: the partial-domain notice, a region's boundary note, or both in one line.
+  // One pill under the title: the partial-domain notice, a region's or drawn shape's boundary note, or both in one line.
   const paintNote = (result) => {
     const note = states.domainNote(result.domain, places.overview?.region?.name);
-    const region = result.region ? boundaryShort() : null;
+    const region = result.masked ? boundaryShort() : null;
     domainText.textContent = [note, region].filter(Boolean).join(' ');
     domainIcon.replaceChildren(icon(region && !note ? 'region' : 'info'));
     regionLink.hidden = !region;
+    regionLink.textContent = result.region ? 'How regions are counted' : 'How drawn areas are counted';
     domainNote.hidden = !note && !region;
   };
 
@@ -579,6 +587,8 @@ export const start = async (root = document.getElementById('app')) => {
   data.subscribe(offerIosCard);
 
   const loadArea = async (s) => {
+    // A drawn shape's cells load through the region path (its mask, then the mask's tiles).
+    if (s.shape) return source.loadShape(shapeMask(s.shape));
     if (!s.region) return { bbox: s.bbox, ...(await source.load(s.bbox)) };
     const reg = await source.loadRegion(s.region);
     masks.set(s.region, reg.region);
@@ -654,7 +664,8 @@ export const start = async (root = document.getElementById('app')) => {
     const next = hashOf(s);
     if (location.hash !== next) location.hash = next;
     render(s);
-    if (s.bbox !== lastQuery.bbox || s.region !== lastQuery.region || s.from !== lastQuery.from || s.to !== lastQuery.to) {
+    const shapeOf = (x) => (x.shape ? shapeParam(x.shape) : null);
+    if (s.bbox !== lastQuery.bbox || shapeOf(s) !== shapeOf(lastQuery) || s.region !== lastQuery.region || s.from !== lastQuery.from || s.to !== lastQuery.to) {
       lastQuery = s;
       run(s);
     }

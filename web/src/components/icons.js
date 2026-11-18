@@ -20,6 +20,13 @@ const ICONS = {
   region: [['path', { d: 'M7 4h6v3h4v4h3v6h-5v3H9v-4H5v-6h2z', 'stroke-width': 1.5 }]],
   // Rounded rectangle open at the lower right, where a pencil crosses the corner.
   drawArea: [['path', { d: 'M10 16H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3' }], ['path', { d: 'M20.4 10.9l2.2 2.2-7 7-3.6 1.4 1.4-3.6z' }], ['path', { d: 'M13.4 17.9l2.2 2.2' }]],
+  // The map's draw tools. Vertex dots tell the triangle apart from `warning`.
+  toolRect: [['rect', { x: 4, y: 6, width: 16, height: 12, rx: 1.5 }]],
+  toolCircle: [['circle', { cx: 12, cy: 12, r: 8 }], ['circle', { cx: 12, cy: 12, r: 1.25, fill: 'currentColor', stroke: 'none' }]],
+  toolTriangle: [['path', { d: 'M12 5l8 14H4z' }], ...[[12, 5], [20, 19], [4, 19]].map(([cx, cy]) => ['circle', { cx, cy, r: 1.75, fill: 'currentColor', stroke: 'none' }])],
+  toolPolygon: [['path', { d: 'M5 9l6-5 8 4-1.5 9.5L8 20z' }], ...[[5, 9], [11, 4], [19, 8], [17.5, 17.5], [8, 20]].map(([cx, cy]) => ['circle', { cx, cy, r: 1.5, fill: 'currentColor', stroke: 'none' }])],
+  toolLasso: [['path', { d: 'M7 15.5C3.5 13.5 3.5 9 7 6.5S17 4 19.5 7s.5 8-5.5 8.5c-2.5.2-4.5-.2-6-1' }], ['path', { d: 'M8 14.5c-1 1.6-.6 3.9 1.6 5' }]],
+  undo: [['path', { d: 'M9 14L4 9l5-5' }], ['path', { d: 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11' }]],
   chevron: [['path', { d: 'M6 9l6 6 6-6' }]],
   image: [['rect', { x: 3.5, y: 4.5, width: 17, height: 15, rx: 2 }], ['circle', { cx: 9, cy: 10, r: 1.5 }], ['path', { d: 'M4 17l5-4.5 3.5 3 3-2.5 4.5 4' }]],
   warning: [['path', { d: 'M12 3l9.5 17h-19z' }], ['path', { d: 'M12 10v4M12 17v.5' }]],

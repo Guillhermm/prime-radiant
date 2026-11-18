@@ -7,6 +7,8 @@ import { writeOverview } from '../../pipeline/overview.js';
 import { seriesForAoi } from '../../core/aggregate.js';
 import { validateOverview, validateRegionMask } from '../../core/schema.js';
 import { createMask } from '../../core/domain.js';
+import { parseHash } from '../../web/src/state.js';
+import { shapeMask } from '../../web/src/shapes.js';
 
 const root = new URL('../../fixtures/', import.meta.url).pathname;
 const split = JSON.parse(fs.readFileSync(path.join(root, 'regions', 'split.geojson'), 'utf8'));
@@ -64,6 +66,20 @@ test('invariant: a region value in overview.json equals the year sum of seriesFo
     assert.equal(s.domain.inside, r.cells, r.id);
     assert.ok(createMask(mask).has(1700 + (r.id === 'FX-W' ? 3 : 60), 1305));
   }
+});
+
+test('a poly: link drawn on a region\'s outline gives the region\'s cells and totals through the same mask path', () => {
+  const { dir, manifest, fine } = build();
+  const o = writeOverview(dir, null, null, split);
+  const west = o.regions.find((r) => r.id === 'FX-W');
+  const regionFile = JSON.parse(fs.readFileSync(path.join(dir, 'regions', 'FX-W.json'), 'utf8'));
+  const { state, errors } = parseHash('#aoi=poly:-10,40;-5,40;-5,50;-10,50&view=calendar');
+  assert.deepEqual(errors, []);
+  const mask = shapeMask(state.shape);
+  assert.deepEqual([mask.rows, mask.bbox, mask.cells], [regionFile.rows, regionFile.bbox, west.cells]);
+  const s = seriesForAoi(mask.bbox, { x17y13: fine }, manifest, { mask, domain });
+  assert.equal(s.viirs.values.reduce((a, v) => a + v, 0), west.value);
+  assert.equal(s.domain.inside, west.cells);
 });
 
 test('no admin-1 file, no regions and no regions folder', () => {
