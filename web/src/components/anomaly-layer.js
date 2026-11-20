@@ -1,6 +1,6 @@
 import { binClass } from '../bins.js';
 import { MONTH_NAMES, monthLabel } from '../format.js';
-import { tableModel } from './data-table.js';
+import { mount as mountTable, tableModel } from './data-table.js';
 import { gridModel, cellLabel, initialPosition, nextPosition } from './calendar-grid.js';
 import { h } from './h.js';
 
@@ -134,17 +134,20 @@ const NAV_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', '
 const cellClass = (m) => ['cal-cell', m.cls, m.flagged && 'is-flagged', m.estimated && 'is-estimated', m.partial && 'is-partial'].filter(Boolean).join(' ');
 
 /**
- * mount(container, {cells, aoiCells, onSelect, onClose}). Same contract as calendar-grid.mount;
- * `cells` carry rank and flagged. Returns {update({cells, aoiCells}), focus(), destroy()}.
+ * mount(container, {cells, aoiCells, synthetic, onSelect, onClose}). Same contract as calendar-grid.mount;
+ * `cells` carry rank and flagged. Returns {update({cells, aoiCells}), focus(), setTable(on), showYear(year), destroy()}.
  */
 export const mount = (container, deps) => {
   let { cells, aoiCells } = deps;
   let model;
   let pos = null;
+  let table = null;
+  let tableOn = false;
   const nodes = new Map();
   const readout = h('p', { class: 'cal-readout', 'aria-hidden': 'true' });
   const gridHost = h('div', { class: 'cal-scroll' });
-  container.replaceChildren(h('div', { class: 'calendar anomaly-layer' }, gridHost, readout));
+  const tableHost = h('div', { class: 'cal-table', hidden: true });
+  container.replaceChildren(h('div', { class: 'calendar anomaly-layer' }, gridHost, readout, tableHost));
 
   const key = (r, c) => `${r}:${c}`;
   const posOf = (node) => ({ row: Number(node.dataset.row), col: Number(node.dataset.col) });
@@ -202,10 +205,30 @@ export const mount = (container, deps) => {
     });
   };
 
+  const buildTable = () => {
+    const m = anomalyTableModel(cells, { synthetic: deps.synthetic });
+    if (table) table.update(m);
+    else table = mountTable(tableHost, { model: m });
+  };
+  const setTable = (on) => {
+    tableOn = on;
+    gridHost.hidden = on;
+    readout.hidden = on;
+    tableHost.hidden = !on;
+    if (on) buildTable();
+  };
+
   buildGrid();
   return {
-    update: (next) => { ({ cells, aoiCells } = { cells, aoiCells, ...next }); buildGrid(); },
+    update: (next) => { ({ cells, aoiCells } = { cells, aoiCells, ...next }); buildGrid(); if (tableOn) buildTable(); },
     focus: () => pos && nodes.get(key(pos.row, pos.col))?.focus(),
+    setTable,
+    showYear: (year) => {
+      setTable(true);
+      const th = [...tableHost.querySelectorAll('tbody th')].find((n) => n.textContent === String(year));
+      th?.scrollIntoView({ block: 'center' });
+      tableHost.querySelector('.data-table-scroll')?.focus({ preventScroll: true });
+    },
     destroy: () => container.replaceChildren(),
   };
 };

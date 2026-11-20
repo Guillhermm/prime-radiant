@@ -19,6 +19,15 @@ export const applyPatch = (aoi, dates, name = null) => (canApply(aoi, dates)
   ? { bbox: aoi.bbox, shape: aoi.shape ?? null, name: cleanName(name), from: dates.from, to: dates.to }
   : null);
 
+// A committed region whose box the form still holds is a period change only: keeping the region
+// (and not the box) is what keeps its stepped outline and its counts.
+export const commitPatch = (state, regionBox, aoi, dates, name = null) => {
+  const patch = applyPatch(aoi, dates, name);
+  const same = regionBox && aoi?.bbox?.length === 4 && aoi.bbox.every((v, i) => v === regionBox[i]);
+  if (patch && state.region && !state.bbox && !aoi.shape && same) return { from: patch.from, to: patch.to };
+  return patch;
+};
+
 // A preset goes straight to the hash (acceptance: presets set the hash), keeping the dates in
 // the URL and falling back to the whole span when none is set yet.
 export const presetPatch = (preset, state, span = null) => ({
@@ -96,7 +105,7 @@ export const mount = (container, {
     // the default "Custom area" is no name at all.
     const typed = nameCtl.value();
     const name = nameCtl.isPrefilled() ? store.get().name : typed === nameField.DEFAULT_NAME ? null : typed;
-    const patch = applyPatch(aoi, dates, name);
+    const patch = commitPatch(store.get(), boxOf(store.get()), aoi, dates, name);
     if (!patch) return;
     goTo(patch);
     closeSheet();

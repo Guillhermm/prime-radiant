@@ -63,3 +63,13 @@ test('points by year sum each sensor and mark a year estimated when any month is
   assert.equal(years[2].estimated, false);
   assert.equal(sensorPoints(sensors, ms, 'month').length, 48);
 });
+
+test('an S-NPP outage month filled by NOAA-20 is named NOAA-20 × K but is not the "after S-NPP" example', () => {
+  const { sensors, manifest, h } = sample();
+  // Core fills an outage only with a usable K, which this short fixture lacks, so the flags are set by hand.
+  sensors.noaa20.values[34] = 500;
+  h.series.flags = [...(h.series.flags ?? []), { month: '2012-11', flag: 'estimated' }, { month: '2012-11', flag: 'viirs-outage-filled' }];
+  const s = sensorsSummary(sensors, h, manifest);
+  assert.equal(s.months[34].source, 'NOAA-20 × K');
+  assert.equal(s.kExample.month, '2013-12');
+});

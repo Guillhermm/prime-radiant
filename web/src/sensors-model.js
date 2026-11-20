@@ -33,12 +33,12 @@ export const fromCore = (sensors, h, manifest) => {
   }));
 };
 
-// The busiest month of `key` whose harmonized value core took from `source`.
-const busiest = (sensors, months, key, source) => {
+// The busiest month of `key` whose harmonized value core took from `source`, after `after` when set.
+const busiest = (sensors, months, key, source, after = null) => {
   let best = null;
   months.forEach((m, i) => {
     const v = sensors[key]?.values[i];
-    if (m.source !== source || !num(v)) return;
+    if (m.source !== source || !num(v) || (after && monthAt(sensors.modis.start, i) <= after)) return;
     if (!best || v > best.count) best = { month: monthAt(sensors.modis.start, i), count: v, core: m.value, factor: m.factor };
   });
   return best;
@@ -99,6 +99,7 @@ export const sensorsSummary = (sensors, h, manifest) => {
     R: h.R, K: h.K, months, overlap: { from, to }, fit: h.fit ?? null,
     state: num(h.R?.value) ? 'ok' : 'no-r',
     example: busiest(sensors, months, 'modis', SOURCE_LABEL.modis),
-    kExample: busiest(sensors, months, 'noaa20', SOURCE_LABEL.noaa20),
+    // The step reads "After {S-NPP end}", so an S-NPP outage month filled by NOAA-20 is not its example.
+    kExample: busiest(sensors, months, 'noaa20', SOURCE_LABEL.noaa20, manifest.coverage?.viirs?.[1] ?? null),
   };
 };

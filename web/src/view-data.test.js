@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildResult, sliceCells, sliceSeries, csvMeta, isSyntheticManifest, partialMonthsOf, factorFor } from './view-data.js';
+import { buildResult, sliceCells, sliceSeries, csvMeta, isSyntheticManifest, partialMonthsOf, factorFor, sourcesOf } from './view-data.js';
 import { validateCalendarCell, validateSeries } from '../../core/schema.js';
 import { buildGlobalLevel } from '../../pipeline/levels.js';
 
@@ -143,4 +143,19 @@ test('a region mask: the two halves of the fixture box add up to the box, each c
   assert.deepEqual(parts.map((r) => r.aoiCells), [5000, 5000]);
   assert.deepEqual(parts.map((r) => r.region), masks.map((m) => ({ id: m.id })));
   assert.equal(whole.region, null);
+});
+
+test('sourcesOf: an S-NPP outage month filled from NOAA-20 names NOAA-20 x K, not MODIS x R', () => {
+  const K = { value: 0.94, usable: true };
+  const R = { value: 2.1, usable: true };
+  const series = {
+    start: '2024-05', values: [10, 20, 30, 40],
+    flags: [{ month: '2024-06', flag: 'estimated' }, { month: '2024-06', flag: 'viirs-outage-filled' }, { month: '2024-07', flag: 'estimated' }],
+  };
+  const sensors = { noaa20: { values: [1, 2, 3, 4] } };
+  const manifest = { coverage: { viirs: ['2012-01', '2026-06'] } };
+  const out = sourcesOf({ series, K, R }, sensors, manifest);
+  assert.deepEqual(out[0], { id: 'viirs', factor: null });
+  assert.deepEqual(out[1], { id: 'noaa20', factor: { name: 'K', value: 0.94 } });
+  assert.deepEqual(out[2], { id: 'modis', factor: { name: 'R', value: 2.1 } }, 'estimated without the flag keeps the old rule');
 });

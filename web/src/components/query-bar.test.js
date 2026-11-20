@@ -63,3 +63,14 @@ test('chipModel shows a name when the area has one, coordinates in the label', (
   assert.equal(chipModel({ bbox: null, name: 'Pantanal' }).area, 'No area chosen');
   assert.equal(chipModel({ bbox: [-59, -19, -52, -12], name: null }).named, false);
 });
+
+test('commitPatch keeps a region when only the period changed, and drops it for an edited box', async () => {
+  const { commitPatch } = await import('./query-bar.js');
+  const box = [-20, -60, -10, -50];
+  const st = { region: 'BR-BA', bbox: null };
+  const a = { valid: true, bbox: [...box], shape: null };
+  assert.deepEqual(commitPatch(st, box, a, dates), { from: '2020-01', to: '2020-12' });
+  assert.equal(commitPatch(st, box, { ...a, bbox: [-20, -60, -10, -49] }, dates).bbox?.[3], -49, 'an edited box commits as a box');
+  assert.equal(commitPatch({ region: null, bbox: box }, box, a, dates).bbox !== undefined, true);
+  assert.equal(commitPatch(st, box, { valid: false }, dates), null);
+});

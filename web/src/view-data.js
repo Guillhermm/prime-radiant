@@ -32,17 +32,20 @@ export const factorFor = (ratio, ym) => (ratio?.perMonth ? ratio.perMonth[Number
 
 /**
  * What supplied each month of core's harmonized series: 'viirs' (S-NPP, observed), 'noaa20'
- * (NOAA-20 x K) or 'modis' (MODIS x R), null without a value. Mirrors core/harmonize.js, which
- * flags estimated months but does not name their source.
+ * (NOAA-20 x K, after S-NPP ends or in an S-NPP outage month flagged viirs-outage-filled) or
+ * 'modis' (MODIS x R), null without a value. Mirrors core/harmonize.js, which flags estimated
+ * months but does not name their source.
  */
 export const sourcesOf = (h, sensors, manifest) => {
   const estimated = new Set((h.series.flags ?? []).filter((f) => f.flag === 'estimated').map((f) => f.month));
+  const filled = new Set((h.series.flags ?? []).filter((f) => f.flag === 'viirs-outage-filled').map((f) => f.month));
   const sEnd = manifest.coverage?.viirs?.[1] ?? null;
   return h.series.values.map((v, i) => {
     if (v === null) return null;
     const ym = monthAt(h.series.start, i);
     if (!estimated.has(ym)) return { id: 'viirs', factor: null };
     const n = sensors.noaa20?.values[i] ?? null;
+    if (filled.has(ym) && h.K && factorFor(h.K, ym) !== null) return { id: 'noaa20', factor: { name: 'K', value: factorFor(h.K, ym) } };
     if (sEnd !== null && ym > sEnd && n !== null && h.K && factorFor(h.K, ym) !== null) return { id: 'noaa20', factor: { name: 'K', value: factorFor(h.K, ym) } };
     return { id: 'modis', factor: { name: 'R', value: factorFor(h.R, ym) } };
   });

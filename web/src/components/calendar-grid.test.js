@@ -135,9 +135,17 @@ test('a Terra-only month (core flag) gets its own state, label and table text; a
 });
 
 test('the estimated bracket covers each run of adjacent rows with an estimated month, newest row first', () => {
-  const est = (year) => c(year, 9, 5, { estimated: true, status: 'harmonized' });
+  const est = (year, id = 'modis') => c(year, 9, 5, { estimated: true, status: 'harmonized', source: { id } });
   const cells = [...[2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010].map(est), c(2011, 9, 5), est(2013)];
   const runs = estimatedRuns(gridModel(cells, { aoiCells: 100 }));
   assert.deepEqual(runs, [{ from: 0, to: 0, label: 'Est.' }, { from: 2, to: 9, label: 'Estimated (MODIS × R)' }]);
   assert.deepEqual(estimatedRuns(gridModel([c(2020, 1, 3)], { aoiCells: 100 })), []);
+});
+
+test('the bracket text names the sources of the rows it spans', () => {
+  const est = (year, id) => c(year, 9, 5, { estimated: true, status: 'harmonized', source: { id } });
+  const years = [2003, 2004, 2005, 2006, 2007, 2008];
+  const label = (cells) => estimatedRuns(gridModel(cells, { aoiCells: 100 }))[0].label;
+  assert.equal(label(years.map((y) => est(y, 'noaa20'))), 'Estimated (NOAA-20 × K)');
+  assert.equal(label([...years.slice(0, 5).map((y) => est(y, 'modis')), est(2008, 'noaa20')]), 'Estimated (MODIS × R, NOAA-20 × K)');
 });

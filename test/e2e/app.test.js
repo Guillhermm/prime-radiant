@@ -2152,3 +2152,66 @@ test('a circle: link loads the calendar through the mask path, says its squares,
     assert.deepEqual(page.problems, []);
   } finally { await page.close(); }
 });
+
+test('vs median: the Grid/Table toggle shows the percentile table and throws nothing', { skip }, async () => {
+  const page = await open(1280, '#aoi=bbox:-58.2,-20.1,-55,-15.3&view=calendar&layer=anomaly', synthBase);
+  try {
+    await page.until(`document.querySelector('.view-calendar .anomaly-layer')?.offsetParent`, 'vs median layer shown');
+    await settle(page);
+    await page.evaluate(`document.querySelector('.cal-card .seg[aria-label="Display"] [data-id="table"]').click()`);
+    await page.until(`document.querySelector('.cal-card .seg[aria-label="Display"] [data-id="table"]').getAttribute('aria-checked') === 'true'`, 'Table selected');
+    await page.until(`document.querySelector('.view-calendar .anomaly-layer .cal-table caption')?.offsetParent && !document.querySelector('.view-calendar .anomaly-layer .cal-scroll').offsetParent`, 'the vs median table replaces its grid');
+    assert.match(await page.evaluate(`document.querySelector('.view-calendar .anomaly-layer .cal-table caption').textContent`), /^Percentile of each month/);
+    assert.deepEqual(page.problems, []);
+  } finally { await page.close(); }
+});
+
+test('a state keeps aoi=region through a period change', { skip }, async () => {
+  const top = synthOverview.regions[0];
+  const page = await open(1280, `#aoi=region:${top.id}&view=calendar`, synthBase);
+  try {
+    await page.until(CALENDAR_READY, 'the region opens on the calendar');
+    await settle(page);
+    await page.click('.range-chip');
+    await page.until(`document.querySelector('.query-form #date-from')`, 'period form');
+    await page.evaluate(`(() => { const i = document.querySelector('#date-from'); i.value = '2015-01'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await page.click('.query-form .actions .btn-primary');
+    await page.until(`location.hash.includes('from=2015-01')`, 'the period is committed');
+    assert.ok((await page.evaluate(`location.hash`)).includes(`aoi=region:${top.id}`), 'the region stays in the link');
+    assert.equal(await page.evaluate(`document.querySelector('.area-chip').getAttribute('aria-label')`).then((t) => t.includes(top.name)), true, 'the chip still names the region');
+    assert.deepEqual(page.problems, []);
+  } finally { await page.close(); }
+});
+
+test('a reload on a region link in the Outlook view renders the Outlook', { skip }, async () => {
+  const added = outlookFiles();
+  for (const [k, v] of added) synthFiles.set(k, v);
+  const top = synthOverview.regions[0];
+  const page = await open(1280, `#aoi=region:${top.id}&view=hindcast`, synthBase);
+  try {
+    await page.until(HINDCAST_READY, 'the outlook card renders for a region link');
+    assert.deepEqual(page.problems, []);
+  } finally {
+    for (const [k] of added) synthFiles.delete(k);
+    await page.close();
+  }
+});
+
+test('top bar: no sideways scroll and every tab and action on screen from 320 to 1440 px with an area and the synthetic tag', { skip }, async () => {
+  const offscreen = `[...document.querySelectorAll('.topbar .brand, .topbar [role=tab], .topbar-actions button')]
+    .filter((e) => e.getClientRects().length && !e.closest('[hidden]'))
+    .filter((e) => { const r = e.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth; })
+    .map((e) => e.dataset.view ?? e.getAttribute('aria-label') ?? e.textContent.trim())`;
+  for (const width of [320, 360, 390, 641, 700, 768, 900, 960, 1024, 1100, 1152, 1280, 1440]) {
+    const page = await browser.newPage({ width, height: 900, downloadDir });
+    try {
+      await page.goto(`${synthBase}/#aoi=bbox:-58.2,-20.1,-55,-15.3&view=calendar`);
+      await page.until(CALENDAR_READY, `calendar at ${width}`);
+      // Closing the banner puts the widest optional item, the synthetic tag, into the bar.
+      await page.evaluate(`document.querySelector('.synth-close').click()`);
+      await page.until(`document.querySelector('.synth-band').hidden && document.querySelector('.topbar .synth-tag')?.getClientRects().length > 0`, 'synthetic tag in the bar');
+      assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, `no horizontal scroll at ${width}`);
+      assert.deepEqual(await page.evaluate(offscreen), [], `top bar controls inside the viewport at ${width}`);
+    } finally { await page.close(); }
+  }
+});

@@ -129,7 +129,7 @@ const mountCalendarCard = (el, ctx) => {
 
   const countsDeps = (r) => ({ cells: r.cells, aoiCells: r.aoiCells, typical: r.typical, onSelect, onClose });
   ctx.grids.push(mountResults(data, countsDeps, calendarGrid, countsEl));
-  ctx.grids.push(mountResults(data, (r) => anomalyDeps(r, { onSelect, onClose }), anomalyLayer, anomalyEl));
+  ctx.grids.push(mountResults(data, (r) => ({ ...anomalyDeps(r, { onSelect, onClose }), synthetic: ctx.synthetic }), anomalyLayer, anomalyEl));
   data.subscribe(({ result }) => {
     if (!result) return;
     sub.textContent = `Newest year on top. Number in each cell: fire-cell-days.${calendarGrid.mostlyEstimated(result.cells) ? ' All values are estimated.' : ''}`;
@@ -262,6 +262,7 @@ export const MOUNTS = {
     };
     store.subscribe(show);
     show(store.get());
+    return () => show(store.get());
   },
 };
 
@@ -574,7 +575,8 @@ export const start = async (root = document.getElementById('app')) => {
     domainNote.hidden = !note && !region;
   };
 
-  for (const [name, mountFn] of Object.entries(MOUNTS)) mountFn(slots[name], ctx);
+  // A mount returns a function when what it shows depends on data that arrives after the first paint.
+  const refreshMounts = Object.entries(MOUNTS).map(([name, mountFn]) => mountFn(slots[name], ctx)).filter((r) => typeof r === 'function');
 
   const standalone = Boolean(globalThis.matchMedia?.('(display-mode: standalone)').matches);
   let iosShown = false;
@@ -593,6 +595,7 @@ export const start = async (root = document.getElementById('app')) => {
     const reg = await source.loadRegion(s.region);
     masks.set(s.region, reg.region);
     qb.refresh();
+    refreshMounts.forEach((r) => r());
     return reg;
   };
   // A 404 for a valid id: the region is not in this build.
@@ -688,6 +691,7 @@ export const start = async (root = document.getElementById('app')) => {
     render(store.get());
     qb.refresh();
     areas.update();
+    refreshMounts.forEach((r) => r());
   });
   return store;
 };

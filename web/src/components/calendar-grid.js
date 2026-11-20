@@ -61,7 +61,8 @@ export const gridModel = (cells, { aoiCells }) => {
   return { rows, columns: MONTH_NAMES };
 };
 
-export const BRACKET_TEXT = 'Estimated (MODIS × R)';
+const BRACKET_NAME = { modis: 'MODIS × R', noaa20: 'NOAA-20 × K' };
+export const bracketText = (ids) => `Estimated (${[...ids].sort().map((id) => BRACKET_NAME[id]).filter(Boolean).join(', ') || 'MODIS × R'})`;
 // A run this short has no room for the words along it; the legend names the mark.
 const BRACKET_MIN_ROWS = 6;
 
@@ -69,12 +70,14 @@ const BRACKET_MIN_ROWS = 6;
 export const estimatedRuns = (model) => {
   const runs = [];
   model.rows.forEach((row, r) => {
-    if (!row.cells.some((m) => m?.estimated)) return;
+    const est = row.cells.filter((m) => m?.estimated);
+    if (!est.length) return;
     const last = runs.at(-1);
-    if (last && last.to === r - 1) last.to = r;
-    else runs.push({ from: r, to: r });
+    const run = last && last.to === r - 1 ? last : runs[runs.push({ from: r, to: r, ids: new Set() }) - 1];
+    run.to = r;
+    est.forEach((m) => run.ids.add(m.cell?.source?.id));
   });
-  return runs.map((x) => ({ ...x, label: x.to - x.from + 1 >= BRACKET_MIN_ROWS ? BRACKET_TEXT : 'Est.' }));
+  return runs.map(({ ids, ...x }) => ({ ...x, label: x.to - x.from + 1 >= BRACKET_MIN_ROWS ? bracketText(ids) : 'Est.' }));
 };
 
 const firstIn = (list) => list.findIndex((c) => c !== null);
