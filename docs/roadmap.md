@@ -541,3 +541,81 @@ Never cut: AOI by form and map, calendar with accessible ramp and no-data distin
 - Vercel Hobby is single-user: account-dashboard actions (env vars, domain) sit with the account owner (Guilherme under H6), so the Vercel project creation in M0-K6 and the M3 `MAP_KEY` setup are done by Guilherme; Kaue keeps `vercel.json` and the headers test.
 - Each human drives their own Foundation sessions on their track; the dev master reviews both, and the senior-dev seats are briefed per slice from this document.
 - Before the first scheduled outlook run after judging, the published build manifest must carry `nrt_months` (republish the patched `manifest.json`, or rebuild with `node pipeline/build.js ... --products raw/area-2026/products.json`). Without it the outlook manifest's `nrt_months` is `null` and the provisional-data caveat is silently dropped.
+
+## 14. Caveats in force and the plan after judging
+
+Status (2026-11-20): every gate passed, most with caveats. Nothing below ships until NASA Space Apps judging ends and the humans lift the freeze (no push, no workflow run, no R2 write). The caveats are what users are told today; the plan is what would retire or narrow each one. Gate records are in `docs/gates/`.
+
+### Caveats in force
+
+| Gate | Caveat | Where users see it |
+|---|---|---|
+| V1 | R is one constant per area, fit on 2012-2021; 2002-2007 (high-fire years outside the overlap range) likely run high; MODIS orbit drift after 2021 is not corrected | caveat 2, method note |
+| V1 | A sensor-outage month shows its undercounted observed value, labeled `partial`; days only partly missing are not detected (small low bias) | `partial` label |
+| V1 | With country files, a day with no detection in the country reads as an outage: fine for Brazil, wrong for a small country | method |
+| G1 | R varies by region (boreal about 1.3, Punjab about 3.2), so a global fallback is wrong for boreal areas; 0.1 deg cells are not equal-area, so latitudes do not compare; UTC days move the date label by up to a day near the dateline | `global-extent` caveat |
+| G2 | Static-source mask thresholds are a team assumption: some flares remain (new, lit under 10 days a year, MODIS spread over cells) and a real 1 km spot burning 10+ days a year in two years is dropped | mask caveat |
+| V2 | Percentile rank and the n >= 9 floor are our choices (JRC and INPE use deviation from a mean); at 9-10 years a flag means a record or near-record; a count rank is not a burned-area rank (Pantanal 2024: 5th-6th by count, 2nd by area) | anomaly caveats |
+| V3 | Live is approximate: NOAA-20 scaled to S-NPP, near-real-time (NRT), type-0 share measured in Brazil; share-table error 8% (Brazil) and 21% (small areas); a regional gap can read as a low day | live caveats |
+| V5 | Outside the share region live shows only a running total, no comparison with past years, because within-month timing was measured only over Brazil; newer flares or eruptions can leak past the mask | live caveats |
+| V4, V5, V7 | The outlook has real but small skill (Brier skill score 0.063 against calibrated persistence) and none where the median is 1 or less (`no-skill`); no rainfall or weather, so it misses turning points; November is a transition month (low confidence); one checked month (December 2025) says little; never called fire risk or a forecast | Outlook tab copy |
+| V7 | August-October 2026 come from NRT data and are provisional (about 1% non-fire heat may remain); splicing NRT onto standard processing (SP) is an assumption no source accepts or rejects | NRT label, Outlook copy |
+| V6 | State ranking covers 2025 only (a low Amazon year); counts days with fire, not area or intensity; density is our own measure; DF (under 100 squares) is not ranked by density; about 2% of cells belong to no state, so states do not add up to Brazil | Areas drawer notes |
+
+### Plan after judging
+
+1. **Publish what is local only**: regions (`regions/`, `overview.json` `regions[]`), the outlook tiles and the patched build manifest with `nrt_months` (section 13), then turn on the monthly outlook workflow. Refresh the demo script with production numbers (M1-G status).
+2. **Retire live caveats**: measure within-month shares per region from the archive to bring the month to date back outside Brazil (V5 open); make `LIVE_MIN_CELLS` depend on the band median (V3 open); find the FIRMS terms for an automated daily download, or move to the keyed area API (V3 open).
+3. **Narrow harmonization caveats**: R per biome (Q6) and per region outside Brazil instead of a global fallback (G1); test a time-varying R or a drift term for MODIS after 2021 and for 2002-2007 (V1); check the Sao Paulo cane-burning lead and VIIRS typing (Q9); re-measure the mask when FIRMS publishes VIIRS version 3 country files (G2 open).
+4. **NRT and SP**: measure the NRT-to-SP replacement lag and the count difference once a month exists in both; confirm whether the 2026 S-NPP gaps were real outages (V7 not checked).
+5. **Outlook model**: add climate drivers (CHIRPS rainfall, ERA5, NDVI) and compare with INPE Risco de Fogo and GWIS before any claim; source the far-north January dry-season sentence or drop it (V5 hindcast not checked).
+6. **Regions**: rank more than one year; biomes or ecoregions from the checked IBGE source (M4-G1 open); check `iso_3166_2` uniqueness before ranking regions outside Brazil (V6 open).
+
+Docs fix made 2026-11-20: the hindcast record had overwritten the live-worldwide record in `docs/gates/V5.md`; both are now in that file.
+
+## 15. Validation pass, 2026-11-20 (findings, not yet fixed)
+
+Who and how: QA, product and the designer (Foundation) and the physicist and the reviewer (Second Foundation) drove the local app on the real 2026 Brazil build (data version `20261117`, live and outlook from `data/`) in headless Google Chrome over the DevTools Protocol, at 360, 390, 768, 1024, 1280, 1440 and 1920 px wide, light and dark. Not covered: Safari and Firefox, screen readers, the Live tab with fresh data (the local snapshot was 3 days old because the launchd refresh job is not loaded, so every area read "unavailable"). Nothing was changed in the code. IDs in brackets are the roles' own (QA, PRD product, DES design, PHY physicist, REV reviewer). Priority: P1 wrong or broken, P2 misleading or missing, P3 polish.
+
+### P1: wrong on screen or broken
+
+| ID | Finding | Area |
+|---|---|---|
+| F1 [PHY-1] | Months where S-NPP had an outage and were filled with NOAA-20 x K are labeled "Estimated (MODIS x R)" with the month's R. The value is right, the label and the factor shown are wrong (Pantanal June 2024: 830 = 883 x 0.94; MODIS x R would be 1,365). Affects 2022-06..08, 2024-05..11, 2026-03..08. Cause: `sourcesOf` in `web/src/view-data.js` ignores `viirs-outage-filled`; `BRACKET_TEXT` in the calendar grid is fixed text | web |
+| F2 [QA-1, DES-1, PRD-9] | From 641 to about 960 px the top bar needs 967 px: the page scrolls sideways and About, the area button and Export are cut off | web |
+| F3 [QA-4, DES-17] | The Grid/Table toggle under "vs median" does nothing and throws `setTable is not a function` (`web/src/main.js:126`) | web |
+| F4 [QA-3] | Changing the period on a state turns it into a bounding box: Bahia 2025 goes from 25,582 to 43,917 and the title becomes "Custom area" | web |
+| F5 [QA-2] | A deep link or reload on a state's Outlook (`#aoi=region:BR-MT&view=hindcast`) renders an empty page; through the tab it works | web |
+| F6 [PHY-2, REV-2, PRD-2, QA-14] | Near-real-time months (MODIS 2026-09..10, VIIRS 2026-08..10, `nrt_months` in the manifest) are marked provisional only on Outlook. Calendar, Anomalies, Sensors, the CSV (`observed`) and the PNG show them as final, and the headline reads "October 2026 · 0th percentile". October 2026 is the lowest of 25 Octobers in the Pantanal (35 against a median of 1,080) and in Mato Grosso. Input checked: the October NRT files cover all 31 days (about 250,000 NOAA-20 and 245,000 S-NPP detections over Brazil), so the gap is not a missing download; whether the value is real needs the Second Foundation | web, science |
+
+### P2: misleading or missing
+
+| ID | Finding | Area |
+|---|---|---|
+| F7 [PHY-3, REV-4] | The method drawer says both "validated (gate V1)" and "Method not yet validated (preliminary)", keeps the stale "NRT type filter planned, M3" line, lists caveats that do not apply (sparse area, poles) and uses sprint jargon | web |
+| F8 [PHY-4, PRD-2] | "0.0x vs October median 1,080" reads as no fire (true ratio 0.03); the year rank uses the years on screen while the median uses 2002-2025; the grid's Median row (Dec 276) and the card (Dec 301) differ without saying which years; a sparse area shows "Peak month January" when every median is 0, and ties are not stated | web, science |
+| F9 [PHY-6, REV-3, QA-8] | Exports are not self-describing: the CSV lists caveat ids without text and has no `source`, `factor`, `provisional` or `days_observed` columns; neither file states the area rule, data cut-off or type filtering; the PNG carries no method, R or caveats and is the calendar from every tab (QA-10); the CSV's R window `2002-08..2021-12` differs from the app's `2012-02..2021-12` | web |
+| F10 [REV-1, REV-5] | No "how to cite" for the app or a figure, no app release or version, and the data build date and the NRT/standard boundary are not shown | web |
+| F11 [PHY-5] | The Sensors band has a constant width and reads as an uncertainty range, but is not one; the R interval is not carried into 2002-2011. Observed S-NPP/MODIS falls in big-fire months (Pantanal 1.49 in August 2020, 1.30 in June 2024, against monthly R 1.89 and 2.10), so the 2002-2007 peaks are probably inflated (V1 caveat; plan item 3 in section 14) | web, science |
+| F12 [DES-3, PRD-1] | Live, when the data is stale or missing, shows plain text with a raw timestamp, no card, no retry and no way on; November 1-20 is then missing everywhere. Decide whether a 3-day-old snapshot should hide the view | web |
+| F13 [DES-4, PHY-8] | The calendar ramp ticks are fire-cell-days per 1,000 cells while each cell prints the raw count; the ramp has no unit | web |
+| F14 [DES-5, PRD-8] | Anomalies: 2003-2011 are nine empty rows with no explanation (ranks start in the VIIRS era) and the legend overlaps the Grid/Table toggle | web |
+| F15 [DES-2] | Phone Calendar: the grid starts at about y 840, below the first screen at 390x844 | web |
+| F16 [PRD-3, PRD-4] | Scope and export versus the brief: Home does not say the data covers Brazil; the brief suggests a CSV of hotspots, the app exports monthly aggregates without saying why | web |
+| F17 [PRD-6, PRD-10, PRD-11, PHY-7] | Missing for users: fire-season start and end (needs a science check), a year selector for the state ranking, place search on Home and in the picker, biome regions | web, science |
+| F18 [QA-5, QA-9, PRD-13, DES-18] | Terra-only months say "sensors were not operating"; "Total in range 312 months" counts the 20 no-data months; the harmonized record starts July 2002 without saying so; "Busiest year 2007, 5,000" has no estimated mark | web |
+| F19 [PHY-10] | An outage fill can be lower than the partial count it replaces (June 2024: 846 counted in 27 days, filled 830 with the monthly K 0.94); the mathematician to decide annual K or the larger of the two | science |
+
+### P3: polish
+
+- Design: phone Anomalies period cards take about 620 px (DES-6); Anomalies hero oversized and its Radiant faint in light theme (DES-7); Sensors notes overlap the lines and the origin reads "0 0" (DES-8); Outlook headline runs five bold lines at 390 (DES-9); even-chance and no-skill squares look alike on the Outlook map (DES-10); picker "Use this area" looks disabled, the hint does not change in Regions mode, a focus ring shows on mouse open (DES-11); the Regions list says "squares" for 0.1 deg cells next to a 1 deg map (DES-12, QA-11); drawing tools have no labels or tooltips and the map is not fitted to the area or to Brazil (DES-13, QA-12, PRD-12); the phone drawing map stays bright in dark theme (DES-14); the out-of-domain card repeats the place name (DES-15); "1.1k" where the full number fits and 1,500s rounded to "2k" (DES-16); year labels shift on rows with the estimated bracket (DES-19); the caveat line breaks badly at 1024 with the panel open (DES-20); Radiant month letters about 7 px (DES-21); Home at 768-1023 is one wide card (DES-22).
+- QA: tab bar clipped 4 px at 360 (QA-6); small tap targets at 390 (QA-7); the "Choose an area" tooltip stays after the form closes at 1280 (QA-13).
+- Copy and credits: "fire-cell-days" against "hotspots" in the brief and banner (PRD-5); Natural Earth missing from NOTICE and the footer, FIRMS acknowledgment twice in About (REV-6); Sensors could state pixel sizes and overpass times from the user guides (PHY-9).
+
+### Checked and fine
+
+No console errors on any tab apart from F3; null and 0 kept apart and totals agree across views (QA). `tools/contrast.mjs` 0 failures, cell text at least 4.87:1 in both themes, focus visible, no sideways scroll outside 641-960 px (design). Both cited DOIs resolve and match (Giglio 2016, Schroeder 2014); the unit statement, the "counts, not burned area" strip and the Outlook caveats work (reviewer). Pantanal 2020 busiest, June 2024 a record, 2025 lowest; R ordering Pará 2.68 > Tocantins 2.25 > Pantanal 1.84 is physically plausible (physicist).
+
+### Suggested order
+
+F1 to F5 are code bugs a fix sprint can take locally now (commit, no push). F6, F8, F11 and F19 go through `second-foundation:validate` before any number changes. F2, F12, F13 and F15 need a designer spec first. The rest waits for slack or for the plan after judging (section 14).
