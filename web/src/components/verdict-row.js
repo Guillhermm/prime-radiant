@@ -1,7 +1,8 @@
 import { MONTH_NAMES, formatCount, monthLabel } from '../format.js';
-import { compareToMedian, peakMonth, rankSentence, sameMonth, yearTotals, yearsSpan } from '../stats.js';
+import { compareToMedian, peakMonths, rankSentence, sameMonth, yearTotals, yearsSpan } from '../stats.js';
 import { h } from './h.js';
 import * as radiant from './radiant.js';
+import { PROVISIONAL_LINE, PROVISIONAL_TAG } from './calendar-grid.js';
 
 export const NO_MEDIAN = 'Not enough history for a median';
 export const ZERO_NOTE = 'No hotspots detected; the sensors were operating.';
@@ -12,7 +13,7 @@ export const ZERO_NOTE = 'No hotspots detected; the sensors were operating.';
  * comparison with it, nor the typical year behind the peak month.
  * @param {{cells: object[], allCells?: object[], kpis: {total: number}, typical?: object[]}} r
  */
-export const verdictModel = ({ cells, kpis, typical = [] }) => {
+export const verdictModel = ({ cells, allCells = cells, kpis, typical = [] }) => {
   const last = cells[cells.length - 1] ?? null;
   const withData = cells.filter((c) => c.value !== null);
   const allZero = withData.length > 0 && withData.every((c) => c.value === 0);
@@ -26,32 +27,46 @@ export const verdictModel = ({ cells, kpis, typical = [] }) => {
       compare: null,
       versus: null,
       sentence: null,
+      provisional: last.provisional === true,
     };
     const cmp = last.value === null ? null : compareToMedian(last.value, last.median);
     if (cmp) {
-      latest.compare = cmp;
-      latest.versus = `vs ${name} median ${formatCount(last.median)}`;
+      // The pill is the short form ("97% below"); the line beside it names the median (docs/ux.md 11.3).
+      latest.compare = { ...cmp, pill: cmp.kind === 'pct' ? cmp.text.replace(/ (of )?the median$/, '').replace(/^equal to$/, 'equal') : cmp.text };
+      latest.versus = cmp.kind === 'pct' ? `${name} median ${formatCount(last.median)}` : `vs ${name} median ${formatCount(last.median)}`;
       const w = yearsSpan(last.medianYears);
-      const rank = rankSentence(sameMonth(cells, last), last.month);
-      latest.sentence = [rank, w && `median of earlier years, ${w.from === w.to ? w.from : `${w.from}–${w.to}`}`].filter(Boolean).join(' · ') || null;
+      const rank = rankSentence(sameMonth(cells, last, allCells), last.month);
+      // The rank names the median's pool; the median part repeats the years only when there is no rank.
+      latest.sentence = rank ? `${rank} · median of the same years`
+        : (w && `median of earlier years, ${w.from === w.to ? w.from : `${w.from}–${w.to}`}`) || null;
     } else if (last.value !== null) {
       latest.sentence = NO_MEDIAN;
     }
     if (allZero) latest.sentence = ZERO_NOTE;
+    // A rank on a near-real-time month carries the same label as the month (gate V8, C1).
+    if (latest.provisional && latest.sentence && latest.sentence !== ZERO_NOTE) latest.sentence += ' · provisional';
   }
-  const peak = peakMonth(typical);
-  const busiest = yearTotals(cells).find((y) => y.busiest) ?? null;
+  const provisional = cells.filter((c) => c.provisional).length;
+  const peaks = peakMonths(typical);
+  const peak = peaks[0] ?? null;
+  const years = yearTotals(cells);
+  const busiest = years.filter((y) => y.busiest);
+  const noSeason = !peak && typical.some((t) => t.median !== null);
   const facts = [
     {
       id: 'peak', k: 'Peak month', preview: true,
-      v: peak ? MONTH_NAMES[peak.month - 1] : 'Not enough history',
-      s: peak ? `median ${formatCount(Math.round(peak.median))}, all years ${peak.from}–${peak.to}` : '',
+      v: peak ? peaks.map((t) => MONTH_NAMES[t.month - 1]).join(', ') : noSeason ? 'No recurring fire season' : 'Not enough history',
+      s: peak ? `median ${formatCount(Math.round(peak.median))}${peaks.length > 1 ? ' each, tied' : ''}, all years ${peak.from}–${peak.to}` : '',
     },
-    { id: 'busiest', k: 'Busiest year', v: busiest ? String(busiest.year) : 'None', s: busiest ? `${formatCount(busiest.total)}${busiest.partial ? ', part of the year' : ''}` : '' },
+    {
+      id: 'busiest', k: 'Busiest year',
+      v: busiest.length ? busiest.map((y) => y.year).join(', ') : years.some((y) => y.total !== null) ? 'No complete year' : 'None',
+      s: busiest.length ? `${formatCount(busiest[0].total)}${busiest.length > 1 ? ' each, tied' : ''}` : '',
+    },
     {
       id: 'total', k: 'Total in range',
       v: withData.length ? formatCount(kpis.total) : 'No data',
-      s: `${cells.length} ${cells.length === 1 ? 'month' : 'months'}${allZero ? ', sensors operating' : ''}`,
+      s: `${cells.length} ${cells.length === 1 ? 'month' : 'months'}${allZero ? ', sensors operating' : ''}${provisional ? ` · ${provisional} provisional` : ''}`,
     },
   ];
   return { latest, facts };
@@ -86,13 +101,14 @@ export const mount = (container, deps) => {
     const hero = l ? [
       h('div', { class: 'hero-row' },
         h('div', {},
-          h('p', { class: 'eyebrow', text: l.eyebrow }),
+          h('p', { class: 'eyebrow hero-eyebrow' }, h('span', { text: l.eyebrow }), l.provisional ? h('span', { class: 'tag tag-fire', text: PROVISIONAL_TAG }) : null),
           h('p', { class: 'hero-num', text: l.value }),
           h('p', { class: 'unit-l', text: l.unit })),
         miniHost),
       l.compare && h('p', { class: 'delta' },
-        h('span', { class: `pill pill-${l.compare.dir}`, text: l.compare.text }), h('span', { text: l.versus }), tag()),
+        h('span', { class: `pill pill-${l.compare.dir}`, text: l.compare.pill }), h('span', { text: l.versus }), tag()),
       l.sentence && h('p', { class: 'delta sub2', text: l.sentence }),
+      l.provisional && h('p', { class: 'prov-line', text: PROVISIONAL_LINE }),
     ] : [h('p', { class: 'eyebrow', text: 'No months in range' })];
     heroCard.replaceChildren(...hero.filter(Boolean));
     radiantCard.replaceChildren(bigHost, h('div', { class: 'radiant-copy' },

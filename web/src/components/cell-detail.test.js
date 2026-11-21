@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NOT_AVAILABLE, NO_MEDIAN, PARTIAL_NOTE, barStripModel, cellCaveats, detailModel, estimationText, panelEyebrow, medianLead, noDataNote, provenanceText, satellitesInOrbit, scrollForSheet, valueLabel, valueLabelY } from './cell-detail.js';
 import { caveatsFor } from '../../../core/caveats.js';
+import { PROV_BRACKET, barBracket, yearRangeParts } from './cell-detail.js';
 
 const obs = { year: 2012, month: 9, value: 1204, status: 'observed', estimated: false };
 const sept = (year, value, o = {}) => ({ year, month: 9, value, status: 'harmonized', estimated: true, ...o });
@@ -28,16 +29,16 @@ test('comparison uses core median and names the years behind it', () => {
   assert.equal(m.compare.lead, 'vs the median of the 2 earlier Septembers (2010–2011)');
   assert.equal(m.compare.median, '2,000');
   assert.equal(m.compare.dir, 'above');
-  assert.equal(m.rank, 'Busiest of 3 Septembers. Next: 2011 with 3,000.');
+  assert.equal(m.rank, 'Busiest of 2 earlier Septembers, 2010–2011. Next: 2011 with 3,000.');
   assert.equal(m.stripTitle, 'Every September, 2010–2012');
-  assert.match(m.stripLabel, /2012: 12,122\. Median of earlier years 2,000\. Busiest of 3 Septembers\./);
+  assert.match(m.stripLabel, /2012: 12,122\. Median of earlier years 2,000\. Busiest of 2 earlier Septembers, 2010–2011\./);
 });
 
 test('estimated cell names the factor core applied, where it was fit and its confidence (V1 fix F4 wording)', () => {
   const R = { value: 2.5, perMonth: Array.from({ length: 12 }, () => ({ value: 2 })), level: 'aoi', usable: true };
   const est = sept(2005, 10, { source: { id: 'modis', factor: { name: 'R', value: 2.0 } } });
-  assert.equal(estimationText(est, { R }), 'Estimated: MODIS × R, R = 2.00 for September.');
-  assert.equal(detailModel(est, { aoiCells: 10, ratios: { R } }).estimation, 'Estimated: MODIS × R, R = 2.00 for September.');
+  assert.equal(estimationText(est, { R }), 'Estimated: MODIS × R, R = 2.00 for September. Upper estimate in big-fire months.');
+  assert.equal(detailModel(est, { aoiCells: 10, ratios: { R } }).estimation, 'Estimated: MODIS × R, R = 2.00 for September. Upper estimate in big-fire months.');
   const borrowed = estimationText(est, { R: { value: 2, level: 'ring', usable: false } });
   assert.match(borrowed, /R comes from the tiles around this area and the ring beyond/);
   assert.match(borrowed, /low confidence/);
@@ -178,3 +179,31 @@ test('bar strip carries each year\'s rank so the anomaly panel can color it', ()
   assert.deepEqual(s.bars.map((b) => b.rank), [0.2, null]);
   assert.equal(detailModel(list[1], { aoiCells: 100, layer: 'anomaly', cells: list }).layer, 'anomaly');
 });
+
+test('a provisional month: gate sentence, rank and comparison end with " · provisional", the strip brackets its bar (gate V8)', () => {
+  const cells = [sept(2024, 900), sept(2025, 1200), sept(2026, 35, { median: 1080, medianYears: [2024, 2025], provisional: true, estimated: false })];
+  const m = detailModel(cells[2], { aoiCells: 10, cells });
+  assert.equal(m.provisional, 'Provisional (NRT): will be replaced by standard processing; counts may change');
+  assert.match(m.compare.lead, / · provisional$/);
+  assert.equal(m.compare.short, '97% below');
+  assert.match(m.rank, /^Lowest of 2 earlier Septembers, 2024–2025 · provisional\./);
+  assert.equal(m.stripKey, 'Bracket: provisional (NRT)');
+  const bar = m.strip.bars.find((b) => b.provisional);
+  assert.equal(bar.year, 2026);
+  assert.ok(m.strip.value.y < bar.y - PROV_BRACKET.lift, 'the value clears the bracket');
+  const d = barBracket({ x: 10, w: 8, y: 50 });
+  assert.equal(d, `M10 ${50 - PROV_BRACKET.lift + PROV_BRACKET.tick}V${50 - PROV_BRACKET.lift}H18V${50 - PROV_BRACKET.lift + PROV_BRACKET.tick}`);
+  const plain = detailModel(sept(2026, 35, { estimated: false }), { aoiCells: 10 });
+  assert.equal(plain.provisional, null);
+  assert.equal(plain.stripKey, null);
+});
+
+test('the year range of the comparison lead is one unbreakable piece', () => {
+  assert.deepEqual(yearRangeParts('vs the median of the 24 earlier Octobers (2002–2025) · provisional'), [
+    { text: 'vs the median of the 24 earlier Octobers ', nowrap: false },
+    { text: '(2002–2025)', nowrap: true },
+    { text: ' · provisional', nowrap: false },
+  ]);
+  assert.deepEqual(yearRangeParts('vs the median of earlier Octobers'), [{ text: 'vs the median of earlier Octobers', nowrap: false }]);
+});
+

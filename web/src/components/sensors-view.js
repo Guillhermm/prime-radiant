@@ -1,5 +1,8 @@
 import { abbreviateCount, formatCount, MONTH_ABBR, MONTH_NAMES } from '../format.js';
-import { sensorPoints, sensorsSummary } from '../sensors-model.js';
+import { sensorPoints, sensorsSummary, monthAt, BAND_LABEL, BIG_FIRE_CAVEAT } from '../sensors-model.js';
+import { icon } from './icons.js';
+import * as scatter from './sensors-scatter.js';
+import { provisionalCell, PROVISIONAL_CAPTION } from './calendar-grid.js';
 import { mount as mountTable, tableModel } from './data-table.js';
 import { h } from './h.js';
 import { svgEl } from './icons.js';
@@ -113,34 +116,85 @@ export const axisScale = (v) => {
  * the hollow points only when a year in `points` is partial.
  */
 export const sensorsFoot = (summary, points = []) => {
-  const dotted = summary.months.some((m) => m.estimated) ? ', dotted where estimated' : '';
-  const shade = summary.fit ? 'Shaded: months used for R. ' : '';
-  const hollow = points.some((p) => p.partial.length) ? ' Hollow: partial years, off the lines.' : '';
-  const parts = [`${shade}Dashed: S-NPP. Dotted: NOAA-20. Band: harmonized${dotted}.${hollow}`];
-  if (!summary.overlap.from) parts.unshift('No month in this range where MODIS and S-NPP both flew.');
-  return parts.join(' ');
+  const partial = points.filter((p) => p.partial.length).map(partialEntry);
+  const parts = [
+    summary.overlap.from ? null : 'No month in this range where MODIS and S-NPP both flew.',
+    summary.fit ? 'Shaded: months used for R.' : null,
+    points.some((p) => p.band) ? `Band: ${BAND_LABEL}, on estimated months.` : null,
+    summary.months.some((m) => m.estimated) ? 'Thick dotted: estimated (MODIS × R).' : null,
+    'Dashed: S-NPP. Thin dotted: NOAA-20.',
+    partial.length ? `Hollow: partial years (${partial.join('; ')}).` : null,
+  ];
+  return parts.filter(Boolean).join(' ');
+};
+
+const MONTH_SPAN = (ms) => (ms.length === 1 ? MONTH_ABBR[ms[0] - 1] : `${MONTH_ABBR[Math.min(...ms) - 1]}–${MONTH_ABBR[Math.max(...ms) - 1]}`);
+
+/** "2002 Jul–Dec", "2026 Jan–Oct, Aug–Oct provisional": a partial year in the caption list. */
+export const partialEntry = (p) => `${p.key} ${p.span}${p.provisionalMonths?.length ? `, ${MONTH_SPAN(p.provisionalMonths)} provisional` : ''}`;
+
+const isProv = (p) => Boolean(p.harmonizedProvisional || p.provisional?.modis || p.provisional?.viirs || p.provisional?.noaa20);
+
+/**
+ * The chart's points with the middle-half band and the provisional months of each year. A month
+ * takes the band sensors-model gave it; a year sums its months' bounds (the bounds are the month
+ * value times fixed factors, so the sum is the same scaling), and only when every harmonized
+ * month of the year has a band and the year is whole. Nothing here is a new statistic.
+ */
+export const withBands = (points, months, start, step) => {
+  const byKey = new Map(months.map((m, i) => [monthAt(start, i), m]));
+  if (step === 'month') return points.map((p) => ({ ...p, band: byKey.get(p.key)?.band ?? null }));
+  return points.map((p) => {
+    const own = [...byKey].filter(([k]) => k.startsWith(`${p.key}-`)).map(([k, m]) => ({ k, m }));
+    const harm = own.filter(({ m }) => num(m.value));
+    const banded = harm.every(({ m }) => m.band) && harm.length > 0 && !p.partial.includes('harmonized');
+    const band = banded ? { low: harm.reduce((t, { m }) => t + m.band.low, 0), high: harm.reduce((t, { m }) => t + m.band.high, 0) } : null;
+    const provisionalMonths = own.filter(({ m }) => m.provisional || Object.values(m.provisionalSensors ?? {}).some(Boolean)).map(({ k }) => Number(k.slice(5, 7)));
+    return { ...p, band, provisionalMonths };
+  });
 };
 
 // Direct labels sit at least this far apart (SVG units are CSS pixels here, see sensorsWidth).
 export const LABEL_GAP = 16;
 
 /** Chart geometry in SVG user units: series paths, overlap shading, satellites, ticks, labels. */
+// Rough width of the bold 0.8125rem label face per character, for the right gutter.
+const LABEL_CHAR = 7.6;
+// A label pushed more than 0.5rem from its line end gets a leader line.
+export const LEADER_AFTER = 8;
+
 export const chartModel = (points, { width = 960, step = 'year', visible = SERIES.map((s) => s.id), fit = null, satellites = [], synthetic = false } = {}) => {
   const compact = width < COMPACT_BELOW;
   const height = 300;
   const left = compact ? 44 : 60;
-  const right = compact ? 12 : 152;
   const top = 24;
   const plotH = height - top - 28;
   const sats = satellites.map((s) => ({ ...s, sensor: s.family }));
   const rowH = 15;
   const timelineTop = top + plotH + 32;
-  const innerW = width - left - right;
   const t0 = keyIdx(points[0].key);
   const t1 = keyIdx(points.at(-1).key);
   const x = (t) => left + (t1 === t0 ? innerW / 2 : ((Math.min(Math.max(t, t0), t1) - t0) / (t1 - t0)) * innerW);
-  const { max, step: tickStep } = axisScale(Math.max(0, ...points.flatMap((p) => visible.map((id) => (num(p[id]) ? p[id] : 0)))));
+  const bandOn = visible.includes('harmonized');
+  const { max, step: tickStep } = axisScale(Math.max(0, ...points.flatMap((p) => visible.map((id) => (num(p[id]) ? p[id] : 0))), ...(bandOn ? points.map((p) => p.band?.high ?? 0) : [])));
   const y = (v) => top + plotH - (v / max) * plotH;
+  // A partial year's sum is not comparable with a full one: it stays off the line, drawn hollow.
+  const whole = (id) => (i) => !points[i].partial?.includes(id);
+  // Each label sits at its line's end, the last whole point. Series that end on the same value
+  // share one label ("MODIS = harmonized"), so two never stack on one line.
+  const ends = [];
+  for (const s of SERIES.filter((x) => visible.includes(x.id))) {
+    const i = points.findLastIndex((p, k) => num(p[s.id]) && whole(s.id)(k));
+    if (i < 0) continue;
+    const v = points[i][s.id];
+    const same = ends.find((e) => e.value === v);
+    // Sensor names keep their case ("MODIS = NOAA-20"); only the series word is lowercased.
+    if (same) same.text += ` = ${s.id === 'harmonized' ? s.label.toLowerCase() : s.label}`;
+    else ends.push({ id: s.id, text: s.label, value: v, y: y(v) + 4 });
+  }
+  // The right gutter is as wide as the longest label plus 0.5rem, after a 0.625rem lead.
+  const right = compact ? 12 : Math.ceil(10 + Math.max(0, ...ends.map((e) => e.text.length)) * LABEL_CHAR + 8);
+  const innerW = width - left - right;
   const xs = points.map((p) => x(keyIdx(p.key)));
   const path = (id, keep = () => true) => {
     let d = '';
@@ -152,25 +206,59 @@ export const chartModel = (points, { width = 960, step = 'year', visible = SERIE
     });
     return d.trim();
   };
-  // A partial year's sum is not comparable with a full one: it stays off the line, drawn hollow.
-  const whole = (id) => (i) => !points[i].partial?.includes(id);
   const lines = Object.fromEntries(SERIES.map((s) => [s.id, visible.includes(s.id) ? path(s.id, whole(s.id)) : '']));
+  // The harmonized line is solid where observed; the estimated stretch is the dotted line alone.
+  if (lines.harmonized) lines.harmonized = path('harmonized', (i) => whole('harmonized')(i) && !points[i].estimated);
   const hollow = SERIES.filter((s) => visible.includes(s.id)).flatMap((s) => points
     .map((p, i) => (p.partial?.includes(s.id) && num(p[s.id]) ? { id: s.id, i, x: xs[i], y: y(p[s.id]) } : null)).filter(Boolean));
-  // One label per partial year, above its highest hollow point: "2002, Jul–Dec".
-  const spans = [...new Set(hollow.map((p) => p.i))].map((i) => {
-    const top = Math.min(...hollow.filter((p) => p.i === i).map((p) => p.y));
-    const edge = xs[i] < left + 40 ? 'start' : xs[i] > left + innerW - 40 ? 'end' : 'middle';
-    return { text: `${points[i].key}, ${points[i].span}`, x: xs[i], y: Math.max(top - 8, 12), anchor: edge };
-  });
-  // The dotted center line marks estimated stretches; each run reaches one point further so it meets the observed line.
-  const estimated = lines.harmonized ? path('harmonized', (i) => whole('harmonized')(i) && (points[i].estimated || Boolean(points[i - 1]?.estimated))) : '';
+  // The middle-half band: one filled shape per run of consecutive banded points.
+  const bands = [];
+  if (bandOn) {
+    let run = [];
+    const flush = () => {
+      if (run.length) {
+        const up = run.map((i) => `${xs[i].toFixed(1)} ${y(points[i].band.high).toFixed(1)}`);
+        const down = [...run].reverse().map((i) => `${xs[i].toFixed(1)} ${y(points[i].band.low).toFixed(1)}`);
+        bands.push(`M${[...up, ...down].join(' L')} Z`);
+      }
+      run = [];
+    };
+    points.forEach((p, i) => { if (p.band && whole('harmonized')(i)) run.push(i); else flush(); });
+    flush();
+  }
+  // Its words go inside the band at its tallest point, when the band is at least 1.25rem tall there.
+  // "Tall" means the whole width of the words: a one-month spike is not a stretch.
+  let bandLabel = null;
+  if (bands.length) {
+    const half = (BAND_LABEL.length * 6.4) / 2 + 4;
+    const heightAt = (j) => (points[j].band && whole('harmonized')(j) ? y(points[j].band.low) - y(points[j].band.high) : 0);
+    let best = null;
+    points.forEach((p, i) => {
+      if (!heightAt(i) || xs[i] - half < left || xs[i] + half > left + innerW) return;
+      const near = xs.map((xv, j) => j).filter((j) => Math.abs(xs[j] - xs[i]) <= half);
+      const lo = Math.max(...near.map((j) => (points[j].band ? y(points[j].band.high) : Infinity)));
+      const hi = Math.min(...near.map((j) => (points[j].band ? y(points[j].band.low) : -Infinity)));
+      const room = Math.min(...near.map(heightAt), hi - lo);
+      if (room >= 20 && (!best || room > best.room)) best = { i, room, y: (lo + hi) / 2 };
+    });
+    if (best) bandLabel = { text: BAND_LABEL, x: xs[best.i], y: best.y };
+  }
+  // The dotted line marks estimated stretches; each run reaches one point further so it meets the observed line.
+  const estimated = visible.includes('harmonized') ? path('harmonized', (i) => whole('harmonized')(i) && (points[i].estimated || Boolean(points[i - 1]?.estimated))) : '';
   const ticks = Array.from({ length: Math.round(max / tickStep) + 1 }, (_, k) => ({ y: y(k * tickStep), text: k ? abbreviateCount(k * tickStep) : '0' }));
+  // Provisional (NRT) months: a bracket in the top gutter over their union, by month only.
+  const prov = points.map((p, i) => (isProv(p) ? i : -1)).filter((i) => i >= 0);
+  const halfStep = points.length > 1 ? (xs[1] - xs[0]) / 2 : 0;
+  const bracket = step === 'month' && prov.length ? {
+    x1: Math.max(left, xs[prov[0]] - halfStep), x2: Math.min(left + innerW, xs[prov.at(-1)] + halfStep), y: top - 10, tick: 5, text: 'Provisional',
+  } : null;
   const y0 = Math.ceil(t0 / 12);
   const y1 = Math.floor(t1 / 12);
   const yearStep = Math.max(1, Math.ceil((y1 - y0) / (compact ? 3 : 6)));
   const xticks = [];
   for (let yr = y0; yr < y1; yr += yearStep) if ((y1 - yr) * 2 >= yearStep) xticks.push({ x: x(yr * 12), text: String(yr) });
+  // A first tick at the plot's left edge starts there, so it never stacks on the y axis "0".
+  if (xticks[0] && xticks[0].x - left < 24) xticks[0].anchor = 'start';
   // The last year ends the axis under the direct labels: right-aligned, it never runs into them.
   if (y1 * 12 >= t0) xticks.push({ x: x(y1 * 12), text: String(y1), anchor: 'end' });
   const f0 = fit ? idxOf(fit.from) : null;
@@ -181,25 +269,18 @@ export const chartModel = (points, { width = 960, step = 'year', visible = SERIE
     y: timelineTop + k * rowH, x1: x(idxOf(s.from)), x2: x(Math.min(t1, idxOf(s.to))),
   }));
   const last = points.length - 1;
-  // Each label sits at its line's end, the last whole point. Series that end on the same value
-  // share one label ("MODIS = harmonized"), so two never stack on one line.
-  const ends = [];
-  for (const s of SERIES.filter((x) => visible.includes(x.id))) {
-    const i = points.findLastIndex((p, k) => num(p[s.id]) && whole(s.id)(k));
-    if (i < 0) continue;
-    const v = points[i][s.id];
-    const same = ends.find((e) => e.value === v);
-    if (same) same.text += ` = ${s.label.toLowerCase()}`;
-    else ends.push({ id: s.id, text: s.label, value: v, y: y(v) + 4 });
-  }
   let spread = spreadLabels(ends, LABEL_GAP);
   // Keep the lowest label above the x axis text: shift the stack up, never closer together.
   const floor = top + plotH;
   const over = spread.length ? spread.at(-1).y - floor : 0;
   if (over > 0) spread = spread.map((l) => ({ ...l, y: l.y - over }));
-  const labels = compact ? [] : spread.map(({ value, ...l }) => ({ ...l, x: width - right + 10 }));
+  const labels = compact ? [] : spread.map(({ value, ...l }) => {
+    const lineY = y(value);
+    const moved = Math.abs(l.y - 4 - lineY) > LEADER_AFTER;
+    return { ...l, x: width - right + 10, leader: moved ? { x1: left + innerW + 1, y1: lineY, x2: width - right + 7, y2: l.y - 4 } : null };
+  });
   return {
-    width, height: timelineTop + timeline.length * rowH, left, right, top, innerW, bottom: top + plotH, compact, xs, ticks, xticks, lines, estimated, hollow, spans, overlap, timeline, labels,
+    width, height: timelineTop + timeline.length * rowH, left, right, top, innerW, bottom: top + plotH, compact, xs, ticks, xticks, lines, estimated, hollow, bands, bandLabel, bracket, overlap, timeline, labels,
     stamp: synthetic ? { text: 'SYNTHETIC DATA', x: compact ? left + 8 : width - right - 8, anchor: compact ? 'start' : 'end', y: top + 14 } : null,
     aria: `${synthetic ? 'Synthetic data. ' : ''}Fire-cell-days per ${step} by sensor, ${points[0].key.slice(0, 4)} to ${points[last].key.slice(0, 4)}. Arrow keys read each ${step}.`,
   };
@@ -207,25 +288,32 @@ export const chartModel = (points, { width = 960, step = 'year', visible = SERIE
 
 /** Tooltip lines for one point: the period, the harmonized value, then the two sensors. */
 export const pointLines = (p) => [
-  keyLabel(p.key),
-  num(p.harmonized) ? `Harmonized ${count(p.harmonized)}${p.estimated ? ', estimated' : ''}` : 'Harmonized: no value',
+  `${keyLabel(p.key)}${isProv(p) ? ', provisional' : ''}`,
+  num(p.harmonized) ? `Harmonized ${count(p.harmonized)}${p.estimated ? ', estimated' : ''}${p.band ? `; ${BAND_LABEL} ${count(p.band.low)}–${count(p.band.high)}` : ''}` : 'Harmonized: no value',
   [num(p.viirs) ? `S-NPP ${count(p.viirs)}` : 'S-NPP not operating', num(p.noaa20) ? `NOAA-20 ${count(p.noaa20)}` : 'NOAA-20 not operating', num(p.modis) ? `MODIS ${count(p.modis)}` : 'MODIS not operating'].join(' · '),
 ];
 
 const sourceText = (p) => {
   if (!num(p.harmonized)) return 'No value';
-  return `${p.sources.join(' and ')}${p.estimated ? ', estimated' : ''}`;
+  return `${p.sources.join(' and ')}${p.estimated ? ', estimated' : ''}${isProv(p) ? ', NRT' : ''}`;
 };
 
+const sup = (text, on) => (on ? provisionalCell(text) : text);
+
 export const sensorsTable = (points, { step, r, synthetic }) => tableModel({
-  caption: `Fire-cell-days per ${step}, by sensor.${num(r) ? ` R = ${formatRatio(r)}.` : ''}${synthetic ? ' Synthetic data, not real fire detections.' : ''}`,
+  caption: `Fire-cell-days per ${step}, by sensor.${num(r) ? ` R = ${formatRatio(r)}.` : ''}${points.some(isProv) ? ` ${PROVISIONAL_CAPTION}` : ''}${synthetic ? ' Synthetic data, not real fire detections.' : ''}`,
   corner: step === 'year' ? 'Year' : 'Month',
-  columns: ['MODIS', 'S-NPP', 'NOAA-20', 'Harmonized', 'Source'],
+  columns: ['MODIS', 'S-NPP', 'NOAA-20', 'Harmonized', 'Middle half', 'Source'],
   rows: [...points].reverse().map((p) => ({
     header: keyLabel(p.key),
-    cells: [...['modis', 'viirs', 'noaa20'].map((id) => (num(p[id]) ? count(p[id]) : 'Not operating')), num(p.harmonized) ? count(p.harmonized) : 'No value', sourceText(p)],
+    cells: [
+      ...['modis', 'viirs', 'noaa20'].map((id) => (num(p[id]) ? sup(count(p[id]), p.provisional?.[id]) : 'Not operating')),
+      num(p.harmonized) ? sup(count(p.harmonized), p.harmonizedProvisional) : 'No value',
+      p.band ? `${count(p.band.low)}–${count(p.band.high)}` : '',
+      sourceText(p),
+    ],
   })),
-  notes: ['Not operating: the sensor has no record then. 0 means it flew and detected nothing.'],
+  notes: ['Not operating: the sensor has no record then. 0 means it flew and detected nothing.', ...(points.some((p) => p.band) ? [`Middle half: the ${BAND_LABEL}, on estimated months only.`] : [])],
 });
 
 const tag = (text, cls = '') => h('span', { class: `tag ${cls}`.trim(), text });
@@ -233,11 +321,15 @@ const svgText = (t, attrs) => { const el = svgEl('text', attrs); el.textContent 
 
 const noteEl = (n) => n && h('p', { class: 'hint' }, n.text, n.lowConfidence ? ' ' : null, n.lowConfidence ? tag('Low confidence') : null);
 
-const answerCard = (a, { synthetic }) => h('section', { class: 'card answer-card sensors-answer', 'aria-label': 'Sensor ratios' },
+const bigFire = (onSee) => h('p', { class: 'big-fire' }, icon('warning', 'warn-icon'), h('span', { class: 'big-fire-text', text: BIG_FIRE_CAVEAT }),
+  onSee ? h('button', { type: 'button', class: 'link-btn', text: 'See the months', onclick: onSee }) : null);
+
+const answerCard = (a, { synthetic, onSee }) => h('section', { class: 'card answer-card sensors-answer', 'aria-label': 'Sensor ratios' },
   h('p', { class: 'eyebrow answer-eyebrow' }, h('span', { text: a.eyebrow }), synthetic ? tag('Synthetic', 'tag-synth') : null),
   a.big ? h('p', { class: 'answer-big' }, h('span', { class: 'answer-num', text: a.big }), h('span', { class: 'answer-unit', text: a.unit })) : null,
   h('p', { class: 'answer-lead', text: a.lead }),
   noteEl(a.note),
+  a.big ? bigFire(onSee) : null,
   a.k ? h('p', { class: 'answer-ratio', text: a.k.text }) : null,
   a.k ? noteEl(a.k.note) : null);
 
@@ -247,6 +339,21 @@ const stepsCard = (steps) => h('section', { class: 'card sensors-steps', 'aria-l
     h('strong', {}, s.id === 'scale' ? null : h('span', { class: `dot dot-${s.id}`, 'aria-hidden': 'true' }), s.title),
     h('span', { text: s.text }),
     s.value ? h('span', { class: 'step-val', text: s.value }) : null))));
+
+export const WHY_REASON = "Large fires span many pixels hot enough for MODIS, and a cell-day counts once, so VIIRS's small-fire advantage shrinks.";
+export const WHY_SOURCES = [
+  { text: 'Schroeder et al. 2014', href: 'https://doi.org/10.1016/j.rse.2013.12.008' },
+  { text: 'Fu et al. 2020', href: 'https://doi.org/10.3390/rs12182870' },
+  { text: 'FIRMS FAQ', href: 'https://www.earthdata.nasa.gov/data/tools/firms/faq' },
+];
+
+/** "Why the counts differ": overpass times and pixel sizes, then the big-fire caveat and its sources. */
+export const whyCard = (overpass) => h('section', { class: 'card why-card', 'aria-labelledby': 'why-title' },
+  h('h2', { id: 'why-title', text: 'Why the counts differ' }),
+  h('p', { class: 'why-text', text: overpass }),
+  bigFire(null),
+  h('p', { class: 'why-reason', text: WHY_REASON }),
+  h('p', { class: 'why-sources' }, 'Sources: ', ...WHY_SOURCES.flatMap((s, i) => [i ? ', ' : null, h('a', { href: s.href, rel: 'noopener noreferrer', target: '_blank', text: s.text })]).filter(Boolean), '.'));
 
 /**
  * mount(container, {sensors, harmonized, manifest, synthetic}); update(next)
@@ -284,7 +391,16 @@ export const mount = (container, deps) => {
   const chartCard = h('section', { class: 'card sensors-card', 'aria-labelledby': 'sensors-chart-title' },
     h('div', { class: 'sensors-head' }, title, stepSeg.el, chipRow, viewSeg.el),
     h('div', { class: 'sensors-chart-box' }, chartHost, tip), tableHost, live, foot);
-  container.replaceChildren(h('div', { class: 'sensors-view' }, top, chartCard));
+  const scatterHost = h('div', { class: 'scatter-host' });
+  const whyHost = h('div', { class: 'why-host' });
+  container.replaceChildren(h('div', { class: 'sensors-view' }, top, chartCard, h('div', { class: 'sensors-pair' }, scatterHost, whyHost)));
+  let scatterCtl = null;
+  const seeMonths = () => {
+    const card = scatterCtl?.el();
+    if (!card) return;
+    card.scrollIntoView({ block: 'start', behavior: globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+    card.focus({ preventScroll: true });
+  };
 
   let model = null;
   let points = [];
@@ -309,8 +425,11 @@ export const mount = (container, deps) => {
   paint = () => {
     const summary = sensorsSummary(d.sensors, d.harmonized, d.manifest);
     const cov = d.manifest?.coverage?.viirs;
-    top.replaceChildren(answerCard(answerModel(summary), d), stepsCard(stepsModel(summary, { viirsFrom: cov?.[0] ?? '2012-01', viirsTo: cov?.[1] ?? null })));
-    points = sensorPoints(d.sensors, summary.months, step);
+    top.replaceChildren(answerCard(answerModel(summary), { ...d, onSee: seeMonths }), stepsCard(stepsModel(summary, { viirsFrom: cov?.[0] ?? '2012-01', viirsTo: cov?.[1] ?? null })));
+    points = withBands(sensorPoints(d.sensors, summary.months, step), summary.months, d.sensors.modis.start, step);
+    if (scatterCtl) scatterCtl.update({ summary, sensors: d.sensors });
+    else scatterCtl = scatter.mount(scatterHost, { summary, sensors: d.sensors });
+    if (!whyHost.firstChild) whyHost.replaceChildren(whyCard(summary.overpass));
     // On phone the month view is a table: 300 points do not fit 300 units.
     const asTable = tableOn || (width < COMPACT_BELOW && step === 'month');
     viewSeg.set(asTable ? 'table' : 'chart');
@@ -325,16 +444,33 @@ export const mount = (container, deps) => {
     const m = model;
     const svg = svgEl('svg', { class: 'sensors-chart', viewBox: `0 0 ${m.width} ${m.height}`, tabindex: '0', role: 'img', 'aria-label': m.aria, 'aria-describedby': 'sensors-readout' });
     if (m.overlap) svg.append(svgEl('rect', { class: 'sensors-overlap', x: m.overlap.x, y: m.top, width: m.overlap.w, height: m.bottom - m.top }), svgText(m.overlap.label, { class: 'sensors-overlap-label', x: m.overlap.x + 6, y: m.top + 14 }));
-    m.ticks.forEach((t) => svg.append(svgEl('line', { class: 'sensors-grid', x1: m.left, x2: m.left + m.innerW, y1: t.y, y2: t.y }), svgText(t.text, { class: 'sensors-tick', x: m.left - 6, y: t.y + 4, 'text-anchor': 'end' })));
+    m.ticks.forEach((t) => svg.append(svgEl('line', { class: 'sensors-grid', x1: m.left, x2: m.left + m.innerW, y1: t.y, y2: t.y }), svgText(t.text, { class: 'sensors-tick', x: m.left - 8, y: t.y, 'text-anchor': 'end', 'dominant-baseline': 'central' })));
+    if (m.bracket) {
+      const b = m.bracket;
+      const half = b.text.length * 3.4 + 4;
+      const mid = (b.x1 + b.x2) / 2;
+      svg.append(svgEl('path', { class: 'sensors-prov', d: `M${b.x1.toFixed(1)} ${b.y + b.tick}V${b.y}H${b.x2.toFixed(1)}V${b.y + b.tick}` }));
+      // A run narrower than its word keeps the whole bracket and puts the word above its right end.
+      if (b.x2 - b.x1 >= 2 * half + 12) {
+        svg.append(svgEl('rect', { class: 'sensors-prov-gap', x: (mid - half).toFixed(1), y: b.y - 6, width: (2 * half).toFixed(1), height: 12 }),
+          svgText(b.text, { class: 'sensors-prov-label', x: mid.toFixed(1), y: b.y, 'text-anchor': 'middle', 'dominant-baseline': 'central' }));
+      } else {
+        svg.append(svgText(b.text, { class: 'sensors-prov-label', x: b.x2.toFixed(1), y: b.y - 7, 'text-anchor': 'end', 'dominant-baseline': 'central' }));
+      }
+    }
     m.xticks.forEach((t) => svg.append(svgText(t.text, { class: 'sensors-tick', x: t.x, y: m.bottom + 16, 'text-anchor': t.anchor ?? 'middle' })));
+    m.bands.forEach((b) => svg.append(svgEl('path', { class: 'sensors-band', d: b })));
+    if (m.bandLabel) svg.append(svgText(m.bandLabel.text, { class: 'sensors-band-label', x: m.bandLabel.x, y: m.bandLabel.y, 'text-anchor': 'middle', 'dominant-baseline': 'central' }));
     if (m.lines.harmonized) svg.append(svgEl('path', { class: 'sensors-line line-harmonized', d: m.lines.harmonized }));
     if (m.estimated) svg.append(svgEl('path', { class: 'sensors-line line-estimated', d: m.estimated }));
     if (m.lines.modis) svg.append(svgEl('path', { class: 'sensors-line line-modis', d: m.lines.modis }));
     if (m.lines.viirs) svg.append(svgEl('path', { class: 'sensors-line line-viirs', d: m.lines.viirs }));
     if (m.lines.noaa20) svg.append(svgEl('path', { class: 'sensors-line line-noaa20', d: m.lines.noaa20 }));
     m.hollow.forEach((p) => svg.append(svgEl('circle', { class: `sensors-hollow hollow-${p.id}`, cx: p.x, cy: p.y, r: 3.5 })));
-    m.spans.forEach((t) => svg.append(svgText(t.text, { class: 'sensors-span', x: t.x, y: t.y, 'text-anchor': t.anchor })));
-    m.labels.forEach((l) => svg.append(svgText(l.text, { class: `sensors-label label-${l.id}`, x: l.x, y: l.y })));
+    m.labels.forEach((l) => {
+      if (l.leader) svg.append(svgEl('line', { class: 'sensors-leader', ...l.leader }));
+      svg.append(svgText(l.text, { class: `sensors-label label-${l.id}`, x: l.x, y: l.y }));
+    });
     if (m.stamp) svg.append(svgText(m.stamp.text, { class: 'sensors-stamp', x: m.stamp.x, y: m.stamp.y, 'text-anchor': m.stamp.anchor }));
     m.timeline.forEach((s) => svg.append(
       svgText(s.name, { class: 'sensors-sat', x: m.left - 6, y: s.y + 4, 'text-anchor': 'end' }),

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NODATA } from '../bins.js';
 import { calendarTableModel, cellLabel, cellModel, estimatedRuns, gridModel, initialPosition, keyIntent, medianRowModel, nextPosition, shortCount } from './calendar-grid.js';
+import { medianPool, PROVISIONAL_ARIA, PROVISIONAL_CAPTION, provisionalRun, provisionalSpan, readoutText } from './calendar-grid.js';
 
 const c = (year, month, value, o = {}) => ({ year, month, value, status: value === null ? 'no-data' : 'observed', estimated: false, ...o });
 
@@ -148,4 +149,31 @@ test('the bracket text names the sources of the rows it spans', () => {
   const label = (cells) => estimatedRuns(gridModel(cells, { aoiCells: 100 }))[0].label;
   assert.equal(label(years.map((y) => est(y, 'noaa20'))), 'Estimated (NOAA-20 × K)');
   assert.equal(label([...years.slice(0, 5).map((y) => est(y, 'modis')), est(2008, 'noaa20')]), 'Estimated (MODIS × R, NOAA-20 × K)');
+});
+
+test('provisional (NRT) months: label, readout, bracket run over the newest row, table P and caption (gate V8)', () => {
+  const nrt = { provisional: true };
+  const cells = [c(2025, 12, 5), c(2026, 1, 3), c(2026, 8, 84, nrt), c(2026, 9, 64, nrt), c(2026, 10, 35, nrt)];
+  const label = cellLabel(cells[4], 100);
+  assert.ok(label.endsWith(`, ${PROVISIONAL_ARIA}`));
+  assert.equal(readoutText(label, true), `${label.replace(`, ${PROVISIONAL_ARIA}`, '')} · Provisional (NRT)`);
+  assert.equal(readoutText('x', false), 'x');
+  assert.deepEqual(provisionalRun(gridModel(cells, { aoiCells: 100 })), { from: 7, to: 9, short: false });
+  assert.deepEqual(provisionalRun(gridModel(cells.slice(0, 4), { aoiCells: 100 })), { from: 7, to: 8, short: true }, 'under 3 cells the phone word is NRT');
+  assert.equal(provisionalRun(gridModel(cells.slice(0, 2), { aoiCells: 100 })), null);
+  assert.equal(provisionalSpan(cells), 'Aug–Oct 2026');
+  assert.equal(provisionalSpan([c(2025, 12, 1, nrt), c(2026, 1, 1, nrt)]), 'Dec 2025–Jan 2026');
+  assert.equal(provisionalSpan([c(2026, 10, 1, nrt)]), 'Oct 2026');
+  assert.equal(provisionalSpan(cells.slice(0, 2)), null);
+  const t = calendarTableModel(cells);
+  assert.ok(t.caption.endsWith(PROVISIONAL_CAPTION));
+  assert.deepEqual(t.rows[0].cells[9], { text: '35', sup: { text: 'P', title: 'Provisional (NRT)' } });
+  assert.equal(t.rows[0].cells[0], '3');
+  assert.equal(calendarTableModel(cells.slice(0, 2)).caption, 'Fire-cell-days per month, by year');
+});
+
+test('the median row names its years: the widest span core used across the months', () => {
+  assert.equal(medianPool([{ month: 1, median: 3, from: 2003, to: 2025 }, { month: 2, median: 4, from: 2002, to: 2025 }, { month: 3, median: null, from: null, to: null }]), '2002–2025');
+  assert.equal(medianPool([{ month: 1, median: null, from: null, to: null }]), null);
+  assert.equal(medianPool([]), null);
 });

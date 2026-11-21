@@ -137,6 +137,9 @@ const mountCalendarCard = (el, ctx) => {
 
   const layerOf = (s) => (choices.length && s.layer === 'anomaly' ? 'anomaly' : 'counts');
   const lg = legend.mount(foot, { layer: layerOf(store.get()) });
+  const keyProvisional = ({ result }) => { if (result) lg.update({ provisional: result.provisional }); };
+  data.subscribe(keyProvisional);
+  keyProvisional(data.get());
   const show = (s) => {
     const l = layerOf(s);
     countsEl.hidden = l === 'anomaly';
@@ -153,7 +156,7 @@ export const MOUNTS = {
   calendar: mountCalendarCard,
   verdict: (el, ctx) => {
     ctx.verdict = mountResults(ctx.data, (r) => ({
-      cells: r.cells, kpis: r.kpis, typical: r.typical, aoiCells: r.aoiCells,
+      cells: r.cells, allCells: r.allCells, kpis: r.kpis, typical: r.typical, aoiCells: r.aoiCells,
       onSelect: (c) => ctx.onSelect(c), onHover: (c) => ctx.grids[0]?.()?.link(c && { year: c.year, month: c.month }),
     }), verdictRow, el);
   },
@@ -186,7 +189,7 @@ export const MOUNTS = {
       h('section', { class: 'card cal-card anomaly-card', 'aria-label': 'How unusual was each month' },
         head, synthetic ? h('span', { class: 'chart-stamp-html', 'aria-hidden': 'true', text: 'SYNTHETIC DATA' }) : null, grid, tableHost, key), caveats));
     mountResults(data, (r) => anomalyDeps(r, { onSelect, onClose }), anomalyLayer, grid);
-    legend.mount(key, { layer: 'anomaly', marksOnly: true });
+    const keyLegend = legend.mount(key, { layer: 'anomaly', marksOnly: true });
     let rad = null;
     let shown = null;
     data.subscribe(({ result: r }) => {
@@ -200,17 +203,22 @@ export const MOUNTS = {
         answerText.replaceChildren(h('p', { class: 'eyebrow answer-eyebrow' }, h('span', { text: 'Latest month' }), tags),
           h('p', { class: 'answer-lead', text: 'No month in this range has enough earlier years to rank it.' }));
       } else {
-        answerText.replaceChildren(h('p', { class: 'eyebrow answer-eyebrow' }, h('span', { text: 'Latest month' }), tags),
-          h('p', { class: 'answer-big live-headline', text: a.headline }),
+        // A record headline drops the month and year, so the eyebrow carries them.
+        const eyebrow = a.headline.startsWith(a.when) ? 'Latest month' : `Latest month · ${a.when}`;
+        answerText.replaceChildren(h('p', { class: 'eyebrow answer-eyebrow' }, h('span', { text: eyebrow }), tags),
+          h('p', { class: 'answer-big live-headline' }, a.headline, a.provisional ? h('span', { class: 'tag tag-fire', text: calendarGrid.PROVISIONAL_TAG }) : null),
           h('p', { class: 'answer-lead', text: a.sentence }),
-          h('p', { class: 'hint', text: a.flaggedText }));
+          h('p', { class: 'hint', text: a.flaggedText }),
+          a.provisional ? h('p', { class: 'prov-line', text: calendarGrid.PROVISIONAL_LINE }) : null);
       }
       // A period opens its first month the way a grid cell does, with that month's rank and flag.
       const pick = ({ year, month }) => {
         const c = cells.find((x) => x.year === year && x.month === month);
         if (c) onSelect(c, { layer: 'anomaly' });
       };
-      summary.replaceChildren(anomalySummary.periodsCard(anomalySummary.periodsInRange(r.anomaly, r.from, r.to), { onSelect: pick }),
+      keyLegend.update({ provisional: r.provisional });
+      const provMonths = r.cells.filter((c) => c.provisional).map((c) => `${c.year}-${String(c.month).padStart(2, '0')}`);
+      summary.replaceChildren(anomalySummary.periodsCard(anomalySummary.periodsInRange(r.anomaly, r.from, r.to), { onSelect: pick, provisional: provMonths }),
         anomalySummary.yearRankCard(anomalySummary.yearRankModel(r.yearRank, { from: r.from, to: r.to })));
       const notes = anomalySummary.anomalyCaveats(r.caveats);
       caveats.hidden = !notes.length;
@@ -467,7 +475,7 @@ export const start = async (root = document.getElementById('app')) => {
     context: () => {
       const r = data.get().result;
       // Ranks ride along so the anomaly panel can color its bar strip; the counts panel ignores them.
-      return r ? { cells: anomalyCells(r), manifest: r.manifest, caveats: r.caveats, ratios: { R: r.harmonized.R, K: r.harmonized.K } } : {};
+      return r ? { cells: anomalyCells(r), allCells: r.allCells, manifest: r.manifest, caveats: r.caveats, ratios: { R: r.harmonized.R, K: r.harmonized.K } } : {};
     },
     onClose: () => { allGrids().forEach((g) => g.select?.(null)); ctx.verdict?.()?.select(null); },
     onStep: (key) => (store.get().layer === 'anomaly' ? ctx.grids[1]?.() : grid())?.step?.(key),

@@ -543,7 +543,7 @@ test('example, apply, docked panel follows arrow keys, Method drawer and CSV exp
     const result = buildResult({ bbox: state.bbox, from: state.from, to: state.to, manifest: m, tiles, domain });
     const expected = csvExport('calendar', { series: result.series, cells: result.cells, meta: csvMeta(result, { aoi: 'Fixture area (tile x17y13)' }) }).text;
     assert.equal(actual, expected);
-    assert.match(actual, /\r\n2023,6,10,partial,false,\r\n$/);
+    assert.match(actual, /\r\n2023,6,10,partial,false,,SP\r\n$/);
 
     // Menu keys: Down and End reach the image item, Escape closes and returns focus to Export.
     await settle(page);
@@ -811,7 +811,7 @@ test('synthetic data turns on every tab; Sensors shows R, the steps, a keyboard 
     assert.match(await page.evaluate(`document.querySelector('.context .eyebrow').textContent`), /^Sensors · two records, one series · Synthetic data$/);
     const answer = await page.evaluate(`document.querySelector('.sensors-answer').textContent`);
     assert.match(answer, /R fitted on 2012-02 to 2019-12/, 'the months R used, not core\'s nominal window');
-    assert.match(await page.evaluate(`document.querySelector('.sensors-foot').textContent`), /Hollow: partial years, off the lines\./);
+    assert.match(await page.evaluate(`document.querySelector('.sensors-foot').textContent`), /Hollow: partial years \(2000 [A-Z][a-z]{2}–Dec/, 'partial years are listed in the caption, not on the plot');
     assert.equal(await page.evaluate(`document.querySelectorAll('.sensors-hollow').length > 0`), true);
     assert.match(answer, /Synthetic/);
     assert.match(answer, /\d\.\d\d×VIIRS ÷ MODIS/);
@@ -837,16 +837,30 @@ test('synthetic data turns on every tab; Sensors shows R, the steps, a keyboard 
     await settle(page);
     await page.click('.sensors-card .seg[aria-label="Display"] [data-id="table"]');
     await page.until(`document.querySelector('.sensors-table .data-table')?.offsetParent !== null`, 'table shown');
-    assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.sensors-table thead th')].map((t) => t.textContent)`), ['Year', 'MODIS', 'S-NPP', 'NOAA-20', 'Harmonized', 'Source']);
+    assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.sensors-table thead th')].map((t) => t.textContent)`), ['Year', 'MODIS', 'S-NPP', 'NOAA-20', 'Harmonized', 'Middle half', 'Source']);
     assert.match(await page.evaluate(`document.querySelector('.sensors-table caption').textContent`), /Synthetic data/);
+    // Gate V8, C3: the big-fire caveat links to the log-log scatter, one tab stop stepped by MODIS count.
+    await page.evaluate(`document.querySelector('.sensors-answer .link-btn').click()`);
+    await page.until(`document.activeElement?.id === 'sensors-scatter'`, 'See the months moves to the scatter card');
+    assert.match(await page.evaluate(`document.querySelector('.scatter').getAttribute('aria-label')`), /^Scatter of \d+ months, MODIS against S-NPP on log scales, with the R line\.$/);
+    assert.equal(await page.evaluate(`document.querySelectorAll('.scatter-r, .scatter-one').length`), 2, 'the R line and the 1:1 line');
+    await page.evaluate(`document.querySelector('.scatter').focus()`);
+    await page.press('Home');
+    const first = await page.evaluate(`document.querySelector('.scatter-readout').textContent`);
+    await page.press('End');
+    const last = await page.evaluate(`document.querySelector('.scatter-readout').textContent`);
+    const modisOf = (t) => Number(/MODIS ([\d,]+)/.exec(t)[1].replaceAll(',', ''));
+    assert.ok(modisOf(first) <= modisOf(last), `Home is the smallest MODIS month (${first} / ${last})`);
+    assert.match(last, /^[A-Z][a-z]+ \d{4}: MODIS [\d,]+, S-NPP [\d,]+, ratio \d\.\d\d$/);
+    assert.match(await page.evaluate(`document.querySelector('.why-card').textContent`), /Terra passes about 10:30.*Upper estimate in big-fire months.*Schroeder et al\. 2014/);
     await exportAs(page, 'csv');
     for (let i = 0; i < 50 && !(await readdir(dir)).some((f) => f.endsWith('.csv')); i++) await wait(100);
     const [file] = (await readdir(dir)).filter((f) => f.endsWith('.csv'));
     assert.match(file, /^prime-radiant-sensors-/);
     const lines = (await readFile(join(dir, file), 'utf8')).split('\r\n');
     assert.match(lines[0], /^# SYNTHETIC DEMO DATA/);
-    assert.ok(lines.includes('year,month,sensor,value'));
-    assert.ok(lines.some((l) => /^2019,9,noaa20,\d+$/.test(l)), 'NOAA-20 is in the export');
+    assert.ok(lines.includes('year,month,sensor,value,product'));
+    assert.ok(lines.some((l) => /^2019,9,noaa20,\d+,SP$/.test(l)), 'NOAA-20 is in the export');
     assert.deepEqual(page.problems, []);
   } finally { await page.close(); await rm(dir, { recursive: true, force: true }); }
 });

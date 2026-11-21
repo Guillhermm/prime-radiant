@@ -109,3 +109,20 @@ test('imageExport names the file like the CSV, with the area and .png', async ()
   assert.equal(out.mime, 'image/png');
   assert.equal(out.blob, blob);
 });
+
+test('provisional months: grid bracket, Radiant arc, key, the footer line and the NRT citation (gate V8)', async () => {
+  const nrt = { provisional: true };
+  const withNrt = [...cells, cell(2003, 3, 12, nrt), cell(2003, 4, 9, nrt), cell(2003, 5, 7, nrt)];
+  const m = imageModel({ ...input, cells: withNrt });
+  const marks = m.items.filter((i) => i.a?.['data-mark'] === 'provisional');
+  assert.equal(marks.length, 1, 'one bracket over the newest row');
+  assert.ok(texts(m).includes('Provisional'));
+  const rad = m.items.find((i) => i.el === 'g');
+  assert.equal(rad.children.filter((c) => c.a['data-mark'] === 'provisional').length, 1, 'one arc on the Radiant');
+  assert.ok(texts(m).includes('Provisional (NRT)'), 'the key names the bracket');
+  assert.ok(texts(m).some((t) => t.startsWith('Mar–May 2003: Provisional (NRT): will be replaced by standard processing')));
+  assert.equal(imageModel(input).items.filter((i) => i.a?.['data-mark'] === 'provisional' || i.a?.['data-line'] === 'provisional').length, 0);
+  let seen = null;
+  await imageExport({ cells: withNrt, aoiCells: 100, title: 'P', bbox: input.bbox, manifest: { dataVersion: 'v', citation: 'FIRMS.' }, series: { start: '2002-06', values: [1] }, generated: '2026-11-21' }, { rasterize: (model) => { seen = model; return new Blob(['x']); } });
+  assert.ok(texts(seen).join(' ').includes('MCD14DL'), 'the citation names the NRT products');
+});

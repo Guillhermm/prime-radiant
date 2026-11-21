@@ -33,8 +33,8 @@ test('sensors export is one long core table with noaa20, under its own filename'
   const sensors = Object.fromEntries(['modis', 'viirs', 'noaa20'].map((id) => [id, sliceSeries(r.sensors[id], '2023-05', '2023-06')]));
   const out = csvExport('sensors', { series: s, sensors, meta });
   assert.equal(out.filename, 'prime-radiant-sensors-2023-05-2023-06.csv');
-  assert.match(out.text, /\r\nyear,month,sensor,value\r\n/);
-  assert.match(out.text, /\r\n2023,5,noaa20,6\r\n/);
+  assert.match(out.text, /\r\nyear,month,sensor,value,product\r\n/);
+  assert.match(out.text, /\r\n2023,5,noaa20,6,SP\r\n/);
 });
 
 test('a formula-looking header value stays inside a # comment line', () => {

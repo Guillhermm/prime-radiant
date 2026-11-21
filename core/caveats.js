@@ -6,6 +6,15 @@
 
 /** @typedef {{id: string, kind: 'caveat'|'anomaly'|'flag'|'live', short: string, long: string, preliminary: boolean}} Caveat */
 
+/** Shown wherever a month comes from a near-real-time (NRT) product (gate V8, C1). */
+export const PROVISIONAL_NRT = 'Provisional (NRT): will be replaced by standard processing; counts may change';
+
+// DOIs as in pipeline/live.js LIVE_CITATION (verified in NASA CMR, gate V3); core cannot import pipeline.
+export const NRT_CITATION =
+  'Near-real-time products (provisional months): MODIS MCD14DL NRT (doi:10.5067/FIRMS/MODIS/MCD14DL.NRT.0061); ' +
+  'VIIRS S-NPP VNP14IMGT NRT (doi:10.5067/FIRMS/VIIRS/VNP14IMGT_NRT.002); ' +
+  'VIIRS NOAA-20 VJ114IMGT NRT (doi:10.5067/FIRMS/VIIRS/VJ114IMGT_NRT.002).';
+
 const DEFS = [
   ['unit-fire-cell-days', 'caveat', 'Counts are fire-cell-days.',
     'Counts are fire-cell-days (a 0.1 degree cell with at least one detection on a day), not fires, fire size or burned area.'],
@@ -68,6 +77,8 @@ const DEFS = [
     'The median of the earlier years for this month is 0: most had no detections, so the flag rests on few fire-cell-days.'],
   ['estimated', 'flag', 'Estimated, not observed.',
     'The value was estimated (MODIS x R or NOAA-20 x K) rather than observed by VIIRS S-NPP.'],
+  ['nrt-provisional', 'flag', PROVISIONAL_NRT,
+    'Some months come from near-real-time (NRT) files. Standard processing replaces them after a lag of a few months, and the counts may change. Ranks and flags on those months carry the same label.'],
   ['viirs-outage-filled', 'flag', 'S-NPP outage filled.',
     'S-NPP had an outage this month, so its undercounted value was replaced by NOAA-20 x K (an estimate, also flagged estimated).'],
   ['viirs-not-archived', 'flag', 'VIIRS not yet archived.',
@@ -123,10 +134,10 @@ export function catalog(gates = DEFAULT_GATES) {
  * 7 only when opts.live; the five anomaly caveats when `result.anomaly` (an anomaly Series) is
  * present, plus `cross-era` / `unconfirmed` / `viirs-era-record` / `sparse-baseline` when its labels carry them. Flag items appear for each flag on the series, plus opts.flags.
  * @param {{series: {flags?: {flag: string}[]}, anomaly?: {labels?: string[][]}, R?: {level?: string}|null, K?: {level?: string}|null}} result
- * @param {{gates?: Record<string, string>, live?: boolean, flags?: string[], domain?: object|null, global?: boolean}} [opts] `global`: the data has no domain clip
+ * @param {{gates?: Record<string, string>, live?: boolean, flags?: string[], domain?: object|null, global?: boolean, provisional?: boolean}} [opts] `global`: the data has no domain clip; `provisional`: some month shown is NRT
  * @returns {Caveat[]}
  */
-export function caveatsFor(result, { gates = DEFAULT_GATES, live = false, flags = [], domain = null, global = false } = {}) {
+export function caveatsFor(result, { gates = DEFAULT_GATES, live = false, flags = [], domain = null, global = false, provisional = false } = {}) {
   const have = new Set([...(result?.series?.flags ?? []).map((f) => f.flag), ...flags]);
   const wide = [result?.R, result?.K].some((r) => r && r.level && r.level !== 'aoi');
   const on = new Set(['unit-fire-cell-days', 'no-confidence-filter', 'detection-limits', 'archive-lag']);
@@ -134,6 +145,7 @@ export function caveatsFor(result, { gates = DEFAULT_GATES, live = false, flags 
   // The global build (no domain clip): only Brazil was validated.
   if (global) on.add('global-extent');
   if (gates['not-validated'] !== 'passed') on.add('not-validated');
+  if (provisional) on.add('nrt-provisional');
   if (have.has('estimated')) on.add('estimated-before-viirs');
   if (wide) on.add('regional-ratio');
   // With live data on, the live-* items (liveCaveats) explain the type bias; nrt-unfiltered is the pre-M3 placeholder.

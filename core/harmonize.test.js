@@ -218,3 +218,12 @@ test('outage month stays observed when NOAA-20 is null there, partial for NOAA-2
   assert.equal(un.series.values[6], 1);
   assert.ok(!un.series.flags?.some((x) => x.flag === 'viirs-outage-filled'));
 });
+
+test('outage fill is max(partial S-NPP, NOAA-20 x annual K): never below the partial count', () => {
+  const lvl = (nAt) => level('aoi', '2018-04', 57, { m: () => 2, v: (i, ym) => (ym === '2022-07' ? 3 : 4), n: (i, ym) => nAt(ym) });
+  const low = harmonize([lvl((ym) => (ym === '2022-07' ? 1 : 2))], outageManifest(), { seed: 1, draws: 200 });
+  assert.equal(low.series.values[idx('2022-07')], 3); // 1 x 2 = 2 < partial 3
+  assert.ok(low.series.flags.some((x) => x.month === '2022-07' && x.flag === 'viirs-outage-filled'));
+  const high = harmonize([lvl((ym) => (ym === '2022-07' ? 3 : 2))], outageManifest(), { seed: 1, draws: 200 });
+  assert.equal(high.series.values[idx('2022-07')], 6); // 3 x 2 > partial 3
+});

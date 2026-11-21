@@ -4,6 +4,7 @@
  * null exports as an empty cell, 0 as 0 (never collapsed).
  */
 import { addMonths } from './months.js';
+import { PROVISIONAL_NRT } from './caveats.js';
 
 const UNIT = 'fire-cell-days';
 const SENSOR_ORDER = ['modis', 'viirs', 'noaa20', 'harmonized'];
@@ -56,7 +57,10 @@ const round = (x) => (typeof x === 'number' && Number.isFinite(x) ? String(Numbe
 function ratioText(r) {
   if (!r) return '';
   const pm = r.perMonth ? `; per-month (Jan..Dec)=${r.perMonth.map((x) => round(x?.value ?? x)).join('|')}` : '';
-  const win = r.window ? `; window=${r.window.from}..${r.window.to}` : '';
+  // `fit` is the span of months the ratio was really fitted on (both sensors counted, no outage);
+  // `window` is only the bound core searched inside, so the fit is the one to print.
+  const w = r.fit ?? r.window;
+  const win = w ? `; window=${w.from}..${w.to}` : '';
   const ci = r.ci ? `${round(r.ci[0])}..${round(r.ci[1])}` : '';
   return `value=${round(r.value)}; ci=${ci}; level=${r.level ?? ''}; usable=${r.usable ?? ''}${win}${pm}; rounded to ${RATIO_DECIMALS} decimals`;
 }
@@ -72,7 +76,10 @@ function bboxText(b) {
  * @param {object[]|object} data
  * @param {{aoi?: string, bbox?: number[], sensors?: string[], method?: {id: string, version: number},
  *   R?: object|null, K?: object|null, dataVersion?: string, domain?: string, generated?: string,
- *   citation?: string, caveats?: string[], flags?: {month: string|null, flag: string}[]}} [meta]
+ *   citation?: string, caveats?: string[], flags?: {month: string|null, flag: string}[],
+ *   nrt?: Record<string, string[]>}} [meta]
+ *   `nrt` lists, per series id (modis, viirs, noaa20, harmonized), the months that come from near-real-time
+ *   products; the `product` column is NRT there and SP elsewhere, and the header carries the provisional caveat.
  *   `flags` are the harmonized series flags, used for the calendar flags column.
  * @returns {string}
  */
@@ -81,6 +88,9 @@ export function toCsv(kind, data, meta = {}) {
   const ids = kind === 'sensors' ? SENSOR_ORDER.filter((id) => data?.[id]) : [];
   const sensorSet = meta.sensors ?? (kind === 'sensors' ? ids : ['modis', 'viirs', 'noaa20', 'harmonized']);
   const m = meta.method;
+  const nrt = meta.nrt ?? {};
+  const productOf = (id, ym) => (nrt[id]?.includes(ym) ? 'NRT' : 'SP');
+  let anyNrt = false;
   const head = [
     ['unit', UNIT], ['aoi', meta.aoi ?? ''], ['aoi bbox (w s e n)', bboxText(meta.bbox)],
     ['sensors', sensorSet.join(' ')], ['method', m ? `${m.id} ${m.version}` : ''],
@@ -95,21 +105,26 @@ export function toCsv(kind, data, meta = {}) {
     for (const f of meta.flags ?? []) {
       if (f.month) byMonth.set(f.month, [...(byMonth.get(f.month) ?? []), f.flag]);
     }
-    rows = [row(['year', 'month', 'value', 'status', 'estimated', 'flags'])];
+    rows = [row(['year', 'month', 'value', 'status', 'estimated', 'flags', 'product'])];
     for (const c of data) {
       const ym = `${String(c.year).padStart(4, '0')}-${String(c.month).padStart(2, '0')}`;
       const flags = [...new Set([...(c.flags ?? []), ...(byMonth.get(ym) ?? [])])].join(' ');
-      rows.push(row([c.year, c.month, c.estimated ? est(c.value) : c.value, c.status, c.estimated ? 'true' : 'false', flags]));
+      const product = productOf('harmonized', ym);
+      anyNrt ||= product === 'NRT';
+      rows.push(row([c.year, c.month, c.estimated ? est(c.value) : c.value, c.status, c.estimated ? 'true' : 'false', flags, product]));
     }
   } else {
-    rows = [row(['year', 'month', 'sensor', 'value'])];
+    rows = [row(['year', 'month', 'sensor', 'value', 'product'])];
     for (const id of ids) {
       const estimated = new Set((data[id].flags ?? []).filter((f) => f.flag === 'estimated').map((f) => f.month));
       data[id].values.forEach((x, i) => {
         const ym = addMonths(data[id].start, i);
-        rows.push(row([Number(ym.slice(0, 4)), Number(ym.slice(5)), id, estimated.has(ym) ? est(x) : x]));
+        const product = productOf(id, ym);
+        anyNrt ||= product === 'NRT';
+        rows.push(row([Number(ym.slice(0, 4)), Number(ym.slice(5)), id, estimated.has(ym) ? est(x) : x, product]));
       });
     }
   }
+  if (anyNrt) head.push(metaLine('provisional', PROVISIONAL_NRT));
   return [...head, ...rows].join('\r\n') + '\r\n';
 }

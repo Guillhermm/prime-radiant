@@ -8,7 +8,7 @@ test('catalog: nine caveats plus anomaly caveats and flags, short and long text,
   assert.ok(caveatsFor({ series: {} }, { global: true }).some((c) => c.id === 'global-extent' && !c.preliminary), 'the global build passed gates G1 and G2 with caveats');
   assert.ok(!caveatsFor({ series: {} }).some((c) => c.id === 'global-extent'));
   assert.deepEqual(all.filter((c) => c.kind === 'flag').map((c) => c.id),
-    ['unconfirmed', 'cross-era', 'sparse-baseline', 'estimated', 'viirs-outage-filled', 'viirs-not-archived', 'terra-only',
+    ['unconfirmed', 'cross-era', 'sparse-baseline', 'estimated', 'nrt-provisional', 'viirs-outage-filled', 'viirs-not-archived', 'terra-only',
       'low-confidence', 'partial-domain', 'outside-domain']);
   assert.equal(all.filter((c) => c.kind === 'anomaly').length, 6);
   assert.equal(all.filter((c) => c.kind === 'live').length, 9);

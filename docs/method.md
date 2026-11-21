@@ -160,9 +160,11 @@ months, NOAA-20 for NOAA-20 x K months (`core/partial.js`).
   (before 2002-07: MODIS operated but the value is null, not scaled); `low-confidence`
   (an applied R or K failed 4.2 at every level); `viirs-outage-filled` (see below).
 - S-NPP outage months (gate V2 A1): a month partial for S-NPP (`partial_months.viirs`) that
-  falls inside NOAA-20 coverage and is not partial for NOAA-20 is NOAA-20 x K (per-month K
-  when K is per-month, else annual), flagged `estimated` and `viirs-outage-filled`, instead
-  of the undercounted S-NPP value. R and K fits keep excluding these months. If K is not
+  falls inside NOAA-20 coverage and is not partial for NOAA-20 is max(partial S-NPP count,
+  NOAA-20 x annual K), flagged `estimated` and `viirs-outage-filled` (gate V8 C4: the
+  partial count is a lower bound, so a fill below it is impossible; the monthly K was no
+  better than the annual one in leave-one-year-out tests). Planned: fill only the missing
+  days, which needs a rebuild with NOAA-20 counts for those days. R and K fits keep excluding these months. If K is not
   usable or NOAA-20 is missing, the month stays observed (and partial). The supplier of such
   a month is NOAA-20, so the baseline treats it as complete.
 - Validated values (gate V1, Brazil build of 2026-11-14 with outage months excluded,
@@ -178,6 +180,13 @@ months, NOAA-20 for NOAA-20 x K months (`core/partial.js`).
 - At least 5 years are required, else no median is shown.
 - With an all-zero history the median is 0: compare by difference or percentile rank,
   never by ratio.
+- How the app states it (gate V8 C2): below the median, a percentage ("97% below the
+  median"); a ratio only from 2x up. The rank is taken against the median's own pool and
+  names it ("Lowest of 24 earlier Octobers, 2002-2025"). The verdict card uses the cell's
+  baseline (years before the cell's year); the grid Median row is the typical year (every
+  complete year, so it equals the card for the latest month and differs for older cells).
+  Both state their years. With every median 0 there is no peak month ("No recurring fire
+  season"); the busiest year ranks complete years only and lists every tie.
 
 ## 5b. Anomalies (M2-K1, gate V2 fixes A2-A6 applied, re-check pending)
 

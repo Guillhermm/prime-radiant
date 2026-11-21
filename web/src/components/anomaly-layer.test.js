@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { anomalyCellModel, anomalyGridModel, anomalyLabel, divClass, divRange, ordinal, withAnomaly } from './anomaly-layer.js';
+import { anomalyAnswer, anomalyTableModel, recordWords } from './anomaly-layer.js';
 
 const cell = (year, month, value, extra = {}) => ({ year, month, value, status: 'observed', estimated: false, ...extra });
 
@@ -113,4 +114,25 @@ test('extremes: Low and High only for an exact 0 or 1, a record against earlier 
   assert.equal(anomalyCellModel({ cell: cell(2024, 10, 9, { rank: 0.996 }) }, 1000).text, '100th');
   const t = anomalyTableModel([cell(2022, 10, 1, { rank: 0 }), cell(2023, 10, 5, { rank: 0.5 }), cell(2024, 10, 9, { rank: 1, flagged: true }), cell(2021, 10, null)]);
   assert.deepEqual(t.rows.map((r) => r.cells[9]), ['record high, flagged', '50th', 'record low', 'No data']);
+});
+
+test('Anomalies answer: a record reads "Lowest October since 2002 (0th percentile)", other ranks keep the percentile (gate V8)', () => {
+  const years = Array.from({ length: 24 }, (_, i) => 2002 + i);
+  const low = cell(2026, 10, 35, { rank: 0, flagged: false, medianYears: years, provisional: true });
+  assert.equal(recordWords(low), 'Lowest October since 2002');
+  const a = anomalyAnswer([low]);
+  assert.equal(a.headline, 'Lowest October since 2002 (0th percentile)');
+  assert.equal(a.when, 'October 2026');
+  assert.equal(a.provisional, true);
+  assert.equal(anomalyAnswer([{ ...low, rank: 1 }]).headline, 'Busiest October since 2002 (100th percentile)');
+  assert.equal(anomalyAnswer([{ ...low, rank: 0.04 }]).headline, 'October 2026 · 4th percentile');
+  assert.equal(anomalyAnswer([{ ...low, medianYears: undefined }]).headline, 'October 2026 · 0th percentile', 'no pool years: no "since"');
+});
+
+test('Anomalies table: a provisional record says so in words, other provisional ranks get the superscript P', () => {
+  const t = anomalyTableModel([cell(2026, 9, 64, { rank: 0, flagged: true, provisional: true }), cell(2026, 10, 35, { rank: 0.25, flagged: false, provisional: true }), cell(2026, 8, 84, { rank: 0.5, flagged: false })]);
+  assert.equal(t.rows[0].cells[8], 'record low (provisional), flagged');
+  assert.deepEqual(t.rows[0].cells[9], { text: '25th', sup: { text: 'P', title: 'Provisional (NRT)' } });
+  assert.equal(t.rows[0].cells[7], '50th');
+  assert.match(t.caption, /P: provisional \(NRT\)/);
 });

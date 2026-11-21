@@ -10,22 +10,22 @@
 # generated: 2026-11-14
 # citation: We acknowledge the use of data and/or imagery from NASA's Fire Information for Resource Management System (FIRMS); part of NASA's Land; Atmosphere Near real-time Capability for Earth observations (LANCE) and NASA's Earth Science Data and Information System (ESDIS). Products: MODIS Collection 6.1 active fire (Giglio et al. 2016; doi:10.1016/j.rse.2016.02.054); VIIRS 375 m active fire; S-NPP and NOAA-20 (Schroeder et al. 2014; doi:10.1016/j.rse.2013.12.008). Standard (archive) products MCD14ML and VNP14IMGT/VJ114IMGT; no product DOI found for them.
 # caveats: unit-fire-cell-days estimated-before-viirs no-confidence-filter detection-limits archive-lag estimated low-confidence
-year,month,sensor,value
-2023,1,modis,9
-2023,2,modis,7
-2023,3,modis,8
-2023,4,modis,0
-2023,5,modis,7
-2023,6,modis,7
-2023,1,viirs,
-2023,2,viirs,
-2023,3,viirs,18
-2023,4,viirs,0
-2023,5,viirs,10
-2023,6,viirs,11
-2023,1,harmonized,16.8
-2023,2,harmonized,13.1
-2023,3,harmonized,18
-2023,4,harmonized,0
-2023,5,harmonized,10
-2023,6,harmonized,11
+year,month,sensor,value,product
+2023,1,modis,9,SP
+2023,2,modis,7,SP
+2023,3,modis,8,SP
+2023,4,modis,0,SP
+2023,5,modis,7,SP
+2023,6,modis,7,SP
+2023,1,viirs,,SP
+2023,2,viirs,,SP
+2023,3,viirs,18,SP
+2023,4,viirs,0,SP
+2023,5,viirs,10,SP
+2023,6,viirs,11,SP
+2023,1,harmonized,16.8,SP
+2023,2,harmonized,13.1,SP
+2023,3,harmonized,18,SP
+2023,4,harmonized,0,SP
+2023,5,harmonized,10,SP
+2023,6,harmonized,11,SP

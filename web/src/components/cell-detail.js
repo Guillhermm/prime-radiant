@@ -1,7 +1,9 @@
 import { binClass, density, NODATA } from '../bins.js';
 import { caveat } from '../../../core/caveats.js';
 import { INSTRUMENT, satelliteSpans } from '../satellites.js';
-import { SOURCE_TEXT } from './calendar-grid.js';
+import { SOURCE_TEXT, PROVISIONAL_TAG } from './calendar-grid.js';
+import { PROVISIONAL_NRT } from '../../../core/caveats.js';
+import { BIG_FIRE_CAVEAT } from '../sensors-model.js';
 import { MONTH_ABBR, MONTH_NAMES, formatCount, formatDensity, monthLabel } from '../format.js';
 import { compareToMedian, rankSentence, sameMonth, yearsSpan, ymOf } from '../stats.js';
 import { divClass, rankText } from './anomaly-layer.js';
@@ -32,6 +34,8 @@ export const estimationText = (cell, ratios = {}) => {
   const parts = [`Estimated: ${what}, ${f.name} = ${f.value.toFixed(2)}${r?.perMonth ? ` for ${MONTH_NAMES[cell.month - 1]}` : ''}.`];
   if (r?.level && r.level !== 'aoi') parts.push(`${f.name} comes from ${LEVEL_TEXT[r.level]}: this area has too few detections.`);
   if (r && r.usable === false) parts.push(`${f.name} failed the usability rule at every level: low confidence.`);
+  // Gate V8, C3: MODIS x R overstates the months with large fires.
+  if (f.name === 'R') parts.push(`${BIG_FIRE_CAVEAT}.`);
   return parts.join(' ');
 };
 
@@ -83,7 +87,7 @@ export const barStripModel = (list, cell, median) => {
   const bw = list.length ? W / list.length : W;
   const y = (v) => H - (v / max) * (H - top);
   const bars = list.map((c, i) => ({
-    year: c.year, value: c.value, rank: c.rank ?? null, selected: c.year === cell.year,
+    year: c.year, value: c.value, rank: c.rank ?? null, selected: c.year === cell.year, provisional: c.provisional === true && c.value !== null,
     x: i * bw + 1.5, w: Math.max(1, bw - 3), y: c.value === null ? H : y(c.value), h: c.value === null ? 0 : H - y(c.value),
   }));
   const years = list.map((c) => c.year);
@@ -91,7 +95,8 @@ export const barStripModel = (list, cell, median) => {
     .map((b) => ({ year: b.year, x: b.x + b.w / 2 }));
   const med = typeof median === 'number' ? { value: median, y: y(median) } : null;
   const sel = bars.find((b) => b.selected && b.value !== null);
-  const value = sel ? valueLabel(sel, med?.y ?? null, W) : null;
+  // A provisional bar's bracket sits 0.25rem over its top, so its value clears the bracket too.
+  const value = sel ? valueLabel(sel, med?.y ?? null, W, sel.provisional ? { ...LABEL, gap: LABEL.gap + PROV_BRACKET.lift + 2 } : LABEL) : null;
   // The median's own label goes to the side away from the selected value, so the two never overlap.
   if (med) Object.assign(med, value && value.x < W / 2 ? { labelX: W - 2, anchor: 'end' } : { labelX: 2, anchor: 'start' }, { labelY: Math.max(9, med.y - 5) });
   return { width: W, height: H, bars, ticks, median: med, value };
@@ -99,6 +104,16 @@ export const barStripModel = (list, cell, median) => {
 
 // Viewbox units render at about 1px: 4 = 0.25rem gap, 6 = 0.375rem clearance from the median line.
 const LABEL = { gap: 4, clear: 6, ascent: 8, descent: 2, minY: 10 };
+// The provisional bracket over a bar: 0.25rem above its top, end ticks 3 units down.
+export const PROV_BRACKET = { lift: 4, tick: 3 };
+
+/** The bracket path over a provisional bar, as in the grid: a line with end ticks pointing down. */
+export const barBracket = (b) => {
+  const y = Number((b.y - PROV_BRACKET.lift).toFixed(1));
+  const x0 = Number(b.x.toFixed(1));
+  const x1 = Number((b.x + b.w).toFixed(1));
+  return `M${x0} ${y + PROV_BRACKET.tick}V${y}H${x1}V${y + PROV_BRACKET.tick}`;
+};
 
 /**
  * Baseline of the selected bar's value: 0.25rem above the higher of the bar top and the median
@@ -122,6 +137,9 @@ export const valueLabel = (bar, medianY, width, l = LABEL) => {
   const right = center < width / 2;
   return { x: right ? bar.x + bar.w + l.gap : bar.x - l.gap, y, anchor: right ? 'start' : 'end' };
 };
+
+/** Pieces of `text` with each "(2002–2025)" year range kept apart, so it can render on one line (ux.md 11.3). */
+export const yearRangeParts = (text) => text.split(/(\(\d{4}–\d{4}\))/).filter(Boolean).map((t) => ({ text: t, nowrap: /^\(\d{4}–\d{4}\)$/.test(t) }));
 
 /** "vs the median of the 23 earlier Septembers (2001–2023)": names the years, so two medians on one screen read apart. */
 export const medianLead = (name, w) => {
@@ -148,7 +166,7 @@ const stripLabel = (cell, strip, rank) => {
 // The sheet covers the top bar on phone, so the panel carries the synthetic label itself.
 export const panelEyebrow = (manifest) => (isSyntheticManifest(manifest) ? 'Selected month · Synthetic data' : 'Selected month');
 
-export const detailModel = (cell, { aoiCells, layer = 'counts', cells = [cell], manifest = null, caveats = [], ratios = {} }) => {
+export const detailModel = (cell, { aoiCells, layer = 'counts', cells = [cell], manifest = null, caveats = [], ratios = {}, allCells = cells }) => {
   const title = monthLabel(cell.year, cell.month);
   const list = cellCaveats(cell, caveats);
   const satellites = satellitesInOrbit(manifest, ymOf(cell.year, cell.month));
@@ -157,13 +175,17 @@ export const detailModel = (cell, { aoiCells, layer = 'counts', cells = [cell], 
     return { title, eyebrow, noData: true, value: 'No data', note: noDataNote(cell, { manifest, ratios }), bin: NODATA, provenance: 'No data', compare: null, strip: null, rank: null, satellites, estimation: null, partial: null, extra: [], caveats: list };
   }
   const d = density(cell.value, aoiCells);
-  const same = sameMonth(cells, cell);
+  const same = sameMonth(cells, cell, allCells);
   const rank = rankSentence(same, cell.month);
   const name = MONTH_NAMES[cell.month - 1];
   const cmp = compareToMedian(cell.value, cell.median);
+  const provisional = cell.provisional === true;
+  const prov = (t) => (provisional && t ? `${t} · provisional` : t);
   const compare = cmp && {
     ...cmp,
-    lead: medianLead(name, yearsSpan(cell.medianYears)),
+    lead: prov(medianLead(name, yearsSpan(cell.medianYears))),
+    // The big figure is the short form ("97% below"); the lead beside it names the median.
+    short: cmp.kind === 'pct' ? cmp.text.replace(/ (of )?the median$/, '').replace(/^equal to$/, 'equal') : cmp.text,
     median: formatCount(cell.median),
   };
   const estimation = estimationText(cell, ratios);
@@ -175,11 +197,13 @@ export const detailModel = (cell, { aoiCells, layer = 'counts', cells = [cell], 
   }
   const strip = barStripModel(same.list, cell, cell.median);
   const next = same.order.find((c) => c.year !== cell.year);
-  let rankNote = rank ? `${rank}.` : null;
+  let rankNote = rank ? `${prov(rank)}.` : null;
   if (rank && next) rankNote += same.rank === 1 ? ` Next: ${next.year} with ${formatCount(next.value)}.` : ` Busiest: ${same.order[0].year} with ${formatCount(same.order[0].value)}.`;
   return {
     title,
     eyebrow,
+    provisional: provisional ? PROVISIONAL_NRT : null,
+    stripKey: strip.bars.some((b) => b.provisional) ? 'Bracket: provisional (NRT)' : null,
     noData: false,
     value: formatCount(cell.value),
     unit: 'fire-cell-days',
@@ -224,6 +248,7 @@ const stripSvg = (m) => {
     // On the anomaly layer each bar takes its month's diverging class, as in the grid.
     const div = m.layer === 'anomaly' && typeof b.rank === 'number' ? ` bs-div rd-${divClass(b.rank)}` : '';
     svg.append(svgEl('rect', { x: f1(b.x), y: f1(b.y), width: f1(b.w), height: f1(Math.max(b.h, 1)), rx: 2, class: `bs-bar${div}${b.selected ? ' is-sel' : ''}` }));
+    if (b.provisional) svg.append(svgEl('path', { d: barBracket(b), class: 'bs-prov' }));
     if (b.selected) {
       const t = svgEl('text', { x: f1(s.value.x), y: f1(s.value.y), 'text-anchor': s.value.anchor, class: 'bs-value' });
       t.textContent = formatCount(b.value);
@@ -246,7 +271,8 @@ const stripSvg = (m) => {
 
 /** Panel content; nodes are direct children so the rise animation can stagger them. */
 const content = (m, { onClose, onCopy, onTable, sheet }) => {
-  const heading = h('h2', { class: 'panel-title', id: 'panel-title', tabindex: '-1', text: m.title });
+  const heading = h('h2', { class: 'panel-title', id: 'panel-title', tabindex: '-1' }, m.title,
+    m.provisional ? h('span', { class: 'tag tag-fire', text: PROVISIONAL_TAG }) : null);
   const nodes = [
     h('div', { class: 'panel-top' }, h('span', { class: 'eyebrow', text: m.eyebrow }),
       h('button', { type: 'button', class: 'icon-btn panel-close', 'aria-label': 'Close selected month', onclick: () => onClose() }, icon('close'))),
@@ -254,6 +280,8 @@ const content = (m, { onClose, onCopy, onTable, sheet }) => {
     h('div', { class: 'panel-value' }, h('span', { class: `cellchip bin-${m.bin}`, 'aria-hidden': 'true' }),
       h('span', { class: 'panel-num', text: m.value }), m.unit && h('span', { class: 'panel-unit', text: m.unit })),
   ];
+  // The gate sentence is the first caveat of a provisional month, in the disclaimer box.
+  if (m.provisional) nodes.push(h('p', { class: 'panel-prov' }, icon('info'), h('span', { text: `${m.provisional}.` })));
   if (m.noData) {
     nodes.push(h('p', { class: 'panel-note', text: m.note }));
   } else {
@@ -262,10 +290,11 @@ const content = (m, { onClose, onCopy, onTable, sheet }) => {
       h('span', { class: 'meta' }, mark('mark mark-xs'), m.provenance)));
     nodes.push(m.compare
       ? h('div', { class: `cmp cmp-${m.compare.dir}` },
-        h('span', { class: 'cmp-x' }, m.compare.text, ' ', h('span', { class: 'tag', text: 'Preview' })),
-        h('span', { class: 'cmp-t' }, m.compare.lead, h('small', { text: `median ${m.compare.median}` })))
+        h('span', { class: 'cmp-x' }, m.compare.short, ' ', h('span', { class: 'tag', text: 'Preview' })),
+        h('span', { class: 'cmp-t' }, ...yearRangeParts(m.compare.lead).map((p) => (p.nowrap ? h('span', { class: 'nowrap', text: p.text }) : p.text)), h('small', { text: `median ${m.compare.median}` })))
       : h('p', { class: 'cmp cmp-none', text: m.noMedian }));
     nodes.push(h('div', { class: 'sect' }, h('span', { class: 'eyebrow', text: m.stripTitle })), h('div', { class: 'bars' }, stripSvg(m)));
+    if (m.stripKey) nodes.push(h('p', { class: 'bs-key', text: m.stripKey }));
     if (m.rank) nodes.push(h('p', { class: 'panel-note' }, m.rank, ' ', h('span', { class: 'tag', text: 'Preview' })));
     if (m.extra.length) nodes.push(h('dl', { class: 'detail-list' }, m.extra.map((r) => h('div', { class: 'detail-row' }, h('dt', { text: r.label }), h('dd', { text: r.value })))));
   }

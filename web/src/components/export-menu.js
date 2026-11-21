@@ -1,6 +1,7 @@
 import { toCsv } from '../../../core/index.js';
 import { h } from './h.js';
 import { icon } from './icons.js';
+import { NRT_CITATION } from '../../../core/caveats.js';
 import { imageModel, renderSvg, synthNote, toPng } from './export-image.js';
 import { popover, restoreFocus } from './popover.js';
 import { nextItem } from './share-menu.js';
@@ -69,10 +70,13 @@ export const EXPORT_ITEMS = [
  * The calendar of the current area and period as a PNG file. `what` is {cells, aoiCells, series,
  * title, bbox, manifest, synthetic, generated}; `rasterize` turns the model into a Blob (tests).
  */
+// Months from the near-real-time products also cite those products (gate V8, C1).
+const citationFor = (citation, cells) => (cells.some((c) => c.provisional) ? `${citation ?? ''} ${NRT_CITATION}`.trim() : citation);
+
 export const imageExport = async (what, { rasterize = (m) => toPng(renderSvg(m)) } = {}) => {
   const model = imageModel({
     cells: what.cells, aoiCells: what.aoiCells, title: what.title, bbox: what.bbox, synthetic: what.synthetic,
-    dataVersion: what.manifest.dataVersion, citation: what.manifest.citation, generated: what.generated ?? new Date().toISOString().slice(0, 10),
+    dataVersion: what.manifest.dataVersion, citation: citationFor(what.manifest.citation, what.cells), generated: what.generated ?? new Date().toISOString().slice(0, 10),
   });
   return { filename: exportFilename(what.series, { ext: 'png', area: what.title }), mime: 'image/png', blob: await rasterize(model) };
 };

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { caveat } from '../../../core/caveats.js';
 import { anomalyCaveats, flagRule, FLAG_LEAD, periodLabel, periodModel, periodsInRange, yearRankModel } from './anomaly-summary.js';
 
+
 // 2018-11 to 2019-04: flagged Dec 2018 to Feb 2019 (crossing the year) and Apr 2019.
 const series = {
   id: 'anomaly', start: '2018-11',
@@ -71,4 +72,11 @@ test('the flag rule: a plain lead line, then core\'s rule with typeset compariso
   assert.match(FLAG_LEAD, /^Flagged: a record or near-record/);
   assert.match(flagRule(), /p ≤ 0\.1/);
   assert.doesNotMatch(flagRule(), /<=|>=/);
+});
+
+test('a flagged period holding a provisional month says so on its second line', () => {
+  const p = { from: '2026-09', to: '2026-10', months: 2, maxRank: 0, confirmedBy: ['viirs'] };
+  assert.match(periodModel(p, { provisional: ['2026-08', '2026-09', '2026-10'] }).meta, / · provisional$/);
+  assert.doesNotMatch(periodModel(p, { provisional: ['2026-11'] }).meta, /provisional/);
+  assert.doesNotMatch(periodModel(p).meta, /provisional/);
 });

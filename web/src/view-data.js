@@ -1,5 +1,5 @@
 import { seriesForAoi, seriesForLevels, harmonize, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount } from '../../core/index.js';
-import { caveatsFor } from '../../core/caveats.js';
+import { caveatsFor, NRT_CITATION } from '../../core/caveats.js';
 import { KNOWN_PARTIAL_MONTHS } from '../../core/baseline.js';
 import { typicalYear } from './stats.js';
 
@@ -26,6 +26,17 @@ export const sliceSeries = (series, from, to) => {
 
 /** Every outage month in the manifest, any sensor: method.md section 3 keeps them all out of the baseline. */
 export const partialMonthsOf = (manifest) => [...new Set(Object.values(manifest.partial_months ?? {}).flat())].sort();
+
+const SENSOR_KEYS = ['modis', 'viirs', 'noaa20'];
+
+/** Near-real-time months of the manifest per sensor key (`nrt_months`); a sensor it lacks has none. */
+export const nrtOf = (manifest) => Object.fromEntries(SENSOR_KEYS.map((k) => [k, manifest?.nrt_months?.[k] ?? []]));
+
+/** Which sensors' product for month `ym` is NRT: {modis, viirs, noaa20} booleans. */
+export const provisionalAt = (manifest, ym) => Object.fromEntries(SENSOR_KEYS.map((k) => [k, (manifest?.nrt_months?.[k] ?? []).includes(ym)]));
+
+/** True when the product that supplied a month (a `sourcesOf` id, null for none) is NRT in `ym`. */
+export const isProvisional = (manifest, sourceId, ym) => Boolean(sourceId) && (manifest?.nrt_months?.[sourceId] ?? []).includes(ym);
 
 /** The factor core applied in month `ym` (per-month when core used per-month ratios). */
 export const factorFor = (ratio, ym) => (ratio?.perMonth ? ratio.perMonth[Number(ym.slice(5)) - 1].value : ratio?.value ?? null);
@@ -74,8 +85,11 @@ export const fitWindow = (sensors, R, manifest) => {
 /**
  * Everything the result views need, from the loaded tiles and the committed query. Every
  * number is core's: harmonize over the fallback levels, baseline, toCalendar and kpis. Cells
- * are core's CalendarCells plus two view fields: `source` (what supplied the value) and
- * `medianYears` (the years core.baseline used for its median).
+ * are core's CalendarCells plus view fields: `source` (what supplied the value), `medianYears`
+ * (the years core.baseline used for its median), `provisional` (the product that supplied the
+ * value is NRT) and `provisionalSensors` ({modis, viirs, noaa20}: which raw products of the month
+ * are NRT). The result has `nrt` ({modis, viirs, noaa20} month lists) and `provisional` (any shown
+ * month with a value is NRT).
  */
 export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, global = null, mask = null }) => {
   // A region's mask narrows the area level to its cells; the fallback levels keep their boxes (core).
@@ -89,7 +103,13 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
   const base = baseline(harmonized.series, { partialMonths });
   const anomalySeries = anomaly(harmonized, manifest, { sensors });
   const sources = sourcesOf(harmonized, sensors, manifest);
-  const allCells = toCalendar(harmonized, base, manifest).map((c, i) => ({ ...c, source: sources[i], medianYears: base.yearsUsed[i] }));
+  const allCells = toCalendar(harmonized, base, manifest).map((c, i) => ({
+    ...c, source: sources[i], medianYears: base.yearsUsed[i],
+    provisional: c.value !== null && isProvisional(manifest, sources[i]?.id, cellMonth(c)),
+    provisionalSensors: provisionalAt(manifest, cellMonth(c)),
+  }));
+  const cells = sliceCells(allCells, from, to);
+  const provisional = cells.some((c) => c.provisional);
   // Density is per 0.1 degree cell holding data: inside the domain only, whatever level core summed.
   // A region's masked sum is already at 0.1 deg: its in-domain cells are the mask's.
   const aoiCells = mask ? aoi.domain.inside
@@ -98,14 +118,16 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
     bbox, from, to, manifest, sensors, region: mask?.id ? { id: mask.id } : null, masked: Boolean(mask), harmonized, partialMonths,
     domain: { ...aoi.domain, outside: aoi.domain.inside === 0, info: manifest.domain ?? null },
     series: sliceSeries(harmonized.series, from, to),
-    cells: sliceCells(allCells, from, to),
+    cells,
+    nrt: nrtOf(manifest),
+    provisional,
     allCells,
     // Core's anomaly Series over the whole history (not sliced): withAnomaly matches it to cells by month.
     anomaly: anomalySeries,
     yearRank: yearRank(harmonized, manifest),
     typical: typicalYear(harmonized.series, { partialMonths }),
     kpis: kpis(harmonized, base, manifest, { from, to, sensors }),
-    caveats: caveatsFor({ ...harmonized, anomaly: anomalySeries }, { domain: manifest.domain ?? null, global: !manifest.domain }),
+    caveats: caveatsFor({ ...harmonized, anomaly: anomalySeries }, { domain: manifest.domain ?? null, global: !manifest.domain, provisional }),
     aoiCells,
   };
 };
@@ -115,12 +137,13 @@ export const csvMeta = (r, { generated = new Date().toISOString().slice(0, 10), 
   aoi,
   bbox: r.bbox,
   method: r.harmonized.series.method,
-  R: r.harmonized.R,
+  R: r.harmonized.R ? { ...r.harmonized.R, fit: r.harmonized.fit } : r.harmonized.R,
   K: r.harmonized.K,
   dataVersion: r.manifest.dataVersion,
   domain: r.manifest.domain ? `${r.manifest.domain.id} ${r.manifest.domain.version}` : '',
   generated,
-  citation: r.manifest.citation,
+  citation: r.allCells.some((c) => c.provisional) ? `${r.manifest.citation ?? ''} ${NRT_CITATION}`.trim() : r.manifest.citation,
+  nrt: { ...nrtOf(r.manifest), harmonized: r.allCells.filter((c) => c.provisional).map(cellMonth) },
   caveats: r.caveats.map((c) => c.id),
   flags: r.harmonized.series.flags ?? [],
 });

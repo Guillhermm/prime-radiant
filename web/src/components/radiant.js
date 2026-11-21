@@ -1,5 +1,5 @@
 import { binClass, NODATA } from '../bins.js';
-import { MONTH_NAMES } from '../format.js';
+import { MONTH_ABBR, MONTH_NAMES } from '../format.js';
 import { svgEl } from './icons.js';
 
 // The Radiant: a polar calendar. Rings are years (oldest at the center), slices are months with
@@ -38,6 +38,46 @@ export const ringRadii = (i, n, { inner, outer, hairline } = RADIANT) => {
   return [inner + i * t + hairline, inner + (i + 1) * t - hairline];
 };
 
+// The provisional arc: 2 units outside the rim, end ticks reaching back to it.
+export const PROV_ARC = { r: RADIANT.outer + 2, tick: 2 };
+
+/**
+ * Arcs over the provisional months with data, one per run of consecutive months:
+ * {d, from, to} with an SVG path (arc plus radial end ticks) and the run's months as "YYYY-MM".
+ */
+export const provisionalArcs = (cells) => {
+  const idx = [...new Set(cells.filter((c) => c.provisional && c.value !== null).map((c) => c.year * 12 + c.month - 1))].sort((a, b) => a - b);
+  const runs = [];
+  for (const i of idx) {
+    const last = runs.at(-1);
+    if (last && last.to === i - 1) last.to = i;
+    else runs.push({ from: i, to: i });
+  }
+  const ym = (i) => `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`;
+  const { r, tick } = PROV_ARC;
+  return runs.map(({ from, to }) => {
+    const a0 = monthAngles((from % 12) + 1, 0)[0] + 0.01;
+    const a1 = monthAngles((to % 12) + 1, 0)[1] - 0.01;
+    const sweep = Math.min(to - from + 1, 12) * (TAU / 12) - 0.02;
+    const [x0, y0] = pt(r - tick, a0);
+    const [x1, y1] = pt(r, a0);
+    const [x2, y2] = pt(r, a1);
+    const [x3, y3] = pt(r - tick, a1);
+    return { d: `M${x0} ${y0}L${x1} ${y1}A${r} ${r} 0 ${sweep > Math.PI ? 1 : 0} 1 ${x2} ${y2}L${x3} ${y3}`, from: ym(from), to: ym(to) };
+  });
+};
+
+/** "Aug–Oct 2026 provisional" for the label of a Radiant whose cells hold NRT months; '' otherwise. */
+export const provisionalWords = (cells) => {
+  const arcs = provisionalArcs(cells);
+  if (!arcs.length) return '';
+  const name = (s) => `${MONTH_ABBR[Number(s.slice(5)) - 1]} ${s.slice(0, 4)}`;
+  const a = arcs[0].from;
+  const b = arcs.at(-1).to;
+  const span = a === b ? name(a) : a.slice(0, 4) === b.slice(0, 4) ? `${MONTH_ABBR[Number(a.slice(5)) - 1]}–${name(b)}` : `${name(a)}–${name(b)}`;
+  return `${span} provisional`;
+};
+
 /**
  * Geometry for the cells in range. Months without data (value null) draw nothing.
  * @returns {{years: number[], slices: {year, month, ring, d, bin, cell}[], labels: {text, x, y}[], viewBox: string}}
@@ -62,7 +102,7 @@ export const radiantModel = (cells, { aoiCells, labels = true, compact = false, 
     return { text: labels === 'abbr' ? name.slice(0, 3) : name[0], x, y };
   }) : [];
   const pad = RADIANT.outer + (labels === 'abbr' ? 24 : labels ? 14 : 3);
-  return { years, slices, labels: labelList, viewBox: `${-pad} ${-pad} ${2 * pad} ${2 * pad}` };
+  return { years, slices, labels: labelList, arcs: provisionalArcs(cells), viewBox: `${-pad} ${-pad} ${2 * pad} ${2 * pad}` };
 };
 
 /** Outline of the selected cell and a dashed spoke over its month; null when the year is not drawn. */
@@ -163,7 +203,9 @@ export const mount = (container, deps) => {
   const paintBusy = () => {
     if (d.placeholder) svg.setAttribute('aria-busy', 'true');
     else svg.removeAttribute('aria-busy');
-    svg.setAttribute('aria-label', kb ? d.keyboard.label : radiantLabel(model.years));
+    const prov = d.placeholder ? '' : provisionalWords(d.cells);
+    const label = kb ? d.keyboard.label : radiantLabel(model.years);
+    svg.setAttribute('aria-label', prov ? `${label} ${prov}.` : label);
   };
   // Per-slice name and ring index (the CSS stagger reads --ring through CSSOM, which the CSP allows).
   const dress = (p, s) => {
@@ -172,6 +214,8 @@ export const mount = (container, deps) => {
     if (kb && !d.placeholder) { p.setAttribute('role', 'img'); p.setAttribute('aria-label', d.keyboard.sliceLabel(s.cell)); }
   };
   let slicesG = null;
+  let arcsG = null;
+  const paintArcs = () => arcsG.replaceChildren(...(d.placeholder ? [] : model.arcs.map((a) => svgEl('path', { d: a.d }))));
   const build = () => {
     model = radiantModel(d.cells, opts());
     byKey.clear();
@@ -197,7 +241,9 @@ export const mount = (container, deps) => {
     const fw = (fh * 276) / 404;
     const center = svgEl('g', { class: 'rad-center', 'aria-hidden': 'true' });
     center.append(svgEl('circle', { r }), svgEl('image', { href: 'icons/mark.svg', x: f2(-fw / 2), y: f2(-fh * 0.56), width: f2(fw), height: f2(fh) }));
-    svg.replaceChildren(slices, selLayer, labels, center);
+    arcsG = svgEl('g', { class: 'rad-prov', 'aria-hidden': 'true' });
+    paintArcs();
+    svg.replaceChildren(slices, arcsG, selLayer, labels, center);
     paintSelection();
   };
 
@@ -222,6 +268,7 @@ export const mount = (container, deps) => {
     }
     byKey.clear();
     fresh.forEach((s, k) => byKey.set(k, s));
+    paintArcs();
     paintBusy();
   };
 

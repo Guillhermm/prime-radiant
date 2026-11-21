@@ -159,3 +159,29 @@ test('sourcesOf: an S-NPP outage month filled from NOAA-20 names NOAA-20 x K, no
   assert.deepEqual(out[1], { id: 'noaa20', factor: { name: 'K', value: 0.94 } });
   assert.deepEqual(out[2], { id: 'modis', factor: { name: 'R', value: 2.1 } }, 'estimated without the flag keeps the old rule');
 });
+
+test('NRT months: cells and the result carry provisional, csvMeta lists the months and adds the NRT citation', () => {
+  const plain = result();
+  assert.equal(plain.provisional, false);
+  assert.ok(plain.cells.every((c) => c.provisional === false));
+  const last = plain.cells.filter((c) => c.value !== null).at(-1);
+  const ym = `${last.year}-${String(last.month).padStart(2, '0')}`;
+  const nrt = { ...manifest, nrt_months: { modis: [ym], viirs: [ym], noaa20: [ym] } };
+  const r = result({ manifest: nrt });
+  const c = r.cells.find((x) => x.year === last.year && x.month === last.month);
+  assert.equal(c.provisional, true);
+  assert.deepEqual(c.provisionalSensors, { modis: true, viirs: true, noaa20: true });
+  assert.equal(r.provisional, true);
+  assert.ok(r.caveats.some((x) => x.id === 'nrt-provisional'));
+  assert.ok(!plain.caveats.some((x) => x.id === 'nrt-provisional'));
+  const m = csvMeta(r);
+  assert.deepEqual(m.nrt.harmonized, [ym]);
+  assert.match(m.citation, /MCD14DL NRT.*VNP14IMGT NRT.*VJ114IMGT NRT/);
+  assert.doesNotMatch(csvMeta(plain).citation, /MCD14DL NRT/);
+});
+
+test('csv R window is the fitted span (R.fit), not the search window', () => {
+  const r = result();
+  const m = csvMeta(r);
+  assert.deepEqual(m.R.fit, r.harmonized.fit);
+});

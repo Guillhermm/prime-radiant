@@ -125,7 +125,7 @@ const flagKey = (f) => `${f.month}|${f.flag}`;
  * the first level (the AOI itself): S-NPP as observed, MODIS x R before S-NPP (from 2002-07),
  * NOAA-20 x K after S-NPP ends (MODIS x R when NOAA-20 is null), estimated months flagged.
  * A month partial for S-NPP (outage) inside NOAA-20 coverage, not partial for NOAA-20, is NOAA-20 x K
- * (usable K only), flagged `estimated` and `viirs-outage-filled`; else it stays observed.
+ * (usable K only), at least the partial S-NPP count (annual K, V8 C4), flagged `estimated` and `viirs-outage-filled`; else it stays observed.
  * Terra-only months stay null, flagged `terra-only`. Months after the S-NPP archive ends but
  * while S-NPP still operated (through 2026-10) are estimated and flagged `viirs-not-archived`.
  * A series that applies a factor that is not usable carries `{month: null, flag: 'low-confidence'}`.
@@ -190,9 +190,10 @@ export function harmonize(levels, manifest, { seed = 20260, draws = 1000, rWindo
     const n = base.noaa20?.values[i] ?? null;
     let out = null;
     let estimated = false;
-    if (v !== null && pv.has(ym) && !pn.has(ym) && n !== null && K?.usable && factor(K, ym) !== null
+    if (v !== null && pv.has(ym) && !pn.has(ym) && n !== null && K?.usable && K.value !== null
       && inCoverage(manifest.coverage?.noaa20, ym)) {
-      out = n * factor(K, ym); estimated = true; outageFilled.push(ym);
+      // The partial S-NPP count is a lower bound, so the fill never goes under it (gate V8, C4).
+      out = Math.max(v, n * K.value); estimated = true; outageFilled.push(ym);
     } else if (v !== null) out = v;
     else if (sEnd !== null && ym > sEnd && n !== null && K && factor(K, ym) !== null) {
       out = n * factor(K, ym); estimated = true; lowConfidence ||= !K.usable;

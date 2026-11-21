@@ -8,6 +8,26 @@ const STATUS_TEXT = { observed: 'observed', harmonized: 'estimated', partial: 'p
 // Gate V1 fix F4: an estimated value is named for what it is, not "harmonized".
 export const SOURCE_TEXT = { modis: 'scaled to VIIRS-equivalent (MODIS × R)', noaa20: 'scaled to VIIRS-equivalent (NOAA-20 × K)' };
 
+// Gate V8, C1: a month from a near-real-time (NRT) product is marked provisional everywhere it shows.
+export const PROVISIONAL_TAG = 'Provisional (NRT)';
+export const PROVISIONAL_LINE = 'Will be replaced by standard processing; counts may change.';
+export const PROVISIONAL_ARIA = 'provisional, near-real-time data, counts may change';
+export const PROVISIONAL_CAPTION = 'P: provisional (NRT), will be replaced by standard processing; counts may change.';
+
+/** "Aug–Oct 2026", "Oct 2026" or "Dec 2025–Jan 2026": the provisional months of `cells`, null when none. */
+export const provisionalSpan = (cells) => {
+  const prov = cells.filter((c) => c.provisional).sort((a, b) => a.year - b.year || a.month - b.month);
+  if (!prov.length) return null;
+  const a = prov[0];
+  const b = prov.at(-1);
+  if (a.year === b.year && a.month === b.month) return `${MONTH_ABBR[a.month - 1]} ${a.year}`;
+  if (a.year === b.year) return `${MONTH_ABBR[a.month - 1]}–${MONTH_ABBR[b.month - 1]} ${b.year}`;
+  return `${MONTH_ABBR[a.month - 1]} ${a.year}–${MONTH_ABBR[b.month - 1]} ${b.year}`;
+};
+
+/** The hover and focus readout: the cell's label, with "Provisional (NRT)" in place of the long words. */
+export const readoutText = (label, provisional) => (provisional ? `${label.replace(`, ${PROVISIONAL_ARIA}`, '')} · ${PROVISIONAL_TAG}` : label);
+
 // Core flags a Terra-era month with a MODIS count `terra-only` and leaves it unscaled (null).
 export const TERRA_ONLY_TEXT = 'Not harmonized: Terra only, before Aqua (Jul 2002)';
 export const isTerraOnly = (cell) => cell.value === null && Boolean(cell.flags?.includes('terra-only'));
@@ -30,6 +50,7 @@ export const cellLabel = (cell, aoiCells) => {
   parts.push(STATUS_TEXT[cell.status] ?? cell.status);
   if (cell.estimated) parts.push(SOURCE_TEXT[cell.source?.id] ?? 'estimated');
   if (cell.flags?.includes('low-confidence')) parts.push('low confidence');
+  if (cell.provisional) parts.push(PROVISIONAL_ARIA);
   return parts.join(', ');
 };
 
@@ -44,6 +65,7 @@ export const cellModel = (cell, aoiCells) => ({
   estimated: cell.estimated === true,
   partial: cell.status === 'partial',
   terraOnly: isTerraOnly(cell),
+  provisional: cell.provisional === true,
 });
 
 /**
@@ -78,6 +100,33 @@ export const estimatedRuns = (model) => {
     est.forEach((m) => run.ids.add(m.cell?.source?.id));
   });
   return runs.map(({ ids, ...x }) => ({ ...x, label: x.to - x.from + 1 >= BRACKET_MIN_ROWS ? bracketText(ids) : 'Est.' }));
+};
+
+// Under this many cells the phone bracket says "NRT": "Provisional" would not fit over them.
+const BRACKET_WORD_CELLS = 3;
+
+/**
+ * The provisional run over the top (newest) row as 0-based month columns {from, to, short},
+ * null when that row holds no provisional month. NRT months are always the newest run.
+ */
+export const provisionalRun = (model) => {
+  const cols = (model.rows[0]?.cells ?? []).map((m, c) => (m?.provisional ? c : -1)).filter((c) => c >= 0);
+  if (!cols.length) return null;
+  const from = Math.min(...cols);
+  const to = Math.max(...cols);
+  return { from, to, short: to - from + 1 < BRACKET_WORD_CELLS };
+};
+
+/**
+ * The bracket row between the month header and the newest year (aria-hidden: the cell labels
+ * carry the word). The bracket spans the run's columns of the same grid tracks as the cells.
+ */
+export const bracketRow = (run) => {
+  const bracket = h('span', { class: 'prov-bracket' },
+    h('span', { class: 'prov-word' }, h('span', { class: 'long', text: 'Provisional' }), h('span', { class: 'short', text: run.short ? 'NRT' : 'Provisional' })));
+  // Column 1 is the year label, so month column c sits on grid line c + 2.
+  bracket.style.gridColumn = `${run.from + 2} / ${run.to + 3}`;
+  return h('div', { class: 'cal-row cal-prov', 'aria-hidden': 'true' }, bracket);
 };
 
 const firstIn = (list) => list.findIndex((c) => c !== null);
@@ -133,11 +182,15 @@ export const nextPosition = (model, pos, key, { ctrl = false } = {}) => {
   }
 };
 
+/** A table cell with the superscript "P" of a provisional month (data-table renders the object). */
+export const provisionalCell = (text) => ({ text, sup: { text: 'P', title: PROVISIONAL_TAG } });
+
 const tableCell = (c) => {
   if (c === null) return '';
   if (isTerraOnly(c)) return 'Terra only';
   if (c.value === null) return 'No data';
-  return `${formatCount(c.value)}${c.estimated ? '*' : ''}${c.status === 'partial' ? '†' : ''}`;
+  const text = `${formatCount(c.value)}${c.estimated ? '*' : ''}${c.status === 'partial' ? '†' : ''}`;
+  return c.provisional ? provisionalCell(text) : text;
 };
 
 /** Table view of the same cells: years as rows, months as columns. */
@@ -149,7 +202,7 @@ export const calendarTableModel = (cells) => {
   if (cells.some((c) => c.status === 'partial')) notes.push('† Partial month: a satellite missed days, so the count is low.');
   if (cells.some(isTerraOnly)) notes.push('Terra only: not harmonized, Terra flew alone before Aqua (Jul 2002).');
   return tableModel({
-    caption: 'Fire-cell-days per month, by year',
+    caption: `Fire-cell-days per month, by year${cells.some((c) => c.provisional) ? `. ${PROVISIONAL_CAPTION}` : ''}`,
     corner: 'Year',
     columns: MONTH_ABBR,
     rows: rows.map((r) => ({ header: String(r.year), cells: r.cells.map((c) => tableCell(c?.cell ?? null)) })),
@@ -190,6 +243,15 @@ export const medianRowModel = (typical, aoiCells) => (typical ?? []).map((t) => 
     label: `${MONTH_NAMES[t.month - 1]} median ${formatCount(t.median)} fire-cell-days over ${t.from}–${t.to}, preview`,
   }));
 
+/** "2002–2025": the years behind the median row (core.baseline per month), null without any. */
+export const medianPool = (typical) => {
+  const with_ = (typical ?? []).filter((t) => t.median !== null && t.from !== null);
+  if (!with_.length) return null;
+  const from = Math.min(...with_.map((t) => t.from));
+  const to = Math.max(...with_.map((t) => t.to));
+  return from === to ? String(from) : `${from}–${to}`;
+};
+
 const cellClass = (m) => ['cal-cell', `bin-${m.bin}`, m.terraOnly ? 'terra-only' : m.bin === NODATA && 'nodata', m.estimated && 'is-estimated', m.partial && 'is-partial'].filter(Boolean).join(' ');
 
 const totalText = (t) => {
@@ -223,7 +285,8 @@ export const mount = (container, deps) => {
   const gridHost = h('div', { class: 'cal-scroll' });
   const tableHost = h('div', { class: 'cal-table', hidden: true });
   const notes = h('p', { class: 'cal-notes' });
-  container.replaceChildren(h('div', { class: 'calendar' }, gridHost, readout, tableHost, notes));
+  const poolNote = h('p', { class: 'cal-notes cal-median-note' });
+  container.replaceChildren(h('div', { class: 'calendar' }, gridHost, readout, tableHost, notes, poolNote));
   let table = null;
   let grid = null;
 
@@ -294,14 +357,17 @@ export const mount = (container, deps) => {
           bar, h('span', { class: 'cal-total-n', 'aria-hidden': 'true', text: totalText(t) })));
     });
     const median = medianRowModel(typical, aoiCells);
+    const pool = medianPool(typical);
     const medianRow = median.length ? h('div', { role: 'row', class: 'cal-row cal-median' },
-      h('div', { role: 'rowheader', class: 'cal-year cal-median-label' }, h('span', { class: 'long', text: 'Median' }), h('span', { class: 'short', text: 'Med' })),
+      h('div', { role: 'rowheader', class: 'cal-year cal-median-label', 'aria-label': pool ? `Median, ${pool}` : 'Median' },
+        h('span', { class: 'long' }, 'Median', pool ? h('span', { class: 'cal-median-pool', text: pool }) : null), h('span', { class: 'short', text: 'Med.' })),
       median.map((m) => h('div', { role: 'gridcell', class: `cal-cell is-median bin-${m.bin}${m.bin === NODATA ? ' nodata' : ''}`, 'aria-label': m.label }, numSpans(m.text, m.short))),
       h('div', { role: 'gridcell', class: 'cal-total' }, h('span', { class: 'tag', text: 'Preview' }))) : null;
+    const run = provisionalRun(model);
     grid = h('div', {
       role: 'grid', class: `cal-grid${reveal ? ' is-revealing' : ''}`, 'aria-label': 'Fire-cell-days by month and year',
       'aria-rowcount': rows.length + 1 + (medianRow ? 1 : 0), 'aria-colcount': 14,
-    }, header, rows, medianRow);
+    }, header, run ? bracketRow(run) : null, rows, medianRow);
     gridHost.replaceChildren(grid);
     const all = mostlyEstimated(cells);
     grid.classList.toggle('all-estimated', all);
@@ -316,6 +382,8 @@ export const mount = (container, deps) => {
     if (reveal) revealTimer = setTimeout(() => grid.classList.remove('is-revealing'), 1600);
     const partial = [...totals.values()].filter((y) => y.partial && y.total !== null).map(partialNote);
     notes.textContent = partial.length ? `* ${partial.join('; ')}.` : '';
+    // On phone the row label is "Med." and its years move under the grid.
+    poolNote.textContent = median.length && pool ? `Median row: ${pool}` : '';
     paintSelection();
     paintLink();
   };
@@ -327,7 +395,7 @@ export const mount = (container, deps) => {
   };
 
   const modelAt = (node) => model.rows[Number(node.dataset.row)]?.cells[Number(node.dataset.col)];
-  const showReadout = (node) => { const m = node && modelAt(node); readout.textContent = m ? m.label : ''; };
+  const showReadout = (node) => { const m = node && modelAt(node); readout.textContent = m ? readoutText(m.label, m.provisional) : ''; };
   const clearReadout = () => { readout.textContent = ''; };
   const cellOf = (target) => target.closest?.('[data-row]');
 

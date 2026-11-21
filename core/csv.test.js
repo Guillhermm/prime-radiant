@@ -46,18 +46,18 @@ test('null exports empty, 0 exports 0', () => {
     { year: 2023, month: 1, value: null, status: 'no-data', estimated: false },
     { year: 2023, month: 2, value: 0, status: 'observed', estimated: false },
   ]);
-  assert.ok(out.includes('2023,1,,no-data,false,\r\n'));
-  assert.ok(out.includes('2023,2,0,observed,false,\r\n'));
+  assert.ok(out.includes('2023,1,,no-data,false,,SP\r\n'));
+  assert.ok(out.includes('2023,2,0,observed,false,,SP\r\n'));
   const s = toCsv('sensors', { modis: { start: '2023-01', values: [null, 0] }, viirs: { start: '2023-01', values: [] },
     harmonized: { start: '2023-01', values: [] } });
-  assert.ok(s.includes('2023,1,modis,\r\n') && s.includes('2023,2,modis,0\r\n'));
+  assert.ok(s.includes('2023,1,modis,,SP\r\n') && s.includes('2023,2,modis,0,SP\r\n'));
 });
 
 test('formula injection: text prefixed, numbers (including negative) untouched', () => {
   for (const bad of ['=1+1', '+1', '-1', '@SUM(A1)', '\tx', '\rx']) {
     const out = toCsv('calendar', [{ year: 2023, month: 1, value: 1, status: bad, estimated: false }]);
     const line = out.split('\r\n').find((l) => l.startsWith('2023,1,1,'));
-    const want = bad === '\rx' ? `2023,1,1,"'${bad}",false,` : `2023,1,1,'${bad},false,`;
+    const want = bad === '\rx' ? `2023,1,1,"'${bad}",false,,SP` : `2023,1,1,'${bad},false,,SP`;
     assert.equal(line, want);
   }
   const neg = toCsv('calendar', [{ year: 2023, month: 1, value: -3, status: 'observed', estimated: false }]);
@@ -86,7 +86,7 @@ test('metadata carries R, K, method, version, domain, date, caveats', () => {
 test('calendar flags column joins cell flags and series flags for the month', () => {
   const out = toCsv('calendar', [{ year: 2023, month: 3, value: 5, status: 'harmonized', estimated: true, flags: ['estimated'] }],
     { flags: [{ month: '2023-03', flag: 'viirs-not-archived' }, { month: null, flag: 'low-confidence' }] });
-  assert.ok(out.includes('2023,3,5,harmonized,true,estimated viirs-not-archived\r\n'));
+  assert.ok(out.includes('2023,3,5,harmonized,true,estimated viirs-not-archived,SP\r\n'));
 });
 
 test('unknown kind throws', () => {
@@ -99,11 +99,11 @@ test('estimated values export to 1 decimal, observed stay integer, header has wi
   const cal = toCsv('calendar', [
     { year: 2023, month: 1, value: 3.14159, status: 'harmonized', estimated: true },
     { year: 2023, month: 2, value: 7, status: 'observed', estimated: false }], { R });
-  assert.ok(cal.includes('2023,1,3.1,harmonized,true,\r\n') && cal.includes('2023,2,7,observed,false,\r\n'));
+  assert.ok(cal.includes('2023,1,3.1,harmonized,true,,SP\r\n') && cal.includes('2023,2,7,observed,false,,SP\r\n'));
   assert.ok(cal.includes('window=2002-08..2021-12; per-month (Jan..Dec)=1|1.333|1.667|2|2.333|2.667|3|3.333|3.667|4|4.333|4.667;'));
   const s = toCsv('sensors', { modis: { start: '2023-01', values: [5] }, harmonized: { start: '2023-01', values: [3.14159, 2.96],
     flags: [{ month: '2023-01', flag: 'estimated' }] } });
-  assert.ok(s.includes('2023,1,modis,5\r\n') && s.includes('2023,1,harmonized,3.1\r\n') && s.includes('2023,2,harmonized,2.96\r\n'));
+  assert.ok(s.includes('2023,1,modis,5,SP\r\n') && s.includes('2023,1,harmonized,3.1,SP\r\n') && s.includes('2023,2,harmonized,2.96,SP\r\n'));
 });
 
 test('metadata header: a value cannot open a new cell or a quoted field', () => {
@@ -112,4 +112,25 @@ test('metadata header: a value cannot open a new cell or a quoted field', () => 
     assert.ok(!line.includes(','), line);
     assert.ok(!line.includes('"'), line);
   }
+});
+
+test('product column: SP by default, NRT for the months in meta.nrt; header carries the provisional caveat only then', () => {
+  const { meta, cells, sensors } = fixtureExport();
+  const plain = toCsv('calendar', cells, meta).split('\r\n');
+  assert.ok(plain.includes('year,month,value,status,estimated,flags,product'));
+  assert.ok(plain.filter((l) => /^\d/.test(l)).every((l) => l.endsWith(',SP')));
+  assert.ok(!plain.some((l) => l.startsWith('# provisional')));
+  const first = `${cells[0].year}-${String(cells[0].month).padStart(2, '0')}`;
+  const out = toCsv('calendar', cells, { ...meta, nrt: { harmonized: [first] } }).split('\r\n');
+  assert.ok(out.includes('# provisional: Provisional (NRT): will be replaced by standard processing; counts may change'));
+  assert.equal(out.filter((l) => /^\d/.test(l) && l.endsWith(',NRT')).length, 1);
+  const s = toCsv('sensors', sensors, { ...meta, nrt: { viirs: [first] } }).split('\r\n');
+  assert.ok(s.includes('year,month,sensor,value,product'));
+  assert.ok(s.some((l) => l.includes(',viirs,') && l.endsWith(',NRT')));
+});
+
+test('R window in the header is the fitted span when given', () => {
+  const { meta, cells } = fixtureExport();
+  const out = toCsv('calendar', cells, { ...meta, R: { ...meta.R, fit: { from: '2012-02', to: '2021-12' } } });
+  assert.match(out, /# R: .*window=2012-02\.\.2021-12/);
 });

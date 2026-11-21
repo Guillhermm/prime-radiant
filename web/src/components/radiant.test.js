@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { COMPACT, PLACEHOLDER_CLASS, RADIANT, monthAngles, placeholderCells, stepSlice, radiantLabel, radiantModel, ringRadii, sectorPath, selectionShape } from './radiant.js';
+import { PROV_ARC, provisionalArcs, provisionalWords } from './radiant.js';
 
 const cells = [];
 for (let y = 2001; y <= 2003; y++) for (let m = 1; m <= 12; m++) cells.push({ year: y, month: m, value: m === 2 && y === 2002 ? null : m * 10 });
@@ -109,4 +110,19 @@ test('stepSlice moves through time, by month and by year, and skips missing slic
   assert.deepEqual(stepSlice(slices, { year: 2001, month: 5 }, 'End'), { year: 2002, month: 2 });
   assert.equal(stepSlice(slices, { year: 2001, month: 5 }, 'Enter'), null);
   assert.equal(stepSlice([], null, 'ArrowLeft'), null);
+});
+
+test('provisional arc: one per run of NRT months with data, 2 units outside the rim, named in the label', () => {
+  const nrt = (year, month, value = 5) => ({ year, month, value, provisional: true });
+  const cs = [{ year: 2026, month: 7, value: 9 }, nrt(2026, 8), nrt(2026, 9), nrt(2026, 10)];
+  const arcs = provisionalArcs(cs);
+  assert.equal(arcs.length, 1);
+  assert.deepEqual([arcs[0].from, arcs[0].to], ['2026-08', '2026-10']);
+  assert.equal(PROV_ARC.r, RADIANT.outer + 2);
+  assert.match(arcs[0].d, new RegExp(`A${PROV_ARC.r} ${PROV_ARC.r} 0 0 1 `), 'a quarter turn is a small arc');
+  assert.equal(provisionalWords(cs), 'Aug–Oct 2026 provisional');
+  assert.equal(provisionalWords([nrt(2025, 12), nrt(2026, 1)]), 'Dec 2025–Jan 2026 provisional');
+  assert.equal(provisionalWords([{ ...nrt(2026, 10), value: null }]), '', 'a month without data draws no arc');
+  assert.equal(provisionalArcs([nrt(2026, 2), nrt(2026, 4)]).length, 2, 'a gap splits the arc');
+  assert.deepEqual(radiantModel(cs, { aoiCells: 10 }).arcs, arcs);
 });

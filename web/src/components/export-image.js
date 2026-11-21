@@ -1,6 +1,7 @@
 import { BINS, NODATA } from '../bins.js';
 import { MONTH_ABBR, monthLabel } from '../format.js';
-import { gridModel } from './calendar-grid.js';
+import { gridModel, provisionalRun, provisionalSpan } from './calendar-grid.js';
+import { PROVISIONAL_NRT } from '../../../core/caveats.js';
 import { legendModel, RAMP_TICKS } from './legend.js';
 import { radiantModel } from './radiant.js';
 import { svgEl } from './icons.js';
@@ -109,6 +110,7 @@ export const imageModel = ({ cells, aoiCells, title, bbox, dataVersion, citation
   const at = (v) => Number(v.toFixed(2));
   items.push({ el: 'g', a: { transform: `translate(${at(cx)} ${at(cy)}) scale(${at(k * 10000) / 10000})` }, children: [
     ...rad.slices.map((s) => ({ el: 'path', a: { d: s.d, fill: P_.bins[s.bin] } })),
+    ...rad.arcs.map((a) => ({ el: 'path', a: { d: a.d, fill: 'none', stroke: P_.muted, 'stroke-width': 2, 'data-mark': 'provisional' } })),
     ...rad.labels.map((l) => ({ el: 'text', a: { x: l.x, y: l.y, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: P_.muted, 'font-size': 7.5, 'font-weight': 500, 'font-family': FONT }, text: l.text })),
   ] });
   y = Math.max(y, top + RS) + 28;
@@ -119,6 +121,20 @@ export const imageModel = ({ cells, aoiCells, title, bbox, dataVersion, citation
   const colX = (c) => P + L + c * (colW + colGap);
   MONTH_ABBR.forEach((m, c) => text(at(colX(c) + colW / 2), y + 12, m, { fill: P_.muted, 'font-size': 12, 'font-weight': 500, 'text-anchor': 'middle' }));
   y += 22;
+  // The provisional bracket over the newest row's NRT cells, as in the app.
+  const run = provisionalRun(grid);
+  if (run) {
+    const x0 = at(colX(run.from) + 2);
+    const x1 = at(colX(run.to) + colW - 2);
+    const ly = y + 8;
+    items.push({ el: 'path', a: { d: `M${x0} ${ly + 6}V${ly}H${x1}V${ly + 6}`, fill: 'none', stroke: P_.muted, 'stroke-width': 2, 'data-mark': 'provisional' } });
+    const word = run.to - run.from + 1 < 2 ? 'NRT' : 'Provisional';
+    const mid = at((x0 + x1) / 2);
+    const half = word.length * 3.3 + 4;
+    rect({ x: at(mid - half), y: ly - 6, width: at(2 * half), height: 12, fill: P_.bg });
+    text(mid, ly + 4, word, { fill: P_.muted, 'font-size': 11, 'font-weight': 600, 'text-anchor': 'middle' });
+    y += 18;
+  }
   for (const row of grid.rows) {
     text(P, y + cellH / 2 + 4.5, String(row.year), { fill: P_.muted, 'font-size': 13, 'font-weight': 500, 'font-family': MONO });
     row.cells.forEach((m, c) => {
@@ -143,7 +159,7 @@ export const imageModel = ({ cells, aoiCells, title, bbox, dataVersion, citation
 
   // Legend: the stepped density bar, then the marks, then the unit.
   y += 20;
-  const lm = legendModel();
+  const lm = legendModel({ provisional: Boolean(run) });
   text(P, y, 'Density, fire-cell-days per 1,000 grid cells', { 'font-size': 13, 'font-weight': 600 });
   y += 10;
   const stepW = 58;
@@ -165,6 +181,8 @@ export const imageModel = ({ cells, aoiCells, title, bbox, dataVersion, citation
     else if (mk.id === 'terra-only') {
       rect({ ...sw, fill: P_.surface2, stroke: P_.borderStrong, 'stroke-dasharray': '3 2', x: sx + 0.5, y: sy + 0.5, width: 17, height: 17 });
       text(sx + 9, sy + 13, 'T', { fill: P_.muted, 'font-size': 10, 'font-weight': 600, 'text-anchor': 'middle', 'font-family': MONO });
+    } else if (mk.id === 'provisional') {
+      items.push({ el: 'path', a: { d: `M${sx + 1} ${sy + 12}V${sy + 6}H${sx + 17}V${sy + 12}`, fill: 'none', stroke: P_.muted, 'stroke-width': 2 } });
     } else {
       rect({ ...sw, fill: P_.surface2, stroke: P_.border });
       if (mk.id === 'estimated') items.push({ el: 'path', a: { d: `M${sx + 11} ${sy}h4a3 3 0 0 1 3 3v4z`, fill: P_.text, 'fill-opacity': 0.55 } });
@@ -183,6 +201,13 @@ export const imageModel = ({ cells, aoiCells, title, bbox, dataVersion, citation
   y += 20;
   items.push({ el: 'line', a: { x1: P, x2: W - P, y1: y, y2: y, stroke: P_.border, 'stroke-width': 1 } });
   y += 22;
+  const span = provisionalSpan(cells);
+  if (span) {
+    for (const line of wrap(`${span}: ${PROVISIONAL_NRT}.`, charsFor(W - 2 * P, 12.5))) {
+      text(P, y, line, { 'font-size': 12.5, 'font-weight': 600, 'data-line': 'provisional' });
+      y += 18;
+    }
+  }
   text(P, y, `${dataLine({ dataVersion, citation, synthetic })} · Exported ${generated} · Unit: fire-cell-days`, { 'font-size': 12.5, 'font-weight': 500 });
   for (const line of synthetic ? [] : wrap(citation ?? '', charsFor(W - 2 * P, 12))) {
     y += 17;

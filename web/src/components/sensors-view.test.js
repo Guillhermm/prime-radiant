@@ -4,6 +4,7 @@ import { sensorPoints, sensorsSummary } from '../sensors-model.js';
 import { harmonize } from '../../../core/index.js';
 import { satelliteSpans } from '../satellites.js';
 import { fitWindow } from '../view-data.js';
+import { partialEntry, withBands, whyCard, WHY_SOURCES, LEADER_AFTER } from './sensors-view.js';
 import { answerModel, axisScale, sensorsFoot, chartModel, pointLines, ratioNote, sensorsTable, sensorsWidth, stepsModel } from './sensors-view.js';
 
 const series = (id, start, values) => ({ id, unit: 'fire-cell-days', start, values, method: { id: 'raw', version: 1 }, comparable: false });
@@ -128,18 +129,18 @@ test('tooltip and table: the harmonized value core gives and its source; not ope
   assert.deepEqual(pointLines(pts[0]), ['2010', 'Harmonized 372, estimated', 'S-NPP not operating · NOAA-20 not operating · MODIS 186']);
   const t = sensorsTable(pts, { step: 'year', r: 2.516, synthetic: true });
   assert.equal(t.caption, 'Fire-cell-days per year, by sensor. R = 2.52. Synthetic data, not real fire detections.');
-  assert.deepEqual(t.columns, ['MODIS', 'S-NPP', 'NOAA-20', 'Harmonized', 'Source']);
-  assert.deepEqual(t.rows.at(-1).cells, ['186', 'Not operating', 'Not operating', '372', 'MODIS × R, estimated']);
-  assert.equal(t.rows[0].cells[4], 'S-NPP and NOAA-20 × K, estimated');
+  assert.deepEqual(t.columns, ['MODIS', 'S-NPP', 'NOAA-20', 'Harmonized', 'Middle half', 'Source']);
+  assert.deepEqual(t.rows.at(-1).cells, ['186', 'Not operating', 'Not operating', '372', '', 'MODIS × R, estimated']);
+  assert.equal(t.rows[0].cells[5], 'S-NPP and NOAA-20 × K, estimated');
   assert.equal(sensorsTable(pts, { step: 'year', r: null }).caption, 'Fire-cell-days per year, by sensor.');
 });
 
 test('the chart key names the dotted center only when core marks a month estimated', () => {
   const { sum } = summary();
-  assert.match(sensorsFoot(sum), /Dotted: NOAA-20\. Band: harmonized, dotted where estimated\.$/);
-  assert.doesNotMatch(sensorsFoot({ ...sum, months: sum.months.map((m) => ({ ...m, estimated: false })) }), /dotted where/);
+  assert.match(sensorsFoot(sum), /Thick dotted: estimated \(MODIS × R\)\. Dashed: S-NPP\. Thin dotted: NOAA-20\.$/);
+  assert.doesNotMatch(sensorsFoot({ ...sum, months: sum.months.map((m) => ({ ...m, estimated: false })) }), /Thick dotted/);
   assert.match(sensorsFoot(sum), /^Shaded: months used for R\. /);
-  assert.match(sensorsFoot({ ...sum, fit: null, overlap: { from: null, to: null } }), /^No month in this range where MODIS and S-NPP both flew\. Dashed/);
+  assert.match(sensorsFoot({ ...sum, fit: null, overlap: { from: null, to: null } }), /^No month in this range where MODIS and S-NPP both flew\. Thick dotted/);
 });
 
 // 2000-11 to 2003-12: MODIS only, Terra alone until 2002-06 (core leaves those months null, flagged terra-only).
@@ -172,9 +173,10 @@ test('chart: partial years are hollow and off the lines, the foot says so; label
   assert.deepEqual(m.hollow.map((p) => p.id), ['modis', 'harmonized'], '2000 MODIS (two months) and the 2002 harmonized sum');
   assert.equal(m.lines.modis.split('M').length - 1, 1, 'one MODIS run, from 2001');
   assert.ok(!m.lines.modis.startsWith(`M${m.xs[0].toFixed(1)} `), 'the 2000 point is not on the line');
-  assert.ok(m.lines.harmonized.startsWith(`M${m.xs[3].toFixed(1)} `), 'the harmonized line starts at the first whole year, 2003');
-  assert.deepEqual(m.spans.map((t) => t.text), ['2000, Nov–Dec', '2002, Jul–Dec'], 'each partial year names the months its sum covers');
-  assert.match(sensorsFoot(sum, pts), /Dashed: S-NPP\. Dotted: NOAA-20\. Band: harmonized, dotted where estimated\. Hollow: partial years, off the lines\.$/);
+  assert.equal(m.lines.harmonized, '', 'every harmonized year is estimated: no solid line');
+  assert.ok(m.estimated.startsWith(`M${m.xs[3].toFixed(1)} `), 'the dotted estimated line starts at the first whole year, 2003');
+  assert.equal(m.spans, undefined, 'partial-year words leave the plot (DES-8)');
+  assert.match(sensorsFoot(sum, pts), /Dashed: S-NPP\. Thin dotted: NOAA-20\. Hollow: partial years \(2000 Nov–Dec; 2002 Jul–Dec\)\.$/);
   assert.doesNotMatch(sensorsFoot(sum, pts.filter((p) => !p.partial.length)), /Hollow/);
   // Equal-ish values at 0: labels 16 units apart, the lowest above the axis text.
   const flat = [{ key: '2010', modis: 0, viirs: 1, noaa20: 2, harmonized: 3, estimated: false, sources: [], partial: [] }, { key: '2011', modis: 0, viirs: 1, noaa20: 2, harmonized: 3, estimated: false, sources: [], partial: [] }];
@@ -190,5 +192,73 @@ test('the viewBox follows the pixel width within bounds', () => {
   assert.equal(sensorsWidth(200), 280);
   assert.equal(sensorsWidth(800.4), 800);
   assert.equal(sensorsWidth(5000), 1400);
+});
+
+// Two years by month: 2005 all MODIS x R with a band, 2006 observed, 2006-08..10 provisional.
+const banded = () => {
+  const keys = Array.from({ length: 24 }, (_, i) => `${2005 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`);
+  const months = keys.map((k, i) => (i < 12
+    ? { value: 20, estimated: true, source: 'MODIS × R', band: { low: 15, high: 30 }, provisional: false, provisionalSensors: { modis: false, viirs: false, noaa20: false } }
+    : { value: 40, estimated: false, source: 'S-NPP', provisional: i >= 19 && i <= 21, provisionalSensors: { modis: false, viirs: i >= 19 && i <= 21, noaa20: false } }));
+  const pts = (step) => keys.map((key, i) => ({ key, modis: 10, viirs: i < 12 ? null : 40, noaa20: null, harmonized: months[i].value, estimated: months[i].estimated, sources: [months[i].source], provisional: months[i].provisionalSensors, harmonizedProvisional: months[i].provisional, partial: [] }));
+  return { keys, months, pts };
+};
+
+test('band: months keep the model bounds, a whole estimated year sums them; observed rows have none (gate V8, C3)', () => {
+  const { months, pts } = banded();
+  const byMonth = withBands(pts('month'), months, '2005-01', 'month');
+  assert.deepEqual(byMonth[0].band, { low: 15, high: 30 });
+  assert.equal(byMonth[12].band, null);
+  const years = [
+    { key: '2005', harmonized: 240, partial: [], estimated: true, sources: ['MODIS × R'] },
+    { key: '2006', harmonized: 480, partial: [], estimated: false, sources: ['S-NPP'] },
+  ];
+  const byYear = withBands(years, months, '2005-01', 'year');
+  assert.deepEqual(byYear[0].band, { low: 180, high: 360 });
+  assert.equal(byYear[1].band, null);
+  assert.deepEqual(byYear[1].provisionalMonths, [8, 9, 10]);
+  assert.equal(partialEntry({ key: '2026', span: 'Jan–Oct', provisionalMonths: [8, 9, 10] }), '2026 Jan–Oct, Aug–Oct provisional');
+  assert.equal(partialEntry({ key: '2002', span: 'Jul–Dec', provisionalMonths: [] }), '2002 Jul–Dec');
+});
+
+test('chart: band shape on estimated months, provisional bracket by month only, labels in a gutter sized to them', () => {
+  const { months, pts } = banded();
+  const p = withBands(pts('month'), months, '2005-01', 'month');
+  const m = chartModel(p, { width: 960, step: 'month' });
+  assert.equal(m.bands.length, 1, 'one run of banded months');
+  assert.ok(m.bracket, 'a bracket over Aug–Oct 2006');
+  assert.ok(m.bracket.x1 >= m.left && m.bracket.x2 <= m.left + m.innerW && m.bracket.y < m.top);
+  assert.equal(chartModel(p, { width: 960, step: 'month', visible: ['modis', 'viirs'] }).bands.length, 0, 'the Harmonized chip hides the band');
+  const longest = Math.max(...m.labels.map((l) => l.text.length));
+  assert.ok(m.right >= 10 + longest * 7 && m.right <= 19 + longest * 7.6, `gutter ${m.right} fits the longest label`);
+  m.labels.forEach((l) => assert.ok(l.x > m.left + m.innerW, 'labels sit right of the plot'));
+  m.labels.filter((l) => l.leader).forEach((l) => assert.ok(Math.abs(l.leader.y2 - l.leader.y1) > LEADER_AFTER));
+  assert.equal(m.xticks[0].anchor, 'start', 'the first year starts at the plot edge');
+  const year = chartModel([{ key: '2005', modis: 1, viirs: 2, noaa20: null, harmonized: 2, estimated: false, sources: [], partial: [], provisional: { viirs: true } }, { key: '2006', modis: 1, viirs: 2, noaa20: null, harmonized: 2, estimated: false, sources: [], partial: [] }], { width: 960 });
+  assert.equal(year.bracket, null, 'by year the caption names the provisional months instead');
+});
+
+test('tooltip, table and foot: band range, provisional words, P superscript and NRT source', () => {
+  const { months, pts } = banded();
+  const p = withBands(pts('month'), months, '2005-01', 'month');
+  assert.deepEqual(pointLines(p[0]).slice(0, 2), ['Jan 2005', 'Harmonized 20, estimated; middle half of yearly ratios 15–30']);
+  assert.equal(pointLines(p[21])[0], 'Oct 2006, provisional');
+  const t = sensorsTable(p, { step: 'month', r: 2 });
+  const oct = t.rows.find((r) => r.header === 'Oct 2006');
+  assert.deepEqual(oct.cells[1], { text: '40', sup: { text: 'P', title: 'Provisional (NRT)' } });
+  assert.match(oct.cells[5], /, NRT$/);
+  assert.equal(t.rows.find((r) => r.header === 'Jan 2005').cells[4], '15–30');
+  assert.match(t.caption, /P: provisional \(NRT\)/);
+  const sum = { months, fit: { from: '2006-01', to: '2006-12' }, overlap: { from: '2006-01', to: '2006-12' } };
+  assert.equal(sensorsFoot(sum, p), 'Shaded: months used for R. Band: middle half of yearly ratios, on estimated months. Thick dotted: estimated (MODIS × R). Dashed: S-NPP. Thin dotted: NOAA-20.');
+  assert.doesNotMatch(sensorsFoot(sum, p.map((x) => ({ ...x, band: null }))), /Band/, 'no estimated month in range: no band in the caption');
+  assert.equal(WHY_SOURCES.length, 3);
+  assert.equal(typeof whyCard, 'function');
+});
+
+test('shared end labels keep sensor names as written, only "harmonized" is lowercased', () => {
+  const p = (key) => ({ key, modis: 4, viirs: null, noaa20: 4, harmonized: 4, estimated: false, sources: [], partial: [] });
+  const m = chartModel([p('2024'), p('2025')], { width: 960 });
+  assert.deepEqual(m.labels.map((l) => l.text), ['MODIS = NOAA-20 = harmonized']);
 });
 

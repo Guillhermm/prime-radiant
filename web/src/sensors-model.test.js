@@ -73,3 +73,83 @@ test('an S-NPP outage month filled by NOAA-20 is named NOAA-20 × K but is not t
   assert.equal(s.months[34].source, 'NOAA-20 × K');
   assert.equal(s.kExample.month, '2013-12');
 });
+
+import { ratioBand, scatterModel, BAND_LABEL, BIG_FIRE_CAVEAT, OVERPASS_TEXT } from './sensors-model.js';
+
+test('NRT: a month is provisional when the product that supplied it is NRT; raw sensors carry their own flag', () => {
+  const { sensors, manifest, h } = sample();
+  const nrt = { ...manifest, nrt_months: { modis: ['2010-01'], viirs: ['2012-02'], noaa20: ['2013-12'] } };
+  const m = fromCore(sensors, h, nrt);
+  assert.deepEqual([m[0].provisional, m[1].provisional, m[25].provisional, m[47].provisional], [true, false, true, true]);
+  assert.deepEqual(m[0].provisionalSensors, { modis: true, viirs: false, noaa20: false });
+  assert.equal(fromCore(sensors, h, manifest)[0].provisional, false, 'no nrt_months: nothing provisional');
+  const pts = sensorPoints(sensors, m, 'month');
+  assert.equal(pts.find((p) => p.key === '2010-01').provisional.modis, true);
+  const y = sensorPoints(sensors, m, 'year');
+  assert.equal(y.find((p) => p.key === '2012').provisional.viirs, true);
+  assert.equal(y.find((p) => p.key === '2011').harmonizedProvisional, false);
+});
+
+test('ratioBand: middle half of the yearly ratios on the fit months, null with fewer than 5 years', () => {
+  const mk = (ratios) => {
+    const modis = series('modis', '2012-01', months(12 * ratios.length, () => 10));
+    const viirs = series('viirs', '2012-01', months(12 * ratios.length, (i) => 10 * ratios[Math.floor(i / 12)]));
+    return { modis, viirs };
+  };
+  const manifest = { partial_months: {} };
+  const R = { window: { from: '2002-08', to: '2021-12' }, level: 'aoi' };
+  const b = ratioBand(mk([1, 2, 3, 4, 5]), R, manifest);
+  assert.equal(b.label, BAND_LABEL);
+  assert.deepEqual([b.q1, b.q3, b.years, b.level], [2, 4, 5, 'aoi']);
+  assert.deepEqual(b.yearly.map((y) => y.ratio), [1, 2, 3, 4, 5]);
+  assert.equal(ratioBand(mk([1, 2, 3]), R, manifest), null);
+  assert.equal(ratioBand(mk([1, 2, 3, 4]), R, manifest), null, 'four years are under the floor');
+  assert.equal(ratioBand(mk([1, 2, 3, 4, 5]), { ...R, window: { from: '2012-01', to: '2014-12' } }, manifest), null, 'window leaves 3 years');
+  assert.equal(ratioBand(mk([1, 2, 3, 4, 5]), null, manifest), null);
+  assert.equal(ratioBand(mk([1, 2, 3, 4, 5]), R, { partial_months: { viirs: ['2012-01'] } }).years, 5, 'a partial month is skipped, its year stays');
+});
+
+test('summary: estimated MODIS × R months carry band = MODIS count x quartiles; other months do not', () => {
+  const { sensors, manifest, h } = sample();
+  const s = sensorsSummary(sensors, h, manifest);
+  assert.equal(s.caveat, BIG_FIRE_CAVEAT);
+  assert.match(s.overpass, /^Terra passes about 10:30/);
+  assert.equal(s.overpass, OVERPASS_TEXT);
+  // only 2012 and part of 2013 overlap: fewer than 5 years, so no band
+  assert.equal(s.band, null);
+  assert.equal(s.months[0].band, undefined);
+});
+
+test('summary band on a long record', () => {
+  const n = 12 * 8;
+  const ratios = [1.5, 1.8, 2, 2.2, 2.4, 2.6, 2.8, 3];
+  const modis = series('modis', '2012-01', months(n, () => 10));
+  const viirs = series('viirs', '2012-01', months(n, (i) => 10 * ratios[Math.floor(i / 12)]));
+  const sensors = { modis: { ...modis, start: '2004-01' }, viirs: { ...viirs, start: '2004-01', values: viirs.values.map((v, i) => (i >= 12 ? v : null)) } };
+  const manifest = { month0: '2004-01', last_month: '2011-12', coverage: { modis: ['2004-01', '2011-12'], viirs: ['2005-01', '2011-12'], noaa20: null }, partial_months: {} };
+  const h = harmonize([{ level: 'aoi', ...sensors }], manifest, { rWindow: { to: '2030-12' } });
+  const s = sensorsSummary(sensors, h, manifest);
+  assert.equal(s.band.years, 7);
+  const m0 = s.months[0];
+  assert.deepEqual(m0.band, { low: m0.value * (s.band.q1 / s.band.median), high: m0.value * (s.band.q3 / s.band.median) });
+  assert.ok(m0.band.low <= m0.value && m0.value <= m0.band.high, 'the estimate sits inside its own band');
+  assert.equal(s.months[13].band, undefined, 'S-NPP months are observed');
+});
+
+test('scatterModel: months both sensors counted, zeros counted aside, fitted excludes partial months, R line through the points x range', () => {
+  const sensors = { modis: series('modis', '2013-01', [10, 0, 100, null, 5, 40]), viirs: series('viirs', '2013-01', [20, 3, 210, 4, 0, 50]) };
+  const manifest = { partial_months: { viirs: ['2013-06'] } };
+  const sc = scatterModel(sensors, { value: 2 }, { from: '2013-01', to: '2013-06' }, manifest);
+  assert.deepEqual(sc.points, [
+    { month: '2013-01', modis: 10, viirs: 20, fitted: true },
+    { month: '2013-03', modis: 100, viirs: 210, fitted: true },
+    { month: '2013-06', modis: 40, viirs: 50, fitted: false },
+  ]);
+  assert.equal(sc.zeros, 2);
+  assert.equal(sc.fittedZeros, 2);
+  assert.equal(scatterModel(sensors, { value: 2 }, { from: '2013-01', to: '2013-03' }, manifest).fittedZeros, 1, '2013-05 is outside the fit');
+  assert.deepEqual(sc.line, { slope: 2, from: { modis: 10, viirs: 20 }, to: { modis: 100, viirs: 200 } });
+  assert.equal(scatterModel(sensors, { value: null }, null).line, null);
+  assert.equal(scatterModel({ modis: series('m', '2012-01', [7]), viirs: series('v', '2012-01', [9]) }, { value: 2 }, { from: '2012-01', to: '2012-12' }).points[0].fitted, false, 'the partial S-NPP start month');
+  assert.deepEqual(scatterModel({ modis: series('m', '2012-01', [null]), viirs: series('v', '2012-01', [null]) }, { value: 2 }, null), { points: [], zeros: 0, fittedZeros: 0, line: null });
+});

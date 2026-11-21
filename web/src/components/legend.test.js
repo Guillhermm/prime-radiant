@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { UNIT_SENTENCE, legendModel } from './legend.js';
+import { anomalyLegendModel } from './legend.js';
 
 test('legend lists seven bins, no data, marks and the unit', () => {
   const m = legendModel();
@@ -27,4 +28,11 @@ test('stepped bar ticks are the lower class edges, one per density class', async
   const { RAMP_TICKS } = await import('./legend.js');
   assert.deepEqual(RAMP_TICKS, ['0', '1', '4', '16', '64', '256', '1024+']);
   assert.equal(RAMP_TICKS.length, legendModel().bins.length);
+});
+
+test('both legends key the provisional bracket', () => {
+  assert.ok(legendModel({ provisional: true }).marks.some((k) => k.id === 'provisional' && k.label === 'Provisional (NRT)'));
+  assert.ok(anomalyLegendModel({ provisional: true }).marks.some((k) => k.id === 'provisional'));
+  assert.ok(!legendModel().marks.some((k) => k.id === 'provisional'), 'no key without a provisional month');
+  assert.ok(!anomalyLegendModel().marks.some((k) => k.id === 'provisional'));
 });

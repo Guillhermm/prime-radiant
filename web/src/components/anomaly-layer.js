@@ -1,7 +1,7 @@
 import { binClass } from '../bins.js';
 import { MONTH_NAMES, monthLabel } from '../format.js';
 import { mount as mountTable, tableModel } from './data-table.js';
-import { gridModel, cellLabel, initialPosition, nextPosition } from './calendar-grid.js';
+import { gridModel, cellLabel, initialPosition, nextPosition, bracketRow, provisionalRun, provisionalCell, readoutText, PROVISIONAL_CAPTION } from './calendar-grid.js';
 import { h } from './h.js';
 
 /**
@@ -90,6 +90,13 @@ export const anomalyGridModel = (cells, { aoiCells }) => {
 // Only an exact 0 or 1 is the lowest or highest of its month; a rank that merely rounds there is not.
 const extremeWord = (rank) => ({ 0: 'Low', 1: 'High' })[rank] ?? null;
 
+/** "Lowest October since 2002": the record wording for an exact 0 or 1 rank, null otherwise or without the pool's years. */
+export const recordWords = (cell) => {
+  const word = { 0: 'Lowest', 1: 'Busiest' }[cell.rank];
+  const years = Array.isArray(cell.medianYears) && cell.medianYears.length ? cell.medianYears : null;
+  return word && years ? `${word} ${MONTH_NAMES[cell.month - 1]} since ${Math.min(...years)}` : null;
+};
+
 const sideWords = { 'below median': 'Below the median', 'near median': 'Near the median', 'above median': 'Above the median' };
 
 /**
@@ -102,9 +109,14 @@ export const anomalyAnswer = (cells) => {
   const c = ranked[0];
   const name = MONTH_NAMES[c.month - 1];
   const flagged = ranked.filter((x) => x.flagged);
+  const pct = `${ordinal(Math.round(c.rank * 100))} percentile`;
+  const record = recordWords(c);
   return {
     cell: c,
-    headline: `${monthLabel(c.year, c.month)} · ${ordinal(Math.round(c.rank * 100))} percentile`,
+    when: monthLabel(c.year, c.month),
+    provisional: c.provisional === true,
+    // A record keeps its percentile in parentheses; any other rank is the percentile alone.
+    headline: record ? `${record} (${pct})` : `${monthLabel(c.year, c.month)} · ${pct}`,
     sentence: `${c.flagged ? 'Flagged as unusual' : sideWords[side(divClass(c.rank))]} for ${/^[AEIOU]/.test(name) ? 'an' : 'a'} ${name}.`,
     flagged,
     flaggedText: `${flagged.length} ${flagged.length === 1 ? 'month' : 'months'} flagged in this range`,
@@ -120,10 +132,14 @@ export const anomalyTableModel = (cells, { synthetic = false } = {}) => {
     if (c.value === null) return 'No data';
     if (typeof c.rank !== 'number') return 'No rank';
     const word = { 0: 'record low', 1: 'record high' }[c.rank];
-    return `${word ?? ordinal(Math.round(c.rank * 100))}${c.flagged ? ', flagged' : ''}`;
+    // A provisional record says so in words; any other provisional rank gets the superscript P.
+    if (word && c.provisional) return `${word} (provisional)${c.flagged ? ', flagged' : ''}`;
+    const text = `${word ?? ordinal(Math.round(c.rank * 100))}${c.flagged ? ', flagged' : ''}`;
+    return c.provisional ? provisionalCell(text) : text;
   };
+  const prov = cells.some((c) => c.provisional) ? ` ${PROVISIONAL_CAPTION}` : '';
   return tableModel({
-    caption: `Percentile of each month among the same month in earlier years.${synthetic ? ' Synthetic data, not real fire detections.' : ''}`,
+    caption: `Percentile of each month among the same month in earlier years.${prov}${synthetic ? ' Synthetic data, not real fire detections.' : ''}`,
     corner: 'Year',
     columns: MONTH_NAMES.map((m) => m.slice(0, 3)),
     rows: years.map((y) => ({ header: String(y), cells: MONTH_NAMES.map((_, i) => text(at.get(`${y}-${i + 1}`))) })),
@@ -162,7 +178,7 @@ export const mount = (container, deps) => {
     node.tabIndex = 0;
     if (focus) node.focus();
   };
-  const showReadout = (node) => { const m = node && modelAt(node); readout.textContent = m ? m.label : ''; };
+  const showReadout = (node) => { const m = node && modelAt(node); readout.textContent = m ? readoutText(m.label, m.provisional) : ''; };
 
   const buildGrid = () => {
     nodes.clear();
@@ -183,7 +199,8 @@ export const mount = (container, deps) => {
         nodes.set(key(r, c), node);
         return node;
       })));
-    const grid = h('div', { role: 'grid', class: 'cal-grid', 'aria-label': 'Anomaly versus median, by month and year', 'aria-rowcount': rows.length + 1, 'aria-colcount': 13 }, header, rows);
+    const run = provisionalRun(model);
+    const grid = h('div', { role: 'grid', class: 'cal-grid', 'aria-label': 'Anomaly versus median, by month and year', 'aria-rowcount': rows.length + 1, 'aria-colcount': 13 }, header, run ? bracketRow(run) : null, rows);
     gridHost.replaceChildren(grid);
     grid.addEventListener('focusin', (ev) => { const n = cellOf(ev.target); if (n) { activate(posOf(n)); showReadout(n); } });
     grid.addEventListener('mouseover', (ev) => { const n = cellOf(ev.target); if (n) showReadout(n); });

@@ -37,12 +37,16 @@ const peakText = (rank) => {
   return rank === 1 ? 'record high' : `peak ${ordinal(Math.round(rank * 100))} percentile`;
 };
 
-/** One row of the list: what the button says, its accessible name, and the cell it selects. */
-export const periodModel = (p) => {
+/**
+ * One row of the list: what the button says, its accessible name, and the cell it selects.
+ * `provisional` lists the NRT months ("YYYY-MM"); a run holding one says so on its second line.
+ */
+export const periodModel = (p, { provisional = [] } = {}) => {
   const a = ymOf(p.from);
   const b = ymOf(p.to);
   const sensors = p.confirmedBy.map((s) => SENSOR_NAMES[s] ?? s);
-  const parts = [`${p.months} ${p.months === 1 ? 'month' : 'months'}`, peakText(p.maxRank), sensors.length ? `confirmed on ${sensors.join(' and ')}` : null].filter(Boolean);
+  const prov = provisional.some((m) => m >= p.from && m <= p.to);
+  const parts = [`${p.months} ${p.months === 1 ? 'month' : 'months'}`, peakText(p.maxRank), sensors.length ? `confirmed on ${sensors.join(' and ')}` : null, prov ? 'provisional' : null].filter(Boolean);
   const when = p.from === p.to ? monthLabel(a.year, a.month) : `${monthLabel(a.year, a.month)} to ${monthLabel(b.year, b.month)}`;
   return { label: periodLabel(p), meta: parts.join(' · '), name: [when, ...parts].join(', '), first: a };
 };
@@ -82,8 +86,8 @@ export const disclosure = (summary, ...body) => h('details', { class: 'disclosur
   h('summary', {}, h('span', { text: summary }), icon('chevron', 'disclosure-chevron')), ...body);
 
 /** Flagged periods card. onSelect receives {year, month} of a period's first month. */
-export const periodsCard = (periods, { onSelect }) => {
-  const rows = periods.map(periodModel);
+export const periodsCard = (periods, { onSelect, provisional = [] }) => {
+  const rows = periods.map((p) => periodModel(p, { provisional }));
   return h('section', { class: 'card flag-periods', 'aria-labelledby': 'flag-periods-title' },
     h('h2', { id: 'flag-periods-title', text: 'Flagged periods' }),
     h('p', { class: 'sub', text: 'Runs of consecutive flagged months in this range, newest first. Pick one to open its first month.' }),
