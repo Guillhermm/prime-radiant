@@ -586,17 +586,17 @@ Who and how: QA, product and the designer (Foundation) and the physicist and the
 | F3 [QA-4, DES-17] | Fixed 2026-11-20. The Grid/Table toggle under "vs median" does nothing and throws `setTable is not a function` (`web/src/main.js:126`) | web |
 | F4 [QA-3] | Fixed 2026-11-20. Changing the period on a state turns it into a bounding box: Bahia 2025 goes from 25,582 to 43,917 and the title becomes "Custom area" | web |
 | F5 [QA-2] | Fixed 2026-11-20. A deep link or reload on a state's Outlook (`#aoi=region:BR-MT&view=hindcast`) renders an empty page; through the tab it works | web |
-| F6 [PHY-2, REV-2, PRD-2, QA-14] | Near-real-time months (MODIS 2026-09..10, VIIRS 2026-08..10, `nrt_months` in the manifest) are marked provisional only on Outlook. Calendar, Anomalies, Sensors, the CSV (`observed`) and the PNG show them as final, and the headline reads "October 2026 · 0th percentile". October 2026 is the lowest of 25 Octobers in the Pantanal (35 against a median of 1,080) and in Mato Grosso. Input checked: the October NRT files cover all 31 days (about 250,000 NOAA-20 and 245,000 S-NPP detections over Brazil), so the gap is not a missing download; whether the value is real is pending a science check | web, science |
+| F6 [PHY-2, REV-2, PRD-2, QA-14] | Gate V8: the low October is real (all three sensors, all days present); NRT months get a provisional label everywhere, ranks shown with it. Near-real-time months (MODIS 2026-09..10, VIIRS 2026-08..10, `nrt_months` in the manifest) are marked provisional only on Outlook. Calendar, Anomalies, Sensors, the CSV (`observed`) and the PNG show them as final, and the headline reads "October 2026 · 0th percentile". October 2026 is the lowest of 25 Octobers in the Pantanal (35 against a median of 1,080) and in Mato Grosso. Input checked: the October NRT files cover all 31 days (about 250,000 NOAA-20 and 245,000 S-NPP detections over Brazil), so the gap is not a missing download; whether the value is real is pending a science check | web, science |
 
 ### P2: misleading or missing
 
 | ID | Finding | Area |
 |---|---|---|
 | F7 [PHY-3, REV-4] | The method drawer says both "validated (gate V1)" and "Method not yet validated (preliminary)", keeps the stale "NRT type filter planned, M3" line, lists caveats that do not apply (sparse area, poles) and uses sprint jargon | web |
-| F8 [PHY-4, PRD-2] | "0.0x vs October median 1,080" reads as no fire (true ratio 0.03); the year rank uses the years on screen while the median uses 2002-2025; the grid's Median row (Dec 276) and the card (Dec 301) differ without saying which years; a sparse area shows "Peak month January" when every median is 0, and ties are not stated | web, science |
+| F8 [PHY-4, PRD-2] | Gate V8: rejected as shown; rules in `docs/gates/V8.md` C2. "0.0x vs October median 1,080" reads as no fire (true ratio 0.03); the year rank uses the years on screen while the median uses 2002-2025; the grid's Median row (Dec 276) and the card (Dec 301) differ without saying which years; a sparse area shows "Peak month January" when every median is 0, and ties are not stated | web, science |
 | F9 [PHY-6, REV-3, QA-8] | Exports are not self-describing: the CSV lists caveat ids without text and has no `source`, `factor`, `provisional` or `days_observed` columns; neither file states the area rule, data cut-off or type filtering; the PNG carries no method, R or caveats and is the calendar from every tab (QA-10); the CSV's R window `2002-08..2021-12` differs from the app's `2012-02..2021-12` | web |
 | F10 [REV-1, REV-5] | No "how to cite" for the app or a figure, no app release or version, and the data build date and the NRT/standard boundary are not shown | web |
-| F11 [PHY-5] | The Sensors band has a constant width and reads as an uncertainty range, but is not one; the R interval is not carried into 2002-2011. Observed S-NPP/MODIS falls in big-fire months (Pantanal 1.49 in August 2020, 1.30 in June 2024, against monthly R 1.89 and 2.10), so the 2002-2007 peaks are probably inflated (V1 caveat; plan item 3 in section 14) | web, science |
+| F11 [PHY-5] | Gate V8: rejected as shown; interquartile band of yearly ratios, scatter and caveat (C3). The Sensors band has a constant width and reads as an uncertainty range, but is not one; the R interval is not carried into 2002-2011. Observed S-NPP/MODIS falls in big-fire months (Pantanal 1.49 in August 2020, 1.30 in June 2024, against monthly R 1.89 and 2.10), so the 2002-2007 peaks are probably inflated (V1 caveat; plan item 3 in section 14) | web, science |
 | F12 [DES-3, PRD-1] | Live, when the data is stale or missing, shows plain text with a raw timestamp, no card, no retry and no way on; November 1-20 is then missing everywhere. Decide whether a 3-day-old snapshot should hide the view | web |
 | F13 [DES-4, PHY-8] | The calendar ramp ticks are fire-cell-days per 1,000 cells while each cell prints the raw count; the ramp has no unit | web |
 | F14 [DES-5, PRD-8] | Anomalies: 2003-2011 are nine empty rows with no explanation (ranks start in the VIIRS era) and the legend overlaps the Grid/Table toggle | web |
@@ -604,7 +604,7 @@ Who and how: QA, product and the designer (Foundation) and the physicist and the
 | F16 [PRD-3, PRD-4] | Scope and export versus the brief: Home does not say the data covers Brazil; the brief suggests a CSV of hotspots, the app exports monthly aggregates without saying why | web |
 | F17 [PRD-6, PRD-10, PRD-11, PHY-7] | Missing for users: fire-season start and end (needs a science check), a year selector for the state ranking, place search on Home and in the picker, biome regions | web, science |
 | F18 [QA-5, QA-9, PRD-13, DES-18] | Terra-only months say "sensors were not operating"; "Total in range 312 months" counts the 20 no-data months; the harmonized record starts July 2002 without saying so; "Busiest year 2007, 5,000" has no estimated mark | web |
-| F19 [PHY-10] | An outage fill can be lower than the partial count it replaces (June 2024: 846 counted in 27 days, filled 830 with the monthly K 0.94); pending: annual K, or the larger of the two | science |
+| F19 [PHY-10] | Gate V8: rejected as built; interim max(partial, NOAA-20 x annual K), day-level fill after a rebuild (C4). An outage fill can be lower than the partial count it replaces (June 2024: 846 counted in 27 days, filled 830 with the monthly K 0.94); pending: annual K, or the larger of the two | science |
 
 ### P3: polish
 
@@ -628,4 +628,4 @@ F1 to F5 and QA-6 are fixed in a local commit (not pushed), reviewed and signed 
 
 ### Suggested order
 
-The remaining code bugs can be fixed locally (commit, no push). F6, F8, F11 and F19 go through `second-foundation:validate` before any number changes. F2, F12, F13 and F15 need a designer spec first. The rest waits for slack or for the plan after judging (section 14).
+The remaining code bugs can be fixed locally (commit, no push). F6, F8, F11 and F19 passed gate V8 on 2026-11-21 with rules to build (`docs/gates/V8.md`). F2, F12, F13 and F15 need a designer spec first. The rest waits for slack or for the plan after judging (section 14).
