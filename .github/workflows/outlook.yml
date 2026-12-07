@@ -46,8 +46,14 @@ jobs:
       - name: Publish to R2 (forecast only)
         run: |
           MODE="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("raw/outlook/manifest.json","utf8")).mode)')"
+          TILES="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("raw/outlook/manifest.json","utf8")).tiles.length)')"
           if [ "$MODE" != "forecast" ]; then
             echo "outlook mode is $MODE, not forecast: nothing published"
+            exit 0
+          fi
+          # With the archive ending before the live window, no cell has the months the model needs.
+          if [ "$TILES" = "0" ]; then
+            echo "outlook has no tiles (archive build ends before the live data): nothing published"
             exit 0
           fi
           node pipeline/publish.js --outlook --in raw/outlook

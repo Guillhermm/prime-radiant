@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hindcastOf } from './outlook.js';
+import { hindcastOf, maxOf, minOf } from './outlook.js';
 
 const s = (cell, T, y, med, value) => ({ tile: 'x10y10', cell, T, y, med, value });
 
@@ -25,4 +25,12 @@ test('hindcastOf takes the latest target month only and counts hits and Brier fr
 
 test('hindcastOf returns null with no test samples', () => {
   assert.equal(hindcastOf({ kind: 'gbt', counts: {}, raw: { all: { s: [], p: [] } } }, '2000-01'), null);
+});
+
+test('maxOf and minOf handle a global-size sample list that Math.max(...spread) cannot', () => {
+  const items = Array.from({ length: 2_000_000 }, (_, i) => ({ T: (i * 7919) % 1_000_003 }));
+  assert.throws(() => Math.max(...items.map((s) => s.T)), RangeError, 'the spread overflows at this size');
+  assert.equal(maxOf(items, (s) => s.T), 1_000_002);
+  assert.equal(minOf(items, (s) => s.T), 0);
+  assert.equal(maxOf([], (s) => s), -Infinity);
 });

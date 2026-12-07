@@ -18,6 +18,10 @@ import { fitGbt, chooseRounds, predictGbt, logit, fitPlatt, applyPlatt, logLoss 
 import { parseTileId } from '../core/grid.js';
 import { FEATURES_GBT, FEATURES_ENSO, ninoAt, cellLat, bootstrapPairedDiff, brier, neighborAnomaly, FEATURES, OUTLOOK_METHOD, featuresAt, fitLogistic, outcome, predict, scoreSet } from '../core/outlook.js';
 
+// Spreading a global build's samples into Math.min/max overflows the call stack, so these loop.
+export const maxOf = (items, f) => { let m = -Infinity; for (const x of items) { const v = f(x); if (v > m) m = v; } return m; };
+export const minOf = (items, f) => { let m = Infinity; for (const x of items) { const v = f(x); if (v < m) m = v; } return m; };
+
 const FOLDS = 5;
 /** Cells whose target median is at most this carry `no-skill` (gate V4 O2). */
 export const NO_SKILL_MEDIAN = 1;
@@ -108,7 +112,7 @@ export function loadCells(dataDir, { liveDir = null } = {}) {
       const e = byCell.get(c);
       if (t.month[i] < n0) { e.v[t.month[i]] = t.viirs[i]; e.n[t.month[i]] = t.noaa20[i]; }
     });
-    raw.push(...byCell.values());
+    for (const e of byCell.values()) raw.push(e);
   }
   // Sparse rows: inside coverage a missing row is 0, outside it is null.
   for (const e of raw) {
@@ -224,7 +228,7 @@ export function fitKind(kind, train, month0, fixedRounds = null) {
   if (kind === 'gbt-enso') return fitEnso(train, month0, fixedRounds);
   let rounds = fixedRounds, valLoss = null;
   if (rounds === null) {
-    const lastYear = Math.max(...train.map((s) => +yearOf(month0, s.T)));
+    const lastYear = maxOf(train, (s) => +yearOf(month0, s.T));
     const tr = train.filter((s) => +yearOf(month0, s.T) < lastYear), va = train.filter((s) => +yearOf(month0, s.T) === lastYear);
     ({ rounds, loss: valLoss } = chooseRounds({ X: col(tr, 'xg'), y: col(tr, 'y') }, { X: col(va, 'xg'), y: col(va, 'y') }, GBT_OPTS));
   }
@@ -244,7 +248,7 @@ export const ENSO_GRID = { depth: [2, 3, 4], lr: [0.05, 0.1] };
 export function fitEnso(train, month0, fixed = null) {
   let tuned = fixed, grid = null, platt = null;
   if (!tuned) {
-    const lastYear = Math.max(...train.map((s) => +yearOf(month0, s.T)));
+    const lastYear = maxOf(train, (s) => +yearOf(month0, s.T));
     const tr = train.filter((s) => +yearOf(month0, s.T) < lastYear), va = train.filter((s) => +yearOf(month0, s.T) === lastYear);
     const T = { X: col(tr, 'xe'), y: col(tr, 'y') }, V = { X: col(va, 'xe'), y: col(va, 'y') };
     grid = [];
@@ -315,7 +319,7 @@ export function trainAndValidate(allSamples, zeroT, month0, { trainTo = '2020-12
   const spatial = blocked(head), spatialAll = blocked(test);
   return {
     kind, model, score: fit.score, ref,
-    raw: { head: raws(head), all: raws(test), low: raws(low), spatial: spatial?.raw ?? null, spatial_all: spatialAll?.raw ?? null }, counts: { train: train.length, test: head.length, test_all: test.length, test_median_le_1: low.length, train_from: addMonths(month0, Math.min(...col(train, 'T'))), train_to: trainTo },
+    raw: { head: raws(head), all: raws(test), low: raws(low), spatial: spatial?.raw ?? null, spatial_all: spatialAll?.raw ?? null }, counts: { train: train.length, test: head.length, test_all: test.length, test_median_le_1: low.length, train_from: addMonths(month0, minOf(train, (s) => s.T)), train_to: trainTo },
     no_skill_share_of_test: (zero + low.length) / (zero + test.length),
     no_skill_test: { median_0: zero, median_le_1: low.length, skill_cells_months: head.length },
     temporal: evaluate(fit, ref, head, month0),
@@ -332,7 +336,7 @@ export function trainAndValidate(allSamples, zeroT, month0, { trainTo = '2020-12
 export function hindcastOf(fitted, month0, { issuedAt = null, cells = null } = {}) {
   const { s, p } = fitted.raw.all;
   if (!s.length) return null;
-  const T = Math.max(...s.map((r) => r.T));
+  const T = maxOf(s, (r) => r.T);
   const target = addMonths(month0, T);
   const through = dayStr(dayNum(`${target}-01`) - 1);
   const byTile = new Map();
@@ -361,7 +365,7 @@ export function hindcastOf(fitted, month0, { issuedAt = null, cells = null } = {
 /** [first, last] year the target month's median is taken over, across the cells that have one (core/baseline.js). */
 export function medianYearsOf(cells, T) {
   const ys = (cells ?? []).flatMap((c) => c.medianYears?.[T] ?? []);
-  return ys.length ? [Math.min(...ys), Math.max(...ys)] : null;
+  return ys.length ? [minOf(ys, (y) => y), maxOf(ys, (y) => y)] : null;
 }
 
 const key = (s) => `${s.tile}:${s.cell}:${s.T}`;

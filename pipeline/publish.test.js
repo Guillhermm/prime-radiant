@@ -209,6 +209,12 @@ test('outlook publish: a hindcast is refused before anything is sent', async () 
   assert.equal(r2.calls.length, 0);
 });
 
+test('outlook publish: a forecast with no tiles is refused before anything is sent', async () => {
+  const r2 = fakeR2();
+  await assert.rejects(publishOutlook({ dir: makeOutlook({ tiles: [] }), env: ENV, fetchFn: r2.fetchFn, log: () => {} }), /fails validation/);
+  assert.equal(r2.calls.length, 0);
+});
+
 test('outlook publish: a manifest tile that is missing fails validation; dry run sends nothing', async () => {
   const r2 = fakeR2();
   await assert.rejects(publishOutlook({ dir: makeOutlook({ tiles: ['x10y7', 'x11y7'], skip: 'x11y7' }), env: ENV, fetchFn: r2.fetchFn, log: () => {} }), /tiles\/x11y7.json/);
