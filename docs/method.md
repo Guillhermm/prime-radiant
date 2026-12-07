@@ -61,6 +61,8 @@ not checked end to end), **assumption** (a choice the team made) or **unverified
 
 - A region is one admin-1 polygon (`pipeline/domain/brazil-admin1.geojson`, Natural Earth
   10m v5.1.2, id `iso_3166_2`). Its mask is a set of grid cells (`core/regions.js`).
+  Polygons that share an `iso_3166_2` id form one region (the global file has 50 such ids, such as
+  the nine cantons coded BA-BIH), named by their distinct names ("Southern Darfur / Eastern Darfur").
 - Every region is built at 0.1 degrees, Amazonas included: it owns the 0.1 degree cells whose
   **center** it contains. A cell goes to the first region (file order) that contains its center,
   so no cell is counted for two regions and the regions never overlap. (A 1 degree majority
