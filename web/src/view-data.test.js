@@ -185,3 +185,49 @@ test('csv R window is the fitted span (R.fit), not the search window', () => {
   const m = csvMeta(r);
   assert.deepEqual(m.R.fit, r.harmonized.fit);
 });
+
+// masked.json over the fixture window: 12 fire-cell-days removed inside BOX, 50 outside it.
+const removedFile = (fine) => {
+  const coarse = new Map();
+  for (const [x, y, v] of fine) { const k = `${Math.floor(x / 10)},${Math.floor(y / 10)}`; coarse.set(k, (coarse.get(k) ?? 0) + v); }
+  return { schema: 1, dataVersion: 'fixture-1', sensor: 'viirs', unit: 'fire-cell-days', from: '2023-01', to: '2023-06',
+    fine: { res: 0.1, cells: fine }, coarse: { res: 1, cells: [...coarse].map(([k, v]) => [...k.split(',').map(Number), v]) } };
+};
+const REMOVED = removedFile([[1700, 1300, 7], [1720, 1310, 5], [100, 1600, 50]]);
+
+test('static sources (gate V9 rule W): share over the area against its S-NPP months, warning and caveat', async () => {
+  const { validateMasked } = await import('../../core/schema.js');
+  assert.deepEqual(validateMasked(REMOVED), []);
+  const r = result({ staticRemoved: REMOVED });
+  assert.deepEqual({ removed: r.staticSources.removed, kept: r.staticSources.kept, warn: r.staticSources.warn }, { removed: 12, kept: 35, warn: true });
+  assert.equal(r.staticSources.share, 12 / 47);
+  assert.ok(r.caveats.some((c) => c.id === 'static-sources'));
+  const few = result({ staticRemoved: removedFile([[1700, 1300, 9]]) });
+  assert.equal(few.staticSources.warn, false, '20% but fewer than 10 removed');
+  assert.ok(!few.caveats.some((c) => c.id === 'static-sources'));
+  assert.equal(result().staticSources, null, 'no masked.json, no share and no caveat');
+  assert.ok(!result().caveats.some((c) => c.id === 'static-sources'));
+  const late = result({ staticRemoved: { ...REMOVED, from: '2023-05', to: '2023-06' } });
+  assert.equal(late.staticSources.kept, 20, 'kept counts only the window: VIIRS 10 + 10 in May and June');
+});
+
+test('static sources: a region mask sums its own cells; a bbox across the antimeridian sums both sides', async () => {
+  const { staticSources } = await import('./view-data.js');
+  const viirs = { start: '2023-01', values: [null, null, 1, 0, 0, 0] };
+  const mask = { res: 0.1, rows: { 1300: [[1700, 1700]] } };
+  assert.equal(staticSources(REMOVED, { bbox: BOX, mask, viirs }).removed, 7);
+  const anti = removedFile([[0, 1500, 4], [3599, 1500, 6]]);
+  assert.equal(staticSources(anti, { bbox: [179, 60, -179, 61], viirs }).removed, 10);
+  assert.equal(staticSources(REMOVED, { bbox: BOX, viirs: { start: '2023-01', values: [null, null, null, null, null, null] } }), null, 'S-NPP never operating: no share');
+});
+
+test('NRT months are provisional anywhere in a global build: the label follows the month, not the place', () => {
+  const ym = '2023-06';
+  const world = { ...manifest, domain: undefined, nrt_months: { modis: [], viirs: [ym], noaa20: [ym] } };
+  for (const bbox of [BOX, [-180, 60, -175, 65]]) {
+    const r = buildResult({ bbox, from: null, to: null, manifest: world, tiles, domain: null });
+    const c = r.cells.find((x) => x.year === 2023 && x.month === 6);
+    assert.equal(c.provisional, true, String(bbox));
+    assert.ok(r.caveats.some((x) => x.id === 'nrt-provisional') && r.caveats.some((x) => x.id === 'global-extent'), String(bbox));
+  }
+});

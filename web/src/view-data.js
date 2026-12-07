@@ -1,5 +1,6 @@
-import { seriesForAoi, seriesForLevels, harmonize, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount } from '../../core/index.js';
+import { seriesForAoi, seriesForLevels, harmonize, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount, MAX_FINE_CELLS, maskedShare, maskedShareWarns, maskedInBbox } from '../../core/index.js';
 import { caveatsFor, NRT_CITATION } from '../../core/caveats.js';
+import { createMask } from '../../core/domain.js';
 import { KNOWN_PARTIAL_MONTHS } from '../../core/baseline.js';
 import { typicalYear } from './stats.js';
 
@@ -83,15 +84,42 @@ export const fitWindow = (sensors, R, manifest) => {
 };
 
 /**
+ * Gate V9 rule W over an area: what the static-source mask removed (masked.json, `removedFile`)
+ * against what the tiles kept, the area's S-NPP months over the file's window. The area is a
+ * region or shape mask when given (its own cells, at its level), else the bbox at the level core
+ * reads it at. Resolves to {share, warn, removed, kept}, or null without the file or a share.
+ */
+export const staticSources = (removedFile, { bbox, mask = null, viirs }) => {
+  if (!removedFile || !viirs) return null;
+  let removed = 0;
+  if (mask) {
+    const m = createMask(mask);
+    for (const [x, y, v] of (mask.res === 1 ? removedFile.coarse : removedFile.fine).cells) if (m.has(x, y)) removed += v;
+  } else {
+    const coarse = cellCount(bbox, 0.1) > MAX_FINE_CELLS;
+    const [w, s, e, n] = bbox;
+    const parts = w <= e ? [bbox] : [[w, s, 180, n], [-180, s, e, n]];
+    for (const p of parts) removed += maskedInBbox(removedFile, p, { coarse });
+  }
+  let kept = null;
+  viirs.values.forEach((v, i) => {
+    const ym = monthAt(viirs.start, i);
+    if (v !== null && ym >= removedFile.from && ym <= removedFile.to) kept = (kept ?? 0) + v;
+  });
+  const share = maskedShare(removed, kept);
+  return share === null ? null : { share, warn: maskedShareWarns(removed, kept), removed, kept };
+};
+
+/**
  * Everything the result views need, from the loaded tiles and the committed query. Every
  * number is core's: harmonize over the fallback levels, baseline, toCalendar and kpis. Cells
  * are core's CalendarCells plus view fields: `source` (what supplied the value), `medianYears`
  * (the years core.baseline used for its median), `provisional` (the product that supplied the
  * value is NRT) and `provisionalSensors` ({modis, viirs, noaa20}: which raw products of the month
  * are NRT). The result has `nrt` ({modis, viirs, noaa20} month lists) and `provisional` (any shown
- * month with a value is NRT).
+ * month with a value is NRT). `staticRemoved` is masked.json, when the build has one (`staticSources`).
  */
-export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, global = null, mask = null }) => {
+export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, global = null, mask = null, staticRemoved = null }) => {
   // A region's mask narrows the area level to its cells; the fallback levels keep their boxes (core).
   const opts = { ...(domain ? { domain } : {}), ...(mask ? { mask } : {}) };
   const aoi = seriesForAoi(bbox, tiles, manifest, opts);
@@ -110,6 +138,7 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
   }));
   const cells = sliceCells(allCells, from, to);
   const provisional = cells.some((c) => c.provisional);
+  const statics = staticSources(staticRemoved, { bbox, mask, viirs: aoi.viirs });
   // Density is per 0.1 degree cell holding data: inside the domain only, whatever level core summed.
   // A region's masked sum is already at 0.1 deg: its in-domain cells are the mask's.
   const aoiCells = mask ? aoi.domain.inside
@@ -127,7 +156,8 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
     yearRank: yearRank(harmonized, manifest),
     typical: typicalYear(harmonized.series, { partialMonths }),
     kpis: kpis(harmonized, base, manifest, { from, to, sensors }),
-    caveats: caveatsFor({ ...harmonized, anomaly: anomalySeries }, { domain: manifest.domain ?? null, global: !manifest.domain, provisional }),
+    staticSources: statics,
+    caveats: caveatsFor({ ...harmonized, anomaly: anomalySeries }, { domain: manifest.domain ?? null, global: !manifest.domain, provisional, staticSources: Boolean(statics?.warn) }),
     aoiCells,
   };
 };

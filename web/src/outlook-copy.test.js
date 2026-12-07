@@ -81,8 +81,8 @@ test('the definition, the short month labels and the map subtitle follow the mon
   assert.equal(COPY.definition(jan), 'A hindcast runs the model on past data as if it were issued then, so it can be checked once the outcome is in.');
   assert.equal(COPY.monthOptionShort(dec), 'Dec 2025 · checked');
   assert.equal(COPY.monthOptionShort(jan), 'Jan 2026 · not checked');
-  assert.equal(COPY.mapSub(dec, 'happened'), 'Brazil only · 1° squares · outcome, December 2025');
-  assert.equal(COPY.mapSub(dec, 'hindcast'), 'Brazil only · 1° squares · model trained on years to 2020');
+  assert.equal(COPY.mapSub(dec, 'happened'), '1° squares · outcome, December 2025');
+  assert.equal(COPY.mapSub(dec, 'hindcast'), '1° squares · model trained on years to 2020');
 });
 
 test('the live outlook uses the gate V7 wording', () => {
@@ -98,7 +98,7 @@ test('the live outlook uses the gate V7 wording', () => {
   assert.equal(COPY.monthOption(nov), 'November 2026 · outlook');
   assert.equal(COPY.monthOptionShort(nov), 'Nov 2026 · outlook');
   assert.equal(COPY.noOutcome(nov), 'Not checked yet: November 2026 is still under way.');
-  assert.equal(COPY.mapSub(nov, 'hindcast'), 'Brazil only · 1° squares · data through 31 Oct 2026');
+  assert.equal(COPY.mapSub(nov, 'hindcast'), '1° squares · data through 31 Oct 2026');
   assert.equal(COPY.tagKind(nov), 'Outlook');
   assert.equal(COPY.tagKind(dec), 'Hindcast');
   assert.equal(COPY.tab, 'Outlook');

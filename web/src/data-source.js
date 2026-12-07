@@ -1,4 +1,4 @@
-import { validateManifest, validateTile, validateDomain, validateRegionMask, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile } from '../../core/schema.js';
+import { validateManifest, validateTile, validateDomain, validateRegionMask, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile, validateMasked } from '../../core/schema.js';
 import { tilesForBbox, cellCount, fallbackLevels, MAX_FINE_CELLS } from '../../core/index.js';
 import { createDomain } from '../../core/domain.js';
 import { parseTileId } from '../../core/grid.js';
@@ -43,6 +43,9 @@ export const domainUrl = (manifest, root = '') => {
   if (!/^[\w-][\w.-]*$/.test(file)) throw new DataSourceError('invalid', `manifest: domain file "${file}" is not a plain file name`);
   return `${baseOf(manifest, root)}${file}`;
 };
+
+/** URL of masked.json (gate V9 rule W), next to the tiles; validateManifest pins its name. Null when the build has none. */
+export const maskedUrl = (manifest, root = '') => (manifest.masked ? `${baseOf(manifest, root)}${manifest.masked.file}` : null);
 
 /** URL of overview.json, next to the tiles under the manifest's base_url. */
 export const overviewUrl = (manifest, root = '') => `${baseOf(manifest, root)}overview.json`;
@@ -100,7 +103,7 @@ export const tilesNeeded = (bbox, manifest, domain = null, { ringOnly = false } 
  * for places.json, fetched once and cached for the session, the failure included. `domain()` resolves
  * to the validated domain file (null without one) and rejects like load() does.
  * `load(bbox)` aborts the previous load, fetches the needed tiles (at most `concurrency` at a
- * time), validates each with core's schema and returns `{manifest, domain, tiles: {fine, coarse}, ids}`.
+ * time), validates each with core's schema and returns `{manifest, domain, tiles: {fine, coarse}, ids, staticRemoved}` (masked.json or null).
  * The manifest, the domain and validated tiles are cached for the session; a failed or aborted
  * fetch is not.
  */
@@ -192,6 +195,22 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     return globalPromise;
   };
 
+  // masked.json only feeds a warning: a build without it asks for nothing, and a failed or invalid file is null.
+  let staticPromise = null;
+  const staticRemoved = (m) => {
+    staticPromise ??= (async () => {
+      try {
+        const url = maskedUrl(m, root);
+        if (!url) return null;
+        const f = await getJson(url);
+        return validateMasked(f).length || f.from !== m.masked.from || f.to !== m.masked.to ? null : f;
+      } catch {
+        return null;
+      }
+    })();
+    return staticPromise;
+  };
+
   const fetchTile = async (m, res, id, signal) => {
     const key = `${res}/${id}`;
     if (tileCache.has(key)) return tileCache.get(key);
@@ -238,13 +257,14 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     const { signal } = ctrl;
     try {
       const m = await manifest();
+      const removed = staticRemoved(m);
       const [d, global, region] = await Promise.all([domain(m), globalLevel(m), getMask(m, signal)]);
       if (signal.aborted) throw new DataSourceError('aborted', 'superseded by a newer query');
       const need = tilesNeeded(region.bbox, m, d, { ringOnly: global !== null });
       const own = new Set(need.fine);
       const extra = regionTiles(region, m).filter((tid) => !own.has(tid)).map((tid) => ['fine', 0.1, tid]);
       const tiles = await fetchJobs(m, [...jobsFor(need), ...extra], { fine: {}, coarse: {} }, signal);
-      return { manifest: m, domain: d, global, tiles, ids: need, region, mask: region, res: 0.1, bbox: region.bbox };
+      return { manifest: m, domain: d, global, tiles, ids: need, region, mask: region, res: 0.1, bbox: region.bbox, staticRemoved: await removed };
     } catch (err) {
       ctrl.abort();
       throw err;
@@ -272,11 +292,12 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     const { signal } = ctrl;
     try {
       const m = await manifest();
+      const removed = staticRemoved(m);
       const [d, global] = await Promise.all([domain(m), globalLevel(m)]);
       if (signal.aborted) throw new DataSourceError('aborted', 'superseded by a newer query');
       const need = tilesNeeded(bbox, m, d, { ringOnly: global !== null });
       const tiles = await fetchJobs(m, jobsFor(need), { fine: {}, coarse: {} }, signal);
-      return { manifest: m, domain: d, global, tiles, ids: need };
+      return { manifest: m, domain: d, global, tiles, ids: need, staticRemoved: await removed };
     } catch (err) {
       ctrl.abort(); // stops the sibling workers
       throw err;

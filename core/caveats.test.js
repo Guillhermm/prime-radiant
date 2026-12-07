@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CAVEAT_IDS, DEFAULT_GATES, NO_GATES, caveat, catalog, caveatsFor } from './caveats.js';
+import { CAVEAT_IDS, DEFAULT_GATES, NO_GATES, caveat, catalog, caveatsFor, staticSourcesWarning } from './caveats.js';
 
 test('catalog: nine caveats plus anomaly caveats and flags, short and long text, unique ids', () => {
   const all = catalog();
@@ -9,7 +9,7 @@ test('catalog: nine caveats plus anomaly caveats and flags, short and long text,
   assert.ok(!caveatsFor({ series: {} }).some((c) => c.id === 'global-extent'));
   assert.deepEqual(all.filter((c) => c.kind === 'flag').map((c) => c.id),
     ['unconfirmed', 'cross-era', 'sparse-baseline', 'estimated', 'nrt-provisional', 'viirs-outage-filled', 'viirs-not-archived', 'terra-only',
-      'low-confidence', 'partial-domain', 'outside-domain']);
+      'low-confidence', 'partial-domain', 'outside-domain', 'static-sources']);
   assert.equal(all.filter((c) => c.kind === 'anomaly').length, 6);
   assert.equal(all.filter((c) => c.kind === 'live').length, 9);
   assert.equal(new Set(CAVEAT_IDS).size, CAVEAT_IDS.length);
@@ -63,4 +63,14 @@ test('caveatsFor: anomaly results add the five anomaly caveats and the label fla
 
 test('caveatsFor: the viirs-outage-filled series flag adds its explanation', () => {
   assert.ok(ids({ series: { flags: [{ month: '2022-07', flag: 'viirs-outage-filled' }] } }).includes('viirs-outage-filled'));
+});
+
+test('static sources (gate V9 rule W): the item only when asked, the warning in whole percent', () => {
+  assert.ok(!caveatsFor({ series: {} }).some((c) => c.id === 'static-sources'));
+  assert.ok(caveatsFor({ series: {} }, { staticSources: true }).some((c) => c.id === 'static-sources' && !c.preliminary));
+  assert.match(caveat('static-sources').long, /5% or more .*\(at least 10 fire-cell-days\)/);
+  assert.equal(staticSourcesWarning(0.056),
+    'Persistent industrial heat sources are common here (6% of past detections were removed). Near-real-time months may count new sources as fire.');
+  assert.match(staticSourcesWarning(0.998), /\(99% of past/);
+  assert.match(staticSourcesWarning(1), /\(100% of past/);
 });

@@ -4,10 +4,21 @@
  * 'passed'. Default: every item preliminary until gate V1 (roadmap M1-K11 flips entries).
  */
 
+import { MASKED_SHARE_WARN, MASKED_MIN_COUNT } from './masked-share.js';
+
 /** @typedef {{id: string, kind: 'caveat'|'anomaly'|'flag'|'live', short: string, long: string, preliminary: boolean}} Caveat */
 
 /** Shown wherever a month comes from a near-real-time (NRT) product (gate V8, C1). */
 export const PROVISIONAL_NRT = 'Provisional (NRT): will be replaced by standard processing; counts may change';
+
+/**
+ * Gate V9 rule W, for an area where the static-source mask removed a large share of past S-NPP
+ * detections. `share` is 0..1; whole percent, never rounded up to 100 while some were kept.
+ */
+export const staticSourcesWarning = (share) => {
+  const pct = Math.min(Math.round(share * 100), share < 1 ? 99 : 100);
+  return `Persistent industrial heat sources are common here (${pct}% of past detections were removed). Near-real-time months may count new sources as fire.`;
+};
 
 // DOIs as in pipeline/live.js LIVE_CITATION (verified in NASA CMR, gate V3); core cannot import pipeline.
 export const NRT_CITATION =
@@ -91,6 +102,8 @@ const DEFS = [
     'Part of the area lies outside the data domain; the count covers only the part inside.'],
   ['outside-domain', 'flag', 'Outside the domain.',
     'The area lies outside the data domain; there is no data.'],
+  ['static-sources', 'flag', 'Persistent industrial heat sources are common here.',
+    `The static-source mask removed ${MASKED_SHARE_WARN * 100}% or more of this area's past S-NPP detections (at least ${MASKED_MIN_COUNT} fire-cell-days), so gas flares, volcanic vents or industrial heat are common here. Near-real-time months carry no source type, and the mask is frozen on 2000-2025: a source that appeared later can be counted as fire.`],
 ];
 
 /** Catalog ids in order. */
@@ -134,10 +147,10 @@ export function catalog(gates = DEFAULT_GATES) {
  * 7 only when opts.live; the five anomaly caveats when `result.anomaly` (an anomaly Series) is
  * present, plus `cross-era` / `unconfirmed` / `viirs-era-record` / `sparse-baseline` when its labels carry them. Flag items appear for each flag on the series, plus opts.flags.
  * @param {{series: {flags?: {flag: string}[]}, anomaly?: {labels?: string[][]}, R?: {level?: string}|null, K?: {level?: string}|null}} result
- * @param {{gates?: Record<string, string>, live?: boolean, flags?: string[], domain?: object|null, global?: boolean, provisional?: boolean}} [opts] `global`: the data has no domain clip; `provisional`: some month shown is NRT
+ * @param {{gates?: Record<string, string>, live?: boolean, flags?: string[], domain?: object|null, global?: boolean, provisional?: boolean, staticSources?: boolean}} [opts] `global`: the data has no domain clip; `provisional`: some month shown is NRT; `staticSources`: the area meets gate V9 rule W
  * @returns {Caveat[]}
  */
-export function caveatsFor(result, { gates = DEFAULT_GATES, live = false, flags = [], domain = null, global = false, provisional = false } = {}) {
+export function caveatsFor(result, { gates = DEFAULT_GATES, live = false, flags = [], domain = null, global = false, provisional = false, staticSources = false } = {}) {
   const have = new Set([...(result?.series?.flags ?? []).map((f) => f.flag), ...flags]);
   const wide = [result?.R, result?.K].some((r) => r && r.level && r.level !== 'aoi');
   const on = new Set(['unit-fire-cell-days', 'no-confidence-filter', 'detection-limits', 'archive-lag']);
@@ -146,6 +159,7 @@ export function caveatsFor(result, { gates = DEFAULT_GATES, live = false, flags 
   if (global) on.add('global-extent');
   if (gates['not-validated'] !== 'passed') on.add('not-validated');
   if (provisional) on.add('nrt-provisional');
+  if (staticSources) on.add('static-sources');
   if (have.has('estimated')) on.add('estimated-before-viirs');
   if (wide) on.add('regional-ratio');
   // With live data on, the live-* items (liveCaveats) explain the type bias; nrt-unfiltered is the pre-M3 placeholder.

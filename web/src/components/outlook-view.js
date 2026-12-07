@@ -1,4 +1,4 @@
-import { COPY, dayName, isTransition, seasonCaveat } from '../outlook-copy.js';
+import { COPY, dayName, inBrazilBox, isTransition, seasonCaveat } from '../outlook-copy.js';
 import { centerLabel, formatCount } from '../places.js';
 import { mount as mountTable, tableModel } from './data-table.js';
 import { h } from './h.js';
@@ -36,6 +36,9 @@ export const binOf = (month, layer, key) => {
 };
 
 const cellBbox = (w, s) => [w, s, w + 1, s + 1];
+
+// A no-skill square says why: its tile failed the skill gate (gate V9 rule S), or usual activity is too low.
+const noSkillValue = (sq) => (sq.tileHidden ? COPY.noOutlookValue : COPY.noSkillValue);
 
 /** One map for every month: the union of their squares, so geometry, zoom and selection never move. */
 export const outlookMap = (months) => {
@@ -97,26 +100,28 @@ export const cardModel = (month, model, { area = null, picked = null, track = nu
   const center = centerLabel(q.bbox);
   const eyebrow = picked && !keys.includes(picked) ? COPY.eyebrowSquare(center) : COPY.eyebrowArea(center, area?.name);
   const sq = month.squares.get(key);
-  const caveat = seasonCaveat(month.target) ?? (month.live && isTransition(month.target) ? COPY.lowConfidence : null);
+  const caveat = (inBrazilBox(q.w, q.s) ? seasonCaveat(month.target) : null) ?? (month.live && isTransition(month.target) ? COPY.lowConfidence : null);
   if (!sq) return { ...base, eyebrow, message: COPY.notInMonth(month), rows: [], caveat };
 
   const pct = pctOf(sq.p);
   const rows = [{
     label: COPY.rowHindcast(month), bin: binOf(month, 'hindcast', key),
-    value: sq.noSkill ? COPY.noSkillValue : `${pct}%`, note: sq.noSkill ? null : COPY.lean(pct, month.checked),
+    value: sq.noSkill ? noSkillValue(sq) : `${pct}%`, note: sq.noSkill ? null : COPY.lean(pct, month.checked),
   }];
   let verdict = null;
   let note = null;
   if (month.checked) {
     const o = outcomeOf(sq);
     if (o === 'missing') verdict = COPY.noOutcomeSquare;
-    else if (o === 'noskill') verdict = COPY.noSkillChecked(formatCount(sq.value), formatCount(sq.median));
+    else if (o === 'noskill') {
+      verdict = sq.tileHidden ? COPY.noOutlookChecked(month.testYears, formatCount(sq.value), formatCount(sq.median)) : COPY.noSkillChecked(formatCount(sq.value), formatCount(sq.median));
+    }
     else {
       rows.push({ label: COPY.rowHappened, bin: binOf(month, 'happened', key), value: COPY.happenedValue(formatCount(sq.value)), note: COPY.happenedNote(sq.observed, formatCount(sq.median)) });
       verdict = COPY.outcome[o];
       note = o === 'with' || o === 'against' ? COPY.outcomeNote : null;
     }
-  } else if (sq.noSkill) verdict = COPY.noSkillUnchecked;
+  } else if (sq.noSkill) verdict = sq.tileHidden ? COPY.noOutlook(month.testYears) : COPY.noSkillUnchecked;
 
   const summary = areaSummary(month, keys);
   const several = keys.filter((k) => month.squares.has(k)).length > 1;
@@ -125,6 +130,7 @@ export const cardModel = (month, model, { area = null, picked = null, track = nu
   return {
     ...base, eyebrow, rows, verdict, note, caveat,
     bar: sq.noSkill ? null : pct,
+    limits: sq.noSkill ? null : [sq.tilePassed ? COPY.tilePassed(month.testYears) : null, COPY.limits].filter(Boolean).join(' '),
     // The live month says "Not checked yet" once, in the map's layer slot.
     notChecked: month.checked || month.live ? null : COPY.notChecked(month),
     dl: [areaLine ? [COPY.areaLabel, areaLine] : null, ...base.dl].filter(Boolean),
@@ -137,7 +143,7 @@ export const squareLine = (month, layer, q) => {
   const sq = month.squares.get(q.key);
   const where = centerLabel(q.bbox);
   if (!sq) return `${where}: ${COPY.notInMonth(month)}`;
-  const chance = sq.noSkill ? COPY.noSkillKey : `${month.live ? 'outlook' : 'hindcast'} ${pctOf(sq.p)}%, ${COPY.lean(pctOf(sq.p), month.checked)}`;
+  const chance = sq.noSkill ? (sq.tileHidden ? COPY.noOutlookKey : COPY.noSkillKey) : `${month.live ? 'outlook' : 'hindcast'} ${pctOf(sq.p)}%, ${COPY.lean(pctOf(sq.p), month.checked)}`;
   if (!month.checked) return `${where}: ${chance}.`;
   const happened = typeof sq.observed === 'boolean'
     ? `happened: ${sq.observed ? COPY.aboveKey : COPY.belowKey}, ${COPY.happenedValue(formatCount(sq.value))}`
@@ -153,23 +159,27 @@ export const outlookTable = (month) => {
     corner: COPY.tableCorner,
     columns: COPY.tableColumns(month),
     rows: sqs.map((q) => {
-      const cells = [q.noSkill ? COPY.noSkillValue : `${pctOf(q.p)}%`, formatCount(q.median)];
+      const cells = [q.noSkill ? noSkillValue(q) : `${pctOf(q.p)}%`, formatCount(q.median)];
       if (month.checked) {
         const has = typeof q.observed === 'boolean';
-        cells.push(has ? formatCount(q.value) : COPY.tableOutcome.missing, has ? (q.observed ? COPY.yes : COPY.no) : COPY.tableOutcome.missing, COPY.tableOutcome[outcomeOf(q)]);
+        cells.push(has ? formatCount(q.value) : COPY.tableOutcome.missing, has ? (q.observed ? COPY.yes : COPY.no) : COPY.tableOutcome.missing, q.tileHidden ? COPY.noOutlookKey : COPY.tableOutcome[outcomeOf(q)]);
       }
       return { header: centerLabel(cellBbox(q.w, q.s)), cells };
     }),
   });
 };
 
+/** The hatch key: both no-skill reasons once a square's tile failed the skill gate (gate V9 rule S). */
+export const noSkillKeyOf = (month) => ([...month.squares.values()].some((q) => q.tileHidden) ? COPY.noSkillBothKey : COPY.noSkillKey);
+
 const legendEl = (month, layer) => {
   const item = (bin, label) => h('li', {}, swatch(bin), label);
+  const ns = noSkillKeyOf(month);
   if (layer === 'happened') {
-    return [h('ul', { class: 'hm-legend ol-legend' }, item('ol-a2', COPY.aboveKey), item('ol-b2', COPY.belowKey), item('ol-ns', COPY.noSkillKey)),
+    return [h('ul', { class: 'hm-legend ol-legend' }, item('ol-a2', COPY.aboveKey), item('ol-b2', COPY.belowKey), item('ol-ns', ns)),
       COPY.legendUsual(month) ? h('p', { class: 'ol-legend-note', text: COPY.legendUsual(month) }) : null];
   }
-  return [h('ul', { class: 'hm-legend ol-legend' }, ['ol-b2', 'ol-b1', 'ol-0', 'ol-a1', 'ol-a2'].map((b, i) => item(b, COPY.bins[i])), item('ol-ns', COPY.noSkillKey)),
+  return [h('ul', { class: 'hm-legend ol-legend' }, ['ol-b2', 'ol-b1', 'ol-0', 'ol-a1', 'ol-a2'].map((b, i) => item(b, COPY.bins[i])), item('ol-ns', ns)),
     h('p', { class: 'ol-legend-note', text: COPY.legendHindcast }),
     COPY.legendUsual(month) ? h('p', { class: 'ol-legend-note', text: COPY.legendUsual(month) }) : null];
 };
@@ -195,6 +205,7 @@ const cardEl = (c, { open = c.scoredOpen ?? scoredOpen() } = {}) => {
     nodes.push(h('div', { class: 'ol-bar-box', 'aria-hidden': 'true' }, h('div', { class: 'ol-bar' }, tick),
       h('div', { class: 'ol-ticks' }, h('span', { text: COPY.barStart }), h('span', { text: COPY.barMid }), h('span', { text: COPY.barEnd }))));
   }
+  if (c.limits) nodes.push(h('p', { class: 'hint', text: c.limits }));
   if (c.notChecked) nodes.push(h('p', { class: 'hint', text: c.notChecked }));
   if (c.caveat) nodes.push(h('p', { class: 'ol-month-caveat', text: c.caveat }));
   if (c.dl.length) nodes.push(dlEl(c.dl));
@@ -271,7 +282,7 @@ export const mount = (container, { data: given = null, load = async () => given,
     def.textContent = COPY.definition(m, data.months.find((x) => x.checked));
     kindTag.textContent = COPY.tagKind(m);
     caveatText.textContent = COPY.caveat(m);
-    caveatMore.replaceChildren(...COPY.provisional(m).map((t) => h('span', { class: 'ol-caveat-line', text: t })));
+    caveatMore.replaceChildren(...[COPY.limits, ...COPY.provisional(m)].map((t) => h('span', { class: 'ol-caveat-line', text: t })));
     // A new month starts from its own default fold.
     scoredState = null;
     card.replaceChildren();
