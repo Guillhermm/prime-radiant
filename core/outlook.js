@@ -252,3 +252,28 @@ export function scoreSet({ p, constant, persist, y, block }) {
     reliability: reliability(p, y),
   };
 }
+
+/**
+ * Crossed bootstrap of one tile's BSS against its own persistence: 1 deg cells and years are resampled
+ * independently (a block enters with the product of its cell and year draw counts). Blocks are
+ * `{cell, year, sm, sp}` (sums of squared errors of the model and of the persistence). Seeded; a draw
+ * whose persistence error is 0 has no score and is skipped.
+ * @returns {[number, number] | null} 95% interval (2.5th and 97.5th percentiles), null with no usable draw
+ */
+export function bootstrapCellBss(blocks, { draws = 1000, seed = 20261207 } = {}) {
+  const next = rng(seed);
+  const cells = [...new Set(blocks.map((b) => b.cell))], years = [...new Set(blocks.map((b) => b.year))];
+  const out = [];
+  for (let d = 0; d < draws; d++) {
+    const wc = new Map(), wy = new Map();
+    for (let k = 0; k < cells.length; k++) { const c = cells[Math.floor(next() * cells.length)]; wc.set(c, (wc.get(c) ?? 0) + 1); }
+    for (let k = 0; k < years.length; k++) { const y = years[Math.floor(next() * years.length)]; wy.set(y, (wy.get(y) ?? 0) + 1); }
+    let sm = 0, sp = 0;
+    for (const b of blocks) { const w = (wc.get(b.cell) ?? 0) * (wy.get(b.year) ?? 0); sm += w * b.sm; sp += w * b.sp; }
+    if (sp > 0) out.push(1 - sm / sp);
+  }
+  if (!out.length) return null;
+  out.sort((a, b) => a - b);
+  const q = (f) => { const pos = f * (out.length - 1); const lo = Math.floor(pos); return out[lo] + (out[Math.ceil(pos)] - out[lo]) * (pos - lo); };
+  return [q(0.025), q(0.975)];
+}
