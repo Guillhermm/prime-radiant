@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { plan, productsByMonth, withType, redact, loadKey, fetchArea, domainBbox, validDate, withCoverage, prune, fileOf, FAMILIES } from './fetch-area.mjs';
+import { plan, productsByMonth, withType, redact, loadKey, fetchArea, domainBbox, validDate, keyStatus, waitForBudget, WORLD_BBOX, TX_PER_DAY_WORLD, withCoverage, prune, fileOf, FAMILIES } from './fetch-area.mjs';
 
 const dirs = [];
 const tmp = async () => { const d = await mkdtemp(join(tmpdir(), 'pr-area-')); dirs.push(d); return d; };
@@ -130,4 +130,65 @@ test('fetchArea refuses a key that is not letters and digits, before any request
   const urls = [];
   await assert.rejects(fetchArea({ from: '2026-01-01', to: '2026-01-02', out: await tmp(), bbox: [0, 0, 1, 1], key: '../x', fetchFn: stub(urls) }), /letters and digits/);
   assert.equal(urls.length, 0);
+});
+
+const statusStub = (urls, seq) => async (url) => {
+  urls.push(url);
+  if (url.includes('mapkey_status')) return { ok: true, status: 200, text: async () => JSON.stringify(seq.length > 1 ? seq.shift() : seq[0]) };
+  return stub([])(url);
+};
+
+test('keyStatus reads the window and returns null on anything unexpected', async () => {
+  const ok = async () => ({ ok: true, status: 200, text: async () => '{"transaction_limit":5000,"current_transactions":120,"transaction_interval":"10 minutes"}' });
+  assert.deepEqual(await keyStatus({ key: 'K', fetchFn: ok }), { limit: 5000, used: 120 });
+  assert.equal(await keyStatus({ key: 'K', fetchFn: async () => ({ ok: true, text: async () => 'nope' }) }), null);
+  assert.equal(await keyStatus({ key: 'K', fetchFn: async () => ({ ok: false, status: 500, text: async () => '' }) }), null);
+  assert.equal(await keyStatus({ key: 'K', fetchFn: async () => { throw new Error('down'); } }), null);
+});
+
+test('waitForBudget polls until the request fits, and paces at the default rate without a status answer', async () => {
+  const sleeps = [];
+  const urls = [];
+  const seq = [{ transaction_limit: 5000, current_transactions: 4900 }, { transaction_limit: 5000, current_transactions: 4900 }, { transaction_limit: 5000, current_transactions: 0 }];
+  await waitForBudget({ cost: 180, key: 'K', fetchFn: statusStub(urls, seq), sleep: async (ms) => sleeps.push(ms), poll: 1000 });
+  assert.deepEqual(sleeps, [1000, 1000]);
+  await waitForBudget({ cost: 180, key: 'K', fetchFn: async () => ({ ok: false, status: 500, text: async () => '' }), sleep: async (ms) => sleeps.push(ms) });
+  assert.deepEqual(sleeps, [1000, 1000, 21600], '180 of 5,000 per 10 minutes is 21.6 s');
+});
+
+test('fetchArea with pace waits before a window that would overflow, uses the world box, and never logs the key', async () => {
+  const out = await tmp();
+  const urls = [];
+  const lines = [];
+  const sleeps = [];
+  const seq = [{ transaction_limit: 5000, current_transactions: 4900 }, { transaction_limit: 5000, current_transactions: 0 }];
+  await fetchArea({ from: '2026-01-01', to: '2026-01-05', out, bbox: WORLD_BBOX, key: 'SECRETKEY', fetchFn: statusStub(urls, seq), sleep: async (ms) => sleeps.push(ms), log: (l) => lines.push(l), perDay: TX_PER_DAY_WORLD, pace: true, delay: 0, poll: 7 });
+  assert.ok(sleeps.includes(7), 'waited once for the window');
+  assert.ok(urls.some((u) => u.includes('/MODIS_SP/-180,-90,180,90/5/2026-01-01')));
+  assert.ok(!lines.join('\n').includes('SECRETKEY'));
+});
+
+test('fetchArea retries a 429 and a 5xx with a growing wait, stops on a 4xx at once, and gives up after the retries', async () => {
+  const csv = 'latitude,longitude,acq_date\n-1,-2,2026-01-01\n';
+  const run = async (answers, retries) => {
+    const out = await tmp();
+    const waits = [];
+    let n = 0;
+    const fetchFn = async (url) => {
+      if (url.includes('data_availability')) return { ok: true, status: 200, text: async () => AVAIL };
+      const [status, body] = answers[Math.min(n++, answers.length - 1)];
+      return { ok: status === 200, status, text: async () => body };
+    };
+    const r = await fetchArea({ from: '2026-01-01', to: '2026-01-05', out, bbox: [0, 0, 1, 1], key: 'K', fetchFn, sleep: async (ms) => { if (ms >= 30000) waits.push(ms); }, retries, log: () => {} }).then((x) => ({ ok: x }), (e) => ({ err: e.message }));
+    return { ...r, waits, calls: n };
+  };
+  const recovered = await run([[429, 'Too many'], [503, 'down'], [200, csv]], 2);
+  assert.ok(recovered.ok, 'a window that fails twice and then answers is fetched');
+  assert.deepEqual(recovered.waits, [30000, 60000]);
+  const fatal = await run([[403, 'Invalid key'], [200, csv]], 5);
+  assert.match(fatal.err, /HTTP 403/);
+  assert.equal(fatal.calls, 1, 'a 4xx other than 429 is not retried');
+  const exhausted = await run([[503, 'down']], 2);
+  assert.match(exhausted.err, /HTTP 503/);
+  assert.equal(exhausted.calls, 3, 'the first try plus two retries');
 });
