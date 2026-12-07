@@ -205,11 +205,12 @@ export const MOUNTS = {
       } else {
         // A record headline drops the month and year, so the eyebrow carries them.
         const eyebrow = a.headline.startsWith(a.when) ? 'Latest month' : `Latest month · ${a.when}`;
+        // Native replaceChildren writes a null argument as the text "null", so the optional line is spread in.
         answerText.replaceChildren(h('p', { class: 'eyebrow answer-eyebrow' }, h('span', { text: eyebrow }), tags),
           h('p', { class: 'answer-big live-headline' }, a.headline, a.provisional ? h('span', { class: 'tag tag-fire', text: calendarGrid.PROVISIONAL_TAG }) : null),
           h('p', { class: 'answer-lead', text: a.sentence }),
           h('p', { class: 'hint', text: a.flaggedText }),
-          a.provisional ? h('p', { class: 'prov-line', text: calendarGrid.PROVISIONAL_LINE }) : null);
+          ...(a.provisional ? [h('p', { class: 'prov-line', text: calendarGrid.PROVISIONAL_LINE })] : []));
       }
       // A period opens its first month the way a grid cell does, with that month's rank and flag.
       const pick = ({ year, month }) => {

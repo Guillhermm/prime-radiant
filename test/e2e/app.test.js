@@ -657,6 +657,7 @@ test('?preview=1: anomaly layer with rank in the panel, then the Live view and i
     await page.click('#tab-anomalies');
     await page.until(`document.querySelector('.view-anomalies .anomaly-layer')?.offsetParent !== null && document.querySelector('.view-calendar').hidden`, 'Anomalies view owned by the shell');
     await settle(page);
+    assert.doesNotMatch(await page.evaluate(`document.querySelector('.anomaly-answer').textContent`), /null|undefined/, 'no stray null in the answer card');
     assert.equal(await page.evaluate(`(() => { const d = document.querySelector('#tab-live .tab-dot'); return Boolean(d && !d.hidden && d.getClientRects().length); })()`), true, 'Live tab shows the freshness dot');
     const gap = await page.evaluate(`(() => { const t = document.querySelector('#tab-live'); return t.querySelector('.tab-label').getBoundingClientRect().left - t.querySelector('.tab-dot').getBoundingClientRect().right; })()`);
     assert.ok(Math.abs(gap - 8) < 0.5, `dot sits 0.5rem before the label (${gap}px)`);
