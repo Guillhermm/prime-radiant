@@ -53,3 +53,7 @@ test('crawlers without JavaScript get a heading and the same claims as the descr
   assert.match(ns, /<h1>Prime Radiant/);
   for (const w of ['MODIS', 'VIIRS', 'NASA FIRMS', 'since 2000']) assert.ok(ns.includes(w), w);
 });
+
+test('Google Search Console ownership token is in the head', () => {
+  assert.equal(meta('name', 'google-site-verification'), 'rkg6DyBZ44QyNpVlFY7fIc9RAp6hZkBTdyDLKzNcZQI');
+});
