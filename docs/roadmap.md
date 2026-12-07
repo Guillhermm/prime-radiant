@@ -629,3 +629,11 @@ F1 to F5 and QA-6 are fixed in a local commit (not pushed), reviewed and signed 
 ### Suggested order
 
 The remaining code bugs can be fixed locally (commit, no push). F6, F8, F11 and F19 passed gate V8 on 2026-11-21 with rules to build (`docs/gates/V8.md`). F2, F12, F13 and F15 need a designer spec first. The rest waits for slack or for the plan after judging (section 14).
+
+## 16. Sprint 2026-12-07: 2026 worldwide in production
+
+Goal: production, global but ending 2025-12 with only a rolling live window after it, gets 2026 worldwide through the last complete month every month, and a global outlook shown only where it has skill.
+
+- Data: `publish-data.yml` runs monthly (2nd, 03:00 UTC) and fetches 2026 for the world from the FIRMS area API (`tools/fetch-area.mjs --world`, SP where FIRMS has it, else NRT, paced on the key's 10-minute window), then builds, publishes and triggers `outlook.yml`. Measured: 36 transactions and about 6 MB per product per world day; the January to November backfill is about 36,000 transactions, 70 to 80 minutes. Not verified until the first run: runner disk after the cleanup step, total run time.
+- Gate V9 (`docs/gates/V9.md`), all accepted with caveats: the static-source mask is frozen on 2000-2025 and applied to 2026 (C1); NRT months are provisional, never in a baseline, and an area warns where the archive mask removed at least 5% (C2, `masked.json`); the outlook shows only 10 deg tiles that beat calibrated persistence in 2022-2025 (C3: 79 of 229 tiles on build 202611160002, 5.7 expected by chance).
+- Open: the year 2026 is fixed in `publish-data.yml` and has to move before February 2027, and FIRMS yearly 2026 files will replace the area data once published; the outlook's transition-month wording (V4) is written for Brazil and shows everywhere, pending a science check; the e2e suite has no journey that checks 2026 months on Calendar, Anomalies and Sensors.
