@@ -12,7 +12,7 @@ const TYPES = {
 };
 
 // Mirrors what Vercel serves as static files: the top-level entries .vercelignore re-includes with "!/name",
-// the headers rule, the redirects and the internal rewrites from vercel.json (redirects first, then files,
+// the header rules that match the path, the redirects and the internal rewrites from vercel.json (redirects first, then files,
 // then rewrites, as on Vercel). `extra` adds dev-only folders (fixtures).
 // A folder vercel.json rewrites to an external origin (/data/ to the R2 bucket) is served from the
 // local folder of that name instead, so local runs use the local data/.
@@ -20,7 +20,8 @@ const TYPES = {
 const compileRoute = (source) => {
   const names = [];
   let re = '';
-  for (const [, name, mod, literal] of source.matchAll(/:(\w+)(\([^)]*\)|\*)?|([^:]+)/g)) {
+  // A :name(regex) group may hold one level of parentheses, as in a lookahead.
+  for (const [, name, mod, literal] of source.matchAll(/:(\w+)(\((?:[^()]|\([^()]*\))*\)|\*)?|([^:]+)/g)) {
     if (literal) { re += literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); continue; }
     names.push(name);
     re += mod === '*' ? '(.*)' : mod ?? '([^/]+)';
@@ -44,15 +45,18 @@ export const loadSite = async (root, { extra = [] } = {}) => {
   // api/ deploys as functions, not files: serving its source here would differ from Vercel.
   const rewritten = (config.rewrites ?? []).filter((r) => /^https:\/\//.test(r.destination)).map((r) => /^\/([^/]+)\/:path\*$/.exec(r.source)?.[1]).filter(Boolean);
   const allowed = [...ignore.matchAll(/^!\/([^/\s]+)\s*$/gm)].map((m) => m[1]).filter((d) => d !== 'api').concat(rewritten, extra);
-  const headers = Object.fromEntries(config.headers.find((h) => h.source === '/(.*)').headers.map((h) => [h.key, h.value]));
+  const headerRules = config.headers.map((h) => ({ compiled: compileRoute(h.source), values: Object.fromEntries(h.headers.map((x) => [x.key, x.value])) }));
+  // `headers` is the app's own rule (the first), for callers that answer a request themselves.
+  const headers = headerRules[0].values;
   const compile = (r) => ({ ...r, compiled: compileRoute(r.source) });
   const rewrites = (config.rewrites ?? []).filter((r) => r.destination.startsWith('/')).map(compile);
-  return { root: resolve(root), allowed, headers, redirects: (config.redirects ?? []).map(compile), rewrites };
+  return { root: resolve(root), allowed, headers, headerRules, redirects: (config.redirects ?? []).map(compile), rewrites };
 };
 
 export const createStaticServer = (site) => createServer(async (req, res) => {
-  const send = (status, extraHeaders = {}, body) => { res.writeHead(status, { ...site.headers, ...extraHeaders }); res.end(body); };
   const url = new URL(req.url, 'http://x');
+  const matched = Object.assign({}, ...site.headerRules.filter((h) => h.compiled.re.test(url.pathname)).map((h) => h.values));
+  const send = (status, extraHeaders = {}, body) => { res.writeHead(status, { ...matched, ...extraHeaders }); res.end(body); };
   let path;
   try {
     path = decodeURIComponent(url.pathname);

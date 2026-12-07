@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const config = JSON.parse(readFileSync(new URL('../../vercel.json', import.meta.url), 'utf8'));
-const rule = config.headers.find((h) => h.source === '/(.*)');
+const rule = config.headers[0];
 const header = (name) => rule?.headers.find((h) => h.key === name)?.value;
 const csp = () => Object.fromEntries(
   header('Content-Security-Policy').split(';').map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]),
@@ -20,8 +20,8 @@ test('serves the repo root as static output with no build, / is served from web/
   assert.equal(config.framework, null);
 });
 
-test('a catch-all rule applies the security headers', () => {
-  assert.ok(rule, 'rule for /(.*) exists');
+test('a catch-all rule applies the security headers to every path but the sitemap', () => {
+  assert.equal(rule.source, '/:path((?!sitemap\\.xml$).*)');
   for (const h of rule.headers) assert.ok(h.key && h.value, `non-empty header ${h.key}`);
 });
 
@@ -92,4 +92,15 @@ test('.vercelignore deploys only web/, core/ and api/: a data/ folder would shad
   assert.equal(lines[0], '/*', 'ignore everything first');
   assert.deepEqual(lines.filter((l) => l.startsWith('!')).sort(), ['!/api', '!/core', '!/vercel.json', '!/web']);
   assert.ok(lines.includes('*.test.js'), 'test files are not deployed');
+});
+
+test('the sitemap gets the same headers with a CSP that only lets the XML viewer style the tree', () => {
+  const site = config.headers.find((h) => h.source === '/sitemap.xml');
+  const keys = (r) => r.headers.map((h) => h.key).sort();
+  assert.deepEqual(keys(site), keys(rule));
+  for (const h of site.headers.filter((x) => x.key !== 'Content-Security-Policy')) assert.equal(h.value, header(h.key), h.key);
+  const policy = site.headers.find((h) => h.key === 'Content-Security-Policy').value;
+  assert.match(policy, /^default-src 'none';/);
+  assert.match(policy, /frame-ancestors 'none'/);
+  assert.doesNotMatch(policy, /script-src/);
 });

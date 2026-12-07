@@ -70,3 +70,11 @@ test('serves robots.txt, sitemap.xml and the share image at the root, and an emp
   }
   assert.equal(await (await get('/_vercel/insights/script.js')).text(), '');
 });
+
+test('header rules match by path: the app keeps the strict CSP, the sitemap gets its own', async () => {
+  assert.match((await get('/')).headers.get('content-security-policy'), /script-src 'self'/);
+  assert.match((await get('/robots.txt')).headers.get('content-security-policy'), /default-src 'self'/);
+  const site = await get('/sitemap.xml');
+  assert.match(site.headers.get('content-security-policy'), /^default-src 'none'; style-src 'unsafe-inline'/);
+  assert.equal(site.headers.get('x-content-type-options'), 'nosniff');
+});
