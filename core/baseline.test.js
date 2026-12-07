@@ -77,3 +77,20 @@ test('output passes the schema', () => {
   assert.equal(b.series.values.length, b.yearsUsed.length);
   assert.equal(b.reasons.length, b.yearsUsed.length);
 });
+
+test('a trailing near-real-time year never reaches a baseline: only earlier years count', () => {
+  const nrt = ['2026-08', '2026-09', '2026-10'];
+  const years = (spike) => {
+    const values = [];
+    for (let y = 2013; y <= 2026; y++) for (let m = 1; m <= 12; m++) {
+      const ym = `${y}-${String(m).padStart(2, '0')}`;
+      if (y === 2026 && m > 10) values.push(null);
+      else values.push(spike && nrt.includes(ym) ? 1e6 : 10);
+    }
+    return { id: 'harmonized', unit: 'fire-cell-days', start: '2013-01', values, method: { id: 'x', version: 1 }, comparable: true };
+  };
+  const a = baseline(years(false)), b = baseline(years(true));
+  assert.deepEqual(b.series.values, a.series.values);
+  assert.deepEqual(b.yearsUsed, a.yearsUsed);
+  nrt.forEach((ym) => assert.ok(!b.yearsUsed[(2026 - 2013) * 12 + Number(ym.slice(5)) - 1].includes(2026)));
+});

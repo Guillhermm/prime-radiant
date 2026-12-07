@@ -22,6 +22,7 @@ export { annualTotals } from './series.js';
 export { decodeTile, coverageLookup, tilesForBbox } from './tiles.js';
 export { baseline } from './baseline.js';
 export { partialMonthsFor } from './partial.js';
+export { maskedShare, maskedShareWarns, maskedInBbox, MASKED_SHARE_WARN, MASKED_MIN_COUNT } from './masked-share.js';
 export { anomaly, yearRank } from './anomaly.js';
 export { harmonize } from './harmonize.js';
 export { toCalendar, kpis } from './calendar.js';

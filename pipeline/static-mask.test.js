@@ -79,3 +79,18 @@ test('the mask file round-trips and rejects a foreign file', async () => {
   assert.deepEqual([...parseMask(serializeMask(mask))].sort(), [...mask].sort());
   assert.throws(() => parseMask('{"schema":2}'), /unexpected/);
 });
+
+test('records from 2026-01 on never seed the mask, typed or type 0', () => {
+  const ten = days(10, 2026).map((d) => rec(31.805, 6.105, d));
+  assert.equal(run([['2026', [rec(-18.5, -57.5, '2026-01-01', 2)]]]).stats.cells, 0);
+  assert.equal(run([['2025', ten.map((r) => ({ ...r, utcDay: r.utcDay.replace('2026', '2025') }))], ['2026', ten]]).stats.persistent_cells, 0);
+  assert.equal(run([['2025', [rec(-18.5, -57.5, '2025-12-31', 2)]]]).stats.cells, 9);
+});
+
+test('the seed cutoff is an option', () => {
+  const mb = createMaskBuilder({ seedBefore: '2027-01' });
+  mb.startFile();
+  mb.add(rec(-18.5, -57.5, '2026-06-01', 2));
+  mb.endFile();
+  assert.equal(mb.finish().stats.cells, 9);
+});

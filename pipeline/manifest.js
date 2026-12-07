@@ -76,7 +76,7 @@ function daysInMonth(ym) {
  * @param {{month0: string, days: Object<string,{first:string,last:string}>, tiles: string[],
  *   dataVersion: string, generatedAt: string, baseUrl?: string, caveats?: string[]}} o
  */
-export function buildManifest({ month0, days, acquisition, tiles, dataVersion, generatedAt, baseUrl = 'data/', caveats = [], domain, nrtMonths }) {
+export function buildManifest({ month0, days, acquisition, tiles, dataVersion, generatedAt, baseUrl = 'data/', caveats = [], domain, nrtMonths, masked }) {
   const coverage = {};
   const partial = {};
   for (const s of ['modis', 'viirs', 'noaa20']) {
@@ -125,6 +125,7 @@ export function buildManifest({ month0, days, acquisition, tiles, dataVersion, g
     tiles,
     ...(domain ? { domain } : {}),
     ...(nrtMonths ? { nrt_months: nrtMonths } : {}),
+    ...(masked ? { masked } : {}),
     citation: CITATION,
     caveats,
   };
