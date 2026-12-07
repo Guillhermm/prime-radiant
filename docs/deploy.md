@@ -104,10 +104,10 @@ Status: live. `pipeline/publish.js` and the publish workflow are unit tested wit
 - `.github/workflows/live.yml` (daily cron and `workflow_dispatch`) uses the four `R2_*` secrets; a failed step publishes
   nothing, so the app keeps the last live data and shows it as unavailable after 48 hours.
 
-## Monthly outlook (planned: workflow not active until the next push)
+## Monthly outlook
 
-- `.github/workflows/outlook.yml` (monthly cron on the 3rd, and `workflow_dispatch`) downloads the published archive build (`manifest.json` and `tiles/1/`) and the published live data, runs `node pipeline/outlook.js`, and publishes only when the manifest's `mode` is `forecast`; a `hindcast` is logged and skipped. It is committed but has not run: workflows start once the commit is pushed, and nothing is pushed until judging ends. Not verified: the download step and a first scheduled run.
-- `node pipeline/publish.js --outlook --in <dir> [--dry-run]` uploads `manifest.json`, `report.json`, `tiles/` and `hindcast/` to `outlook/` in the bucket (the layout the app reads as `data/outlook/`, `max-age=300`), writes the manifest last after listing the files back, and removes keys of the previous outlook that are gone. It refuses any mode but `forecast`. The app does not fetch `/data/outlook/` from production yet, so the Outlook tab stays local-only until that is wired.
+- `.github/workflows/outlook.yml` (monthly cron on the 3rd, and `workflow_dispatch`) downloads the published archive build (`manifest.json` and `tiles/1/`) and the published live data, runs `node pipeline/outlook.js`, and publishes only when the manifest's `mode` is `forecast`; a `hindcast` is logged and skipped. Active since the push of 2026-12-07; it publishes nothing while the published archive build ends in 2025-12, because the outlook it builds from it is a hindcast. Not verified: the download step and a first scheduled run.
+- `node pipeline/publish.js --outlook --in <dir> [--dry-run]` uploads `manifest.json`, `report.json`, `tiles/` and `hindcast/` to `outlook/` in the bucket (the layout the app reads as `data/outlook/`, `max-age=300`), writes the manifest last after listing the files back, and removes keys of the previous outlook that are gone. It refuses any mode but `forecast`. The app fetches `/data/outlook/` at start and shows the Outlook tab only when those files load, so production has no tab until a forecast is published. Until the archive build in R2 covers 2026, publish the forecast from this machine: run the local refresh (below), then `node --env-file=.env pipeline/publish.js --outlook --in data/outlook`.
 
 ## Local refresh (launchd)
 
