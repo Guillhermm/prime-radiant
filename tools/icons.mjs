@@ -1,5 +1,5 @@
-// Rasterizes web/icons/mark.svg into the PWA PNGs with headless Chrome (no dependencies).
-// Usage: node tools/icons.mjs            writes web/icons/*.png
+// Rasterizes web/icons/mark.svg into the PWA PNGs and the 1200x630 share image with headless Chrome (no dependencies).
+// Usage: node tools/icons.mjs            writes web/icons/*.png and web/og-image.png
 //        node tools/icons.mjs --sheet f  also writes a contact sheet of all sizes to f
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -24,11 +24,22 @@ export const iconHtml = ({ size, fill, bg }) =>
   `<body style="margin:0;width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;background:${bg ?? 'transparent'}">` +
   `<img src="${markUri}" style="height:${Math.round(size * fill)}px">`;
 
+const font = (weight) => `@font-face{font-family:Fira Sans;font-weight:${weight};src:url(data:font/woff2;base64,${readFileSync(join(root, `web/fonts/fira-sans-latin-${weight}-normal.woff2`)).toString('base64')})}`;
+
+// Link previews (Open Graph, X) crop nothing at 1200x630; the copy matches og:title in index.html.
+export const OG = { file: 'og-image.png', width: 1200, height: 630 };
+export const ogHtml = () =>
+  `<meta charset="utf-8"><style>${font(400)}${font(600)}${font(700)}body{margin:0;width:${OG.width}px;height:${OG.height}px;background:${BG};color:#eef1f8;font-family:Fira Sans;display:flex;align-items:center;gap:72px;padding:0 96px;box-sizing:border-box}` +
+  `h1{margin:0;font-size:76px;font-weight:700;line-height:1.05}p{margin:24px 0 0;font-size:40px;font-weight:400;color:#a4adc4}` +
+  `.brand{font-size:30px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#ff8a4c;margin:0 0 28px}.foot{margin-top:56px;font-size:26px}</style>` +
+  `<img src="${markUri}" style="height:360px"><div><div class="brand">Prime Radiant</div><h1>Fire history, one calendar</h1>` +
+  `<p>MODIS and VIIRS, harmonized</p><p class="foot">Data: NASA FIRMS · primeradiant.zenus.systems</p></div>`;
+
 const render = async (chrome, html, width, height = width) => {
   const page = await chrome.newPage({ width, height });
   await page.transparent();
   await page.goto(`data:text/html;base64,${Buffer.from(html).toString('base64')}`);
-  await page.until('document.readyState === "complete" && [...document.images].every((i) => i.complete)', 'image load');
+  await page.until('document.readyState === "complete" && [...document.images].every((i) => i.complete) && document.fonts.status === "loaded"', 'image and font load');
   const png = await page.screenshot();
   await page.close();
   return png;
@@ -49,6 +60,7 @@ const main = async () => {
   const chrome = await launch(chromePath);
   try {
     for (const t of TARGETS) writeFileSync(join(iconsDir, t.file), await render(chrome, iconHtml(t), t.size));
+    writeFileSync(join(root, 'web', OG.file), await render(chrome, ogHtml(), OG.width, OG.height));
     const i = process.argv.indexOf('--sheet');
     if (i > 0) writeFileSync(process.argv[i + 1], await render(chrome, sheetHtml(), 1000, 760));
   } finally {

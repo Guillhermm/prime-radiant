@@ -15,7 +15,7 @@
     { "source": "/", "destination": "/web/index.html" },
     { "source": "/index.html", "destination": "/web/index.html" },
     { "source": "/sw.js", "destination": "/web/worker.js" },
-    { "source": "/:file(manifest\\.webmanifest|theme-init\\.js)", "destination": "/web/:file" },
+    { "source": "/:file(manifest\\.webmanifest|theme-init\\.js|robots\\.txt|sitemap\\.xml|og-image\\.png)", "destination": "/web/:file" },
     { "source": "/:dir(src|styles|fonts|icons|vendor)/:path*", "destination": "/web/:dir/:path*" },
     { "source": "/data/:path*", "destination": "https://data.primeradiantdata.com/:path*" }
   ],

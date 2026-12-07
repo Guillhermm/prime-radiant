@@ -61,3 +61,12 @@ test('/sw.js is the app worker and /web/sw.js, the legacy URL old installs poll,
 test('every URL the service worker precaches resolves to a file at the site root (an addAll miss would block installation)', async () => {
   for (const url of shellUrls(`${base}/`)) assert.equal((await fetch(url, { redirect: 'manual' })).status, 200, url);
 });
+
+test('serves robots.txt, sitemap.xml and the share image at the root, and an empty analytics script locally', async () => {
+  for (const [path, type] of [['/robots.txt', 'text/plain'], ['/sitemap.xml', 'application/xml'], ['/og-image.png', 'image/png'], ['/_vercel/insights/script.js', 'text/javascript']]) {
+    const res = await get(path);
+    assert.equal(res.status, 200, path);
+    assert.ok(res.headers.get('content-type').startsWith(type), `${path} is ${type}`);
+  }
+  assert.equal(await (await get('/_vercel/insights/script.js')).text(), '');
+});

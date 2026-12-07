@@ -3,7 +3,44 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Prime Radiant</title>
+  <title>Prime Radiant: MODIS and VIIRS fire history calendar</title>
+  <meta name="description" content="Fire hotspot history for any area since 2000, from the Pantanal to the Amazon. MODIS and VIIRS harmonized into one calendar. Data: NASA FIRMS.">
+  <link rel="canonical" href="https://primeradiant.zenus.systems/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Prime Radiant">
+  <meta property="og:url" content="https://primeradiant.zenus.systems/">
+  <meta property="og:title" content="Prime Radiant: one fire calendar for MODIS and VIIRS">
+  <meta property="og:description" content="Pick any area and see its fire history since 2000 as one calendar, with MODIS and VIIRS harmonized. Built for the NASA Space Apps Challenge 2026. Data: NASA FIRMS.">
+  <meta property="og:image" content="https://primeradiant.zenus.systems/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Prime Radiant flame mark on a dark background: fire history, one calendar. MODIS and VIIRS, harmonized.">
+  <meta property="og:locale" content="en_US">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Prime Radiant: one fire calendar for MODIS and VIIRS">
+  <meta name="twitter:description" content="Pick any area and see its fire history since 2000 as one calendar, with MODIS and VIIRS harmonized. Data: NASA FIRMS.">
+  <meta name="twitter:image" content="https://primeradiant.zenus.systems/og-image.png">
+  <meta name="twitter:image:alt" content="Prime Radiant flame mark on a dark background: fire history, one calendar. MODIS and VIIRS, harmonized.">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "Prime Radiant",
+    "url": "https://primeradiant.zenus.systems/",
+    "image": "https://primeradiant.zenus.systems/og-image.png",
+    "applicationCategory": "ScientificApplication",
+    "operatingSystem": "Any (web browser)",
+    "browserRequirements": "Requires JavaScript",
+    "inLanguage": "en",
+    "description": "Fire calendar that harmonizes MODIS and VIIRS active-fire detections from NASA FIRMS for any area since 2000, with a daily live layer and CSV export.",
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "license": "https://www.apache.org/licenses/LICENSE-2.0",
+    "isBasedOn": "https://firms.modaps.eosdis.nasa.gov/",
+    "creator": { "@type": "Organization", "name": "Prime Radiant" },
+    "sameAs": ["https://github.com/Guillhermm/prime-radiant"]
+  }
+  </script>
   <link rel="icon" href="icons/mark.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
@@ -16,7 +53,13 @@
 </head>
 <body>
   <div id="app"></div>
-  <noscript>Prime Radiant needs JavaScript to draw the fire calendar.</noscript>
+  <noscript>
+    <h1>Prime Radiant: fire history for any area, MODIS and VIIRS in one calendar</h1>
+    <p>Prime Radiant harmonizes MODIS and VIIRS active-fire detections from NASA FIRMS into one calendar, so you can see which months and years burned most in an area since 2000.</p>
+    <p>Choose an area, compare a month with its historical median, check the two sensors side by side and export the numbers as CSV. A daily live layer follows the current season.</p>
+    <p>It needs JavaScript to draw the fire calendar. Built for the NASA Space Apps Challenge 2026. Data: NASA FIRMS. Code under Apache-2.0.</p>
+  </noscript>
   <script type="module" src="src/main.js"></script>
+  <script defer src="/_vercel/insights/script.js"></script>
 </body>
 </html>

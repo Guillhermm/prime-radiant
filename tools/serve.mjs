@@ -3,9 +3,12 @@ import { readFile } from 'node:fs/promises';
 import { join, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+export const ANALYTICS_SCRIPT = '/_vercel/insights/script.js';
+
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8',
 };
 
 // Mirrors what Vercel serves as static files: the top-level entries .vercelignore re-includes with "!/name",
@@ -56,6 +59,8 @@ export const createStaticServer = (site) => createServer(async (req, res) => {
   } catch {
     return send(400);
   }
+  // Vercel injects the Web Analytics script on deployments only: an empty one keeps local runs quiet.
+  if (path === ANALYTICS_SCRIPT) return send(200, { 'content-type': TYPES['.js'] }, '');
   const redirect = route(site.redirects, path);
   if (redirect) return send(redirect.rule.permanent ? 308 : 307, { location: redirect.destination + url.search });
   const read = async (p) => {
