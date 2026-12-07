@@ -846,9 +846,13 @@ test('synthetic data turns on every tab; Sensors shows R, the steps, a keyboard 
     assert.match(await page.evaluate(`document.querySelector('.scatter').getAttribute('aria-label')`), /^Scatter of \d+ months, MODIS against S-NPP on log scales, with the R line\.$/);
     assert.equal(await page.evaluate(`document.querySelectorAll('.scatter-r, .scatter-one').length`), 2, 'the R line and the 1:1 line');
     await page.evaluate(`document.querySelector('.scatter').focus()`);
+    // The readout updates after the key press, so wait for a month before reading it.
+    const readout = `/MODIS [\\d,]+/.test(document.querySelector('.scatter-readout').textContent)`;
     await page.press('Home');
+    await page.until(readout, 'Home fills the readout');
     const first = await page.evaluate(`document.querySelector('.scatter-readout').textContent`);
     await page.press('End');
+    await page.until(`${readout} && document.querySelector('.scatter-readout').textContent !== ${JSON.stringify(first)}`, 'End moves the readout');
     const last = await page.evaluate(`document.querySelector('.scatter-readout').textContent`);
     const modisOf = (t) => Number(/MODIS ([\d,]+)/.exec(t)[1].replaceAll(',', ''));
     assert.ok(modisOf(first) <= modisOf(last), `Home is the smallest MODIS month (${first} / ${last})`);
