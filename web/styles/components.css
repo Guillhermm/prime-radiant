@@ -553,8 +553,10 @@
 .ol-hatch-line { fill: var(--ol-hatch-line); }
 .ol-table-box { padding: 0; }
 .ol-table-box > summary { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; list-style: none; min-block-size: 2.75rem; padding: 0.5rem 1.25rem; cursor: pointer; font-weight: 600; }
-.ol-table { padding: 0 1.25rem 1.25rem; }
-.ol-table .data-table-scroll { max-block-size: 28rem; overflow: auto; }
+.ol-table { max-block-size: 28rem; overflow-y: auto; padding: 0 1.25rem 1.25rem; }
+/* The rows scroll in .ol-table, not here: a vertical scrollbar inside .data-table-scroll would sit
+   within the 100cqi the caption is sized to, and push the table into a sideways scroll it does not need. */
+.ol-table .data-table-scroll { overflow-x: auto; overflow-y: hidden; }
 .ol-sk > span { display: block; block-size: 1.25rem; border-radius: var(--radius-ctl); background: var(--color-surface-2); }
 .ol-sk > span:first-child { inline-size: 60%; }
 .ol-sk-plate { min-block-size: 24rem; }

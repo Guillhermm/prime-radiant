@@ -1867,6 +1867,8 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
 
     await page.click('.ol-table-box > summary');
     await page.until(`document.querySelector('.ol-table .data-table tbody tr')`, 'table alternative');
+    assert.ok(await page.evaluate(`(() => { const s = document.querySelector('.ol-table .data-table-scroll'); return s.scrollWidth <= s.clientWidth; })()`), 'no sideways scroll when the table fits');
+    assert.ok(await page.evaluate(`(() => { const t = document.querySelector('.ol-table'); return t.scrollHeight > t.clientHeight; })()`), 'the rows scroll in their box');
     assert.deepEqual(page.problems, []);
   } finally { await page.close(); }
 
