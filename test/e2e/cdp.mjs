@@ -87,7 +87,9 @@ export const launch = async (chromePath) => {
         if (await evaluate(expr)) return;
         await wait(50);
       }
-      throw new Error(`timeout waiting for: ${what}`);
+      // A rare CI-only stall left no trace; the page's state at timeout says where it stopped.
+      const state = await evaluate(`JSON.stringify({ url: location.href, ready: document.readyState, sw: navigator.serviceWorker?.controller?.state ?? null, text: document.body?.innerText.slice(0, 300) ?? null })`).catch((e) => e.message);
+      throw new Error(`timeout waiting for: ${what}\n  page: ${state}\n  problems: ${JSON.stringify(problems.slice(-5))}`);
     };
     // Clicks land by coordinates, so wait until the target holds still and is the element hit at
     // its center: on a slow runner the page can still grow or shrink after scrollIntoView.
