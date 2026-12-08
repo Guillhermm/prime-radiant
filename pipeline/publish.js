@@ -16,6 +16,8 @@ import path from 'node:path';
 import { createHash, createHmac } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { coarseCellOf } from '../core/grid.js';
 import { validateManifest, validateTile, validateDomain, validateMasked, validatePersistent, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile, validateVersions, validateHotspots } from '../core/schema.js';
 
 export const IMMUTABLE = 'public, max-age=31536000, immutable';
@@ -72,12 +74,22 @@ export const r2Config = (env) => {
 };
 
 /** Minimal S3 client for R2: put, get, list (paginated), delete. Errors carry the key and status only. */
-export const createR2 = ({ accountId, accessKeyId, secretAccessKey, bucket, fetchFn = fetch }) => {
+// A global version is about 18,000 PUTs: one transient 5xx, 429 or dropped connection must not throw away the build.
+export const createR2 = ({ accountId, accessKeyId, secretAccessKey, bucket, fetchFn = fetch, attempts = 4, backoff = (i) => 1000 * 2 ** i, timeoutMs = 60_000 }) => {
   const base = `https://${accountId}.r2.cloudflarestorage.com/${bucket}`;
   const keyUrl = (key) => `${base}/${key.split('/').map(enc).join('/')}`;
   const call = async (method, url, { headers = {}, body = '' } = {}) => {
-    const signed = sign({ method, url, headers, body, accessKeyId, secretAccessKey });
-    return fetchFn(url, { method, headers: signed, body: method === 'PUT' ? body : undefined });
+    for (let i = 0; ; i++) {
+      const signed = sign({ method, url, headers, body, accessKeyId, secretAccessKey });
+      const last = i === attempts - 1;
+      try {
+        const res = await fetchFn(url, { method, headers: signed, body: method === 'PUT' ? body : undefined, signal: AbortSignal.timeout(timeoutMs) });
+        if (last || (res.status !== 429 && res.status < 500)) return res;
+      } catch (err) {
+        if (last) throw err;
+      }
+      await sleep(backoff(i));
+    }
   };
   const fail = async (what, res) => {
     const code = xmlAll(await res.text().catch(() => ''), 'Code')[0];
@@ -134,12 +146,27 @@ export const loadBuild = (dir) => {
   check('manifest.json', validateManifest(manifest));
   if (!VERSION.test(manifest.dataVersion)) throw new Error('publish: dataVersion must be letters, digits, dot, dash or underscore');
   const files = walk(dir);
+  // Chunks exist exactly for the 1 deg rows of their tile, and hold only that cell's fine rows.
+  const checkChunks = (id) => {
+    const wanted = new Set(read(`tiles/1/${id}.json`).cell);
+    const prefix = `tiles/0.1/${id}/`;
+    const found = new Set(files.filter((f) => f.startsWith(prefix)).map((f) => f.slice(prefix.length)));
+    for (const k of wanted) if (!found.delete(`${k}.json`)) throw new Error(`publish: ${prefix}${k}.json is missing, the 1 deg tile has a row for cell ${k}`);
+    if (found.size) throw new Error(`publish: ${prefix}${[...found][0]} has no row in the 1 deg tile`);
+    for (const k of wanted) {
+      const rel = `${prefix}${k}.json`;
+      const chunk = read(rel);
+      check(rel, validateTile(chunk, { manifest, res: 0.1 }));
+      if (chunk.cell.some((c) => coarseCellOf(c) !== k)) throw new Error(`publish: ${rel} holds cells outside 1 deg cell ${k}`);
+    }
+  };
   for (const id of manifest.tiles) {
     for (const res of [0.1, 1]) {
       const rel = `tiles/${res}/${id}.json`;
       if (!files.includes(rel)) throw new Error(`publish: ${rel} is listed in the manifest but missing`);
       check(rel, validateTile(read(rel), { manifest, res }));
     }
+    if (manifest.chunks) checkChunks(id);
   }
   if (manifest.hotspots) {
     let rows = 0;

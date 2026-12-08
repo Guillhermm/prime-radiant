@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createDataSource, tilesNeeded, tileUrl, domainUrl, maskedUrl, persistentUrl, hotspotUrl, overviewUrl, placesUrl, globalUrl, regionUrl, dataSourceConfig, DataSourceError } from './data-source.js';
+import { createDataSource, tilesNeeded, chunkUrl, bboxChunkFilter, maskChunkFilter, joinChunks, tileUrl, domainUrl, maskedUrl, persistentUrl, hotspotUrl, overviewUrl, placesUrl, globalUrl, regionUrl, dataSourceConfig, DataSourceError } from './data-source.js';
 import { buildGlobalLevel } from '../../pipeline/levels.js';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
@@ -363,4 +363,150 @@ test('hotspots: the listed tiles asked for, validated against the manifest; a ba
   await assert.rejects(src(withExtra({ hotspots: HS }, { 'hotspots/x17y13.json': { ...tile, month: '2026-10' } })).hotspots(['x17y13']), (e) => e instanceof DataSourceError && e.kind === 'invalid');
   await assert.rejects(src(withExtra({ hotspots: HS }, { 'hotspots/x17y13.json': 404 })).hotspots(['x17y13']), (e) => e.kind === 'http');
   await assert.rejects(src(fakeFetch()).hotspots(['x17y13']), (e) => e.kind === 'invalid');
+});
+
+// 1 deg chunks (manifest.chunks, docs/data.md): the fixtures have four chunks in x17y13 (cells 0, 12, 54, 99 of the
+// 1 deg tile); their manifest has no `chunks` (the publish tests start from it), so csrc() adds it.
+const chunked = (f) => async (url, init) => (url.endsWith('manifest.json') ? { ok: true, json: async () => ({ ...manifest, chunks: { deg: 1 } }) } : f(url, init));
+const csrc = (f) => src(chunked(f));
+const chunkUrls = (f) => f.calls.filter((u) => /\/tiles\/0\.1\//.test(u)).map((u) => u.replace(/^.*tiles\/0\.1\//, ''));
+const tile = (id, res = 0.1, k) => JSON.parse(read(`fixtures/tiles/${res}/${id}${k === undefined ? '' : `/${k}`}.json`));
+
+test('chunkUrl: tiles/0.1/{id}/{k}.json under the base, a bad index or id throws', () => {
+  assert.equal(chunkUrl(manifest, 'x17y13', 54, '../'), '../fixtures/tiles/0.1/x17y13/54.json');
+  assert.throws(() => chunkUrl(manifest, 'x17y13', 100), (e) => e.kind === 'invalid');
+  assert.throws(() => chunkUrl(manifest, 'x17y13', 1.5), (e) => e.kind === 'invalid');
+  assert.throws(() => chunkUrl(manifest, '../x', 1), RangeError);
+});
+
+test('bboxChunkFilter: the 1 deg cells a box touches, across tiles and over the antimeridian', () => {
+  const keep = (bbox, id, ks) => ks.filter((k) => bboxChunkFilter(bbox)(id, k));
+  // x17y13 starts at lon -10, lat 40: k = row * 10 + col.
+  assert.deepEqual(keep([-10, 40, 0, 50], 'x17y13', [0, 12, 54, 99]), [0, 12, 54, 99]);
+  assert.deepEqual(keep([-9.5, 40.5, -8.5, 41.5], 'x17y13', [0, 1, 10, 11, 12, 54]), [0, 1, 10, 11]);
+  assert.deepEqual(keep([-8.5, 41.5, -8.2, 41.8], 'x17y13', [0, 1, 11, 12]), [11]);
+  assert.deepEqual(keep([-180, 60, -175, 65], 'x0y15', [0, 4, 5, 9, 99]), [0, 4, 5], 'x0y15 is lon -180..-170, lat 60..70');
+  assert.deepEqual(keep([175, 60, -178, 62], 'x0y15', [0, 1, 2, 3, 9]), [0, 1, 2], 'a box over the antimeridian');
+});
+
+test('maskChunkFilter: only the 1 deg cells that hold a mask cell', () => {
+  const keep = maskChunkFilter({ ...MASK, rows: { 1355: [[1740, 1741]], 1300: [[1700, 1700]] } });
+  assert.deepEqual([0, 1, 12, 54, 55, 99].filter((k) => keep('x17y13', k)), [0, 54]);
+  assert.equal(keep('x0y15', 0), false);
+});
+
+test('joinChunks: columns concatenated in the tile format', () => {
+  const j = joinChunks([tile('x17y13', 0.1, 0), tile('x17y13', 0.1, 12)]);
+  assert.deepEqual(Object.keys(j), ['cell', 'month', 'modis', 'viirs', 'noaa20']);
+  assert.deepEqual(j.cell, [...tile('x17y13', 0.1, 0).cell, ...tile('x17y13', 0.1, 12).cell]);
+  assert.deepEqual(joinChunks([]), { cell: [], month: [], modis: [], viirs: [], noaa20: [] });
+});
+
+test('chunks: a box loads the 1 deg tiles first, then only the chunks it touches, joined into one fine tile', async () => {
+  const f = fakeFetch();
+  const r = await csrc(f).load([-9.5, 40.5, -8.5, 41.5]);
+  assert.deepEqual(chunkUrls(f), ['x17y13/0.json'], 'the 1 deg tile of the area holds cells 0, 12, 54, 99; the box touches cell 0');
+  assert.ok(f.calls.indexOf('../fixtures/tiles/1/x17y13.json') < f.calls.indexOf('../fixtures/tiles/0.1/x17y13/0.json'));
+  assert.deepEqual(r.tiles.fine.x17y13, tile('x17y13', 0.1, 0));
+  assert.deepEqual(r.tiles.coarse.x17y13, tile('x17y13', 1));
+  const all = await csrc(fakeFetch()).load(BOX);
+  assert.deepEqual(all.tiles.fine.x17y13.cell.slice().sort((a, b) => a - b), tile('x17y13').cell.slice().sort((a, b) => a - b), 'the whole box joins to the whole tile');
+});
+
+test('chunks: joined tiles read like the flat tile in core, for a box and for a mask', async () => {
+  const { seriesForAoi } = await import('../../core/index.js');
+  const flatSource = (f) => src(f);
+  for (const bbox of [BOX, [-9.5, 40.5, -8.5, 41.5], [-10, 40, -9, 41]]) {
+    const a = await csrc(fakeFetch()).load(bbox);
+    const b = await flatSource(fakeFetch()).load(bbox);
+    assert.deepEqual(seriesForAoi(bbox, a.tiles, manifest, { domain }), seriesForAoi(bbox, b.tiles, manifest, { domain }));
+  }
+  const a = await csrc(withRegion(MASK)).loadRegion('BR-MT');
+  const b = await flatSource(withRegion(MASK)).loadRegion('BR-MT');
+  assert.deepEqual(seriesForAoi(MASK.bbox, a.tiles, manifest, { domain, mask: MASK }), seriesForAoi(MASK.bbox, b.tiles, manifest, { domain, mask: MASK }));
+});
+
+test('chunks: a region or a drawn shape loads the chunks its mask touches, and the tiles and ring levels stay at 1 deg', async () => {
+  const wide = { ...MASK, rows: { 1300: [[1700, 1700]], 1355: [[1740, 1740]] }, bbox: [-10, 40, 0, 46] };
+  for (const run of [(s) => s.loadRegion('BR-MT'), (s) => s.loadShape({ ...wide, id: undefined })]) {
+    const f = withRegion(wide);
+    const r = await run(csrc(f));
+    assert.deepEqual(chunkUrls(f).sort(), ['x17y13/0.json', 'x17y13/54.json']);
+    assert.deepEqual(Object.keys(r.tiles.coarse), ['x17y13'], 'the 1 deg tile the tiles and ring levels read is loaded whole');
+    assert.deepEqual(r.tiles.coarse.x17y13, tile('x17y13', 1));
+  }
+});
+
+test('chunks: with global.json the ring still holds the area\'s own tile, so its 1 deg tile is loaded', () => {
+  const need = tilesNeeded([-9.5, 40.5, -8.5, 41.5], manifest, domain, { ringOnly: true });
+  assert.ok(need.coarse.includes('x17y13') && need.fine.includes('x17y13'));
+});
+
+test('chunks: an area at a tile with no 1 deg cell in reach loads no chunk and an empty tile, never a missing one', async () => {
+  const f = fakeFetch();
+  const r = await csrc(f).load([-3, 48, -2, 49]);
+  assert.deepEqual(chunkUrls(f), []);
+  assert.deepEqual(r.tiles.fine.x17y13, joinChunks([]));
+});
+
+test('chunks: a 404 on a chunk the 1 deg tile lists is an http error, never zeros, and is not cached', async () => {
+  const f = fakeFetch();
+  let broken = true;
+  const g = async (url, init) => (broken && url.endsWith('x17y13/12.json') ? (f.calls.push(url), { ok: false, status: 404, json: async () => ({}) }) : f(url, init));
+  const s = csrc(g);
+  await assert.rejects(s.load(BOX), (e) => e instanceof DataSourceError && e.kind === 'http' && e.status === 404 && e.url.endsWith('x17y13/12.json'));
+  broken = false;
+  const r = await s.load(BOX);
+  assert.equal(r.tiles.fine.x17y13.cell.length, tile('x17y13').cell.length);
+});
+
+test('chunks: an invalid chunk is rejected by validateTile', async () => {
+  const f = fakeFetch();
+  const g = async (url, init) => (url.endsWith('x17y13/12.json') ? { ok: true, status: 200, json: async () => ({ ...tile('x17y13', 0.1, 12), cell: [1e9, 1e9, 1e9, 1e9, 1e9] }) } : f(url, init));
+  await assert.rejects(csrc(g).load(BOX), (e) => e.kind === 'invalid' && /x17y13\/12/.test(e.message));
+});
+
+test('without manifest.chunks the whole 10 deg fine tile loads, as before', async () => {
+  const f = fakeFetch();
+  const r = await src(f).load([-9.5, 40.5, -8.5, 41.5]);
+  assert.deepEqual(chunkUrls(f), ['x17y13.json']);
+  assert.deepEqual(r.tiles.fine.x17y13, tile('x17y13'));
+});
+
+test('chunks: at the antimeridian, for boxes and a mask across tiles, x0y15 read from its chunks equals the flat tile', async () => {
+  const { seriesForAoi } = await import('../../core/index.js');
+  const { coarsen, chunksOf } = await import('../../pipeline/write-tiles.js');
+  // The fixtures have no 1 deg tile or chunks for x0y15 (cells 0, 99, 9999: chunks 0, 9, 99); build them with the pipeline's rule.
+  const fine = tile('x0y15');
+  const built = { 'tiles/1/x0y15.json': coarsen(fine, { modis: [0, 5], viirs: [2, 5], noaa20: [4, 5] }) };
+  for (const [k, t] of chunksOf(fine)) built[`tiles/0.1/x0y15/${k}.json`] = t;
+  const withX0 = (base) => {
+    const g = async (url, init) => {
+      const hit = Object.keys(built).find((p) => url.endsWith(`fixtures/${p}`));
+      if (!hit) return base(url, init);
+      base.calls.push(url);
+      return { ok: true, status: 200, json: async () => built[hit] };
+    };
+    g.calls = base.calls;
+    return g;
+  };
+  for (const bbox of [ANTI, [175, 60, -170, 70], [179.5, 60, -179.95, 60.15]]) {
+    const f = withX0(fakeFetch());
+    const a = await csrc(f).load(bbox);
+    const b = await src(fakeFetch()).load(bbox);
+    assert.ok(chunkUrls(f).every((u) => u.startsWith('x0y15/')) && chunkUrls(f).length > 0, `${bbox}: chunks of x0y15 only`);
+    // No domain: x0y15 lies outside the fixture domain, which would make every value null on both sides.
+    const got = seriesForAoi(bbox, a.tiles, manifest);
+    assert.deepEqual(got, seriesForAoi(bbox, b.tiles, manifest), `${bbox}`);
+    assert.ok(got.modis.values.some((v) => v > 0), `${bbox}: not a trivial match`);
+  }
+  const f = withX0(fakeFetch());
+  assert.deepEqual((await csrc(f).load([179.5, 60, -179.95, 60.15])) && chunkUrls(f), ['x0y15/0.json'], 'a sliver over the antimeridian reads chunk 0 only');
+  // A region bbox cannot wrap, so this mask runs from the antimeridian's east side to x17y13, across tiles.
+  const span = { id: 'BR-MT', res: 0.1, bbox: [-180, 40, 0, 70], rows: { 1500: [[0, 0], [99, 99]], 1599: [[99, 99]], 1300: [[1700, 1700]], 1355: [[1740, 1740]] } };
+  const mf = withX0(withRegion(span));
+  const ma = await csrc(mf).loadRegion('BR-MT');
+  const mb = await src(withRegion(span)).loadRegion('BR-MT');
+  assert.deepEqual(chunkUrls(mf).sort(), ['x0y15/0.json', 'x0y15/9.json', 'x0y15/99.json', 'x17y13/0.json', 'x17y13/54.json']);
+  assert.deepEqual(seriesForAoi(span.bbox, ma.tiles, manifest, { mask: span }), seriesForAoi(span.bbox, mb.tiles, manifest, { mask: span }));
 });

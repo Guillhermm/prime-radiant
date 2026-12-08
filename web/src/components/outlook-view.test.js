@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BANNED } from '../outlook-copy.js';
-import { areaSquares, areaSummary, binOf, cardModel, chanceBin, noSkillKeyOf, outlookMap, outcomeOf, outlookTable, pctOf, squareLine } from './outlook-view.js';
+import { areaSquares, areaSummary, binOf, cardModel, chanceBin, noSkillKeyOf, outlookMap, outcomeOf, outlookTable, pctOf, squareLine, tilesExtent, frameOf } from './outlook-view.js';
 
 const sq = (w, s, p, extra = {}) => ({ key: `${w},${s}`, w, s, p, noSkill: false, median: 10, ...extra });
 const month = (target, checked, list) => ({
@@ -215,4 +215,24 @@ test('a square in a tile that passed reads "beat persistence" with the test year
   const c = cardModel(passed, model, { area: { bbox: [-48, -10, -47, -9], name: null } });
   assert.equal(c.limits, 'This 10° area beat persistence in 2022-2025. Predicts season timing, not extreme years; lightning and weather are not modeled.');
   assert.ok(!strings(c).some((t) => /accura|BSS/i.test(t)));
+});
+
+test('outlookMap takes its extent from loops, so a month of hundreds of thousands of squares does not overflow', () => {
+  const squares = new Map();
+  for (let w = -180; w < 180; w++) for (let s = -60; s < 840; s++) squares.set(`${w},${s}`, { key: `${w},${s}`, w, s });
+  const m = outlookMap([{ squares }]);
+  assert.equal(m.squares.length, 324000);
+  assert.deepEqual([m.west, m.east, m.south, m.north], [-180, 180, -60, 840]);
+});
+
+test('tilesExtent is the box of the tile ids, the preview frame before any square is in', () => {
+  assert.deepEqual(tilesExtent(['x12y7', 'x14y9', 'x10y5']), { west: -80, east: -30, south: -40, north: 10 });
+  assert.deepEqual(tilesExtent(['x0y0', 'x35y17']), { west: -180, east: 180, south: -90, north: 90 });
+});
+
+test('outlookMap takes a given frame (the tiles\' box) over its squares\' own extent', () => {
+  const frame = frameOf([{ manifest: { tiles: ['x12y7'] } }, { manifest: { tiles: ['x13y7'] } }]);
+  assert.deepEqual(frame, { west: -60, east: -40, south: -20, north: -10 });
+  const m = outlookMap([dec], frame);
+  assert.deepEqual([m.west, m.east, m.south, m.north], [-60, -40, -20, -10]);
 });

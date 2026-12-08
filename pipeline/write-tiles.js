@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { cellsPerSide, parseTileId } from '../core/grid.js';
+import { coarseCellOf, parseTileId } from '../core/grid.js';
 
 export const SENSORS = ['modis', 'viirs', 'noaa20'];
 const FAMILIES = { modis: ['modis', 'modis_terra_only'], viirs: ['viirs'], noaa20: ['noaa20'] };
@@ -72,15 +72,25 @@ function columns(rows, cov) {
 
 /** Sum a fine tile into 1 deg cells (coarse cell = floor(row/10)*10 + floor(col/10)); nulls stay null. */
 export function coarsen(fine, cov) {
-  const per = cellsPerSide(0.1);
   const rows = new Map();
   fine.cell.forEach((c, i) => {
-    const cc = Math.floor(c / per / 10) * 10 + Math.floor((c % per) / 10);
+    const cc = coarseCellOf(c);
     const key = `${cc}:${fine.month[i]}`;
     const row = rows.get(key) ?? rows.set(key, { cell: cc, month: fine.month[i] }).get(key);
     for (const s of SENSORS) if (fine[s][i] !== null) row[s] = (row[s] ?? 0) + fine[s][i];
   });
   return columns([...rows.values()], cov);
+}
+
+/** The fine tile split by 1 deg cell: Map k (the cell's index in `coarsen`) -> columns with the fine rows of k, cell ids unchanged. */
+export function chunksOf(fine) {
+  const out = new Map();
+  fine.cell.forEach((c, i) => {
+    const k = coarseCellOf(c);
+    const t = out.get(k) ?? out.set(k, { cell: [], month: [], modis: [], viirs: [], noaa20: [] }).get(k);
+    for (const col of Object.keys(t)) t[col].push(fine[col][i]);
+  });
+  return out;
 }
 
 /** Stable text form: one array per line, so files diff and compress well. */
@@ -90,7 +100,8 @@ export function serializeTile(t) {
 }
 
 /**
- * Write tiles under `<outDir>/tiles/{0.1,1}/x{tx}y{ty}.json`.
+ * Write tiles under `<outDir>/tiles/{0.1,1}/x{tx}y{ty}.json`, and the 0.1 deg level again in 1 deg chunks at
+ * `tiles/0.1/x{tx}y{ty}/{k}.json` (stats key `chunks`: files, not tiles).
  * @returns {{tiles: string[], stats: Object<string, {tiles: number, bytes: number, brotli: number}>}}
  */
 export function writeTiles(counts, cov, outDir) {
@@ -102,19 +113,23 @@ export function writeTiles(counts, cov, outDir) {
  * large build never holds every tile's columns at once.
  */
 export function writeTileSet(ids, countsFor, cov, outDir) {
-  const stats = { 0.1: { tiles: 0, bytes: 0, brotli: 0 }, 1: { tiles: 0, bytes: 0, brotli: 0 } };
+  const zero = () => ({ tiles: 0, bytes: 0, brotli: 0 });
+  const stats = { 0.1: zero(), 1: zero(), chunks: zero() };
   for (const res of ['0.1', '1']) fs.mkdirSync(path.join(outDir, 'tiles', res), { recursive: true });
   const sorted = [...ids].sort(compareTileIds);
   for (const id of sorted) {
     const { fine, coarse } = buildTile(countsFor(id), id, cov);
-    for (const [res, t] of [['0.1', fine], ['1', coarse]]) {
+    const put = (file, t, s) => {
       const text = serializeTile(t);
-      fs.writeFileSync(path.join(outDir, 'tiles', res, `${id}.json`), text);
-      const s = stats[res];
+      fs.writeFileSync(path.join(outDir, 'tiles', file), text);
       s.tiles++;
       s.bytes += Buffer.byteLength(text);
       s.brotli += zlib.brotliCompressSync(text).length;
-    }
+    };
+    put(`0.1/${id}.json`, fine, stats[0.1]);
+    put(`1/${id}.json`, coarse, stats[1]);
+    fs.mkdirSync(path.join(outDir, 'tiles', '0.1', id), { recursive: true });
+    for (const [k, t] of chunksOf(fine)) put(`0.1/${id}/${k}.json`, t, stats.chunks);
   }
   return { tiles: sorted, stats };
 }

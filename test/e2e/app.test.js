@@ -36,7 +36,8 @@ let synthPlaces;
 // Switches for the synthetic origin: serve overview.json or answer 404 (as production can), and hold
 // tile responses back to see the first-run placeholder.
 // `dataVersion` relabels the synthetic manifest so the app takes it for real data.
-const synthOpts = { overview: true, overviewBody: null, tileDelay: 0, dataVersion: null };
+// `outlookHold(path)` returns a promise to hold an outlook tile until it settles, or null to serve it.
+const synthOpts = { overview: true, overviewBody: null, tileDelay: 0, dataVersion: null, outlookHold: null };
 let synthFiles;
 
 before(async () => {
@@ -67,6 +68,7 @@ before(async () => {
     if (synthOpts.dataVersion && (path === '/data/manifest.json' || path === '/data/global.json')) body = { ...body, dataVersion: synthOpts.dataVersion };
     if (!body) return noOutlook(req, res);
     if (path.includes('/tiles/') && synthOpts.tileDelay) await wait(synthOpts.tileDelay);
+    if (path.startsWith('/data/outlook/') && path.includes('/tiles/')) await synthOpts.outlookHold?.(path);
     res.writeHead(200, { ...site.headers, 'content-type': 'application/json' });
     return res.end(JSON.stringify(body));
   });
@@ -1864,8 +1866,14 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
     assert.equal(await page.evaluate(`document.querySelector('.ol-scored').open`), true, 'scores open on desktop');
     assert.equal(await page.evaluate(`(() => { const p = document.querySelector('.ol-plate'); const s = getComputedStyle(p); const inner = p.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); return Math.abs(document.querySelector('.ol-plate .hm-map').getBoundingClientRect().width - Math.min(inner, 46 * 16)) < 1; })()`), true, 'the map fills the plate up to 46rem');
 
+    await page.until(`document.querySelectorAll('.ol-plate .hm-squares').length === 1`, 'the month crossfade done');
+    assert.equal(await page.evaluate(`document.querySelectorAll('.ol-plate rect.hm-sq').length === 0 && document.querySelectorAll('.ol-plate path.hm-sq').length <= 7`), true, 'one path per color, not an element per square');
+    // A click picks the square under the pointer, found by position: 54.5 W, 14.5 S on a map whose tiles span 80-30 W, 40 S-10 N.
+    await page.evaluate(`(() => { const svg = document.querySelector('.ol-plate .hm'); const p = new DOMPoint((-54.5 + 80) * 10, (10 - -14.5) * 10).matrixTransform(svg.getScreenCTM()); svg.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: p.x, clientY: p.y })); })()`);
+    await page.until(`document.querySelector('.ol-card .eyebrow').textContent.includes('14.5°S 54.5°W')`, 'the clicked square in the card');
+
     await page.click('.ol-layer [data-id="happened"]');
-    await page.until(`document.querySelector('.ol-map-title').textContent.startsWith('What happened')`, 'What happened layer');
+    await page.until(`document.querySelector('.ol-map-title').textContent.startsWith('What happened') && document.querySelectorAll('.ol-plate .hm-squares').length === 1`, 'What happened layer');
     assert.equal(await page.evaluate(`document.querySelector('.ol-map-sub').textContent`), '1° squares · outcome, December 2025');
     assert.equal(await page.evaluate(`document.querySelectorAll('.ol-plate .hm-bol-a1, .ol-plate .hm-bol-b1, .ol-plate .hm-bol-0').length`), 0, 'two outcome fills only');
     assert.equal(await page.evaluate(`document.querySelector('.ol-legend').parentElement.textContent.includes('null')`), false, 'no stray null under the legend');
@@ -1914,11 +1922,11 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
     await phone.until(HINDCAST_READY, 'outlook on phone');
     assert.equal(await phone.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, 'no horizontal scroll at 400px');
     assert.equal(await phone.evaluate(`document.querySelector('.ol-card').getBoundingClientRect().top < document.querySelector('.ol-plate').getBoundingClientRect().top`), true, 'card before the map on phone');
-    assert.equal(await phone.evaluate(`getComputedStyle(document.querySelector('.ol-plate .hm-sq')).transitionDuration`), '0s', 'no crossfade under reduced motion');
     assert.deepEqual(await phone.evaluate(`[...document.querySelectorAll('.ol-month .seg-opt')].map((b) => [b.innerText.trim(), b.getAttribute('aria-label')])`),
       [['Nov 2026 · outlook', 'November 2026 · outlook'], ['Dec 2025 · checked', 'December 2025 · checked']]);
     await phone.evaluate(`document.querySelector('.ol-month [data-id="1"]').click()`);
     await phone.until(`document.querySelector('.ol-title').textContent.startsWith('Hindcast for December 2025')`, 'December on phone');
+    assert.equal(await phone.evaluate(`document.querySelectorAll('.ol-plate .hm-squares').length === 1 && document.querySelector('.ol-plate .hm-squares').getAnimations().length === 0`), true, 'no crossfade under reduced motion');
     assert.equal(await phone.evaluate(`document.querySelector('.ol-scored').open`), false, 'scores folded on phone');
     assert.equal(await phone.evaluate(`document.querySelector('.ol-card .ol-verdict')?.offsetParent != null && document.querySelector('.ol-card .ol-bar')?.offsetParent != null`), true, 'verdict and bar stay visible');
   } finally {
@@ -1950,6 +1958,60 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
     await missing.until(`document.querySelector('.status').textContent.includes('disabled view')`, 'a hindcast link is ignored');
     assert.equal(await missing.evaluate(`document.querySelector('.view-hindcast').hidden && !document.querySelector('.view-hindcast .ol-card')`), true, 'no hindcast without data');
   } finally { await missing.close(); }
+});
+
+test('Outlook tiles never hold up the page: the calendar comes first, the tab opens on its real frame that fills as tiles arrive, and nothing moves when they are in', { skip }, async () => {
+  const added = outlookFiles();
+  for (const [k, v] of added) synthFiles.set(k, v);
+  // Where the blocks sit on screen: the loaded view must keep the placeholder's positions.
+  const TOPS = `(() => { const top = (s) => Math.round(document.querySelector(s).getBoundingClientRect().top + scrollY); const box = document.querySelector('.ol-plate .hm-map').getBoundingClientRect();
+    return { title: top('.ol-title'), month: top('.ol-month'), caveat: top('.ol-caveat'), card: top('.ol-card'), plate: top('.ol-plate'), map: top('.ol-plate .hm-map'), mapW: Math.round(box.width), mapH: Math.round(box.height), legend: top('.ol-legend-host'), table: top('.ol-table-box') }; })()`;
+  try {
+    for (const width of [1280, 820, 390]) {
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      // The current outlook's first tile (100 squares) comes in, its other 24 wait. The checked month
+      // is served, though it may queue behind them: the page's HTTP/1.1 has six connections.
+      const asked = new Set();
+      synthOpts.outlookHold = (path) => {
+        asked.add(path);
+        return path.startsWith('/data/outlook/tiles/') && !path.endsWith('/x10y5.json') ? gate : null;
+      };
+      // Opened on an area: the tiles are asked for once it is in, and held, so nothing before could wait on them.
+      const page = await open(width, `#${bboxHash([-48, -10, -47, -9])}&view=calendar`, synthBase);
+      try {
+        await page.until(CALENDAR_READY, 'the calendar while the outlook tiles are held');
+        for (let t = 0; asked.size < 2 && t < 200; t++) await wait(50);
+        assert.ok(asked.size >= 2, 'the idle prefetch asked for the tiles');
+        assert.ok(await page.evaluate(`document.getElementById('tab-hindcast')`), 'the tab is there before its tiles');
+        await page.evaluate(`document.getElementById('tab-hindcast').click()`);
+        await page.until(`document.querySelector('.view-hindcast .ol-map-wait path.hm-sq') && !document.querySelector('.view-hindcast').hidden`, 'the squares in so far');
+        await settle(page);
+        assert.equal(await page.evaluate(`document.querySelector('.ol-view').getAttribute('aria-busy') === 'true' && !!document.querySelector('.ol-card.ol-sk') && !document.querySelector('.view-hindcast .hm-map[role=application]')`), true, 'still the placeholder');
+        assert.match(await page.evaluate(`document.querySelector('.ol-title').textContent`), /^November 2026 outlook/, 'the real title while tiles load');
+        assert.equal(await page.evaluate(`[...document.querySelectorAll('.ol-map-wait path')].reduce((n, p) => n + p.getAttribute('d').split('M').length - 1, 0)`), 100, 'the current outlook\'s one tile, nothing of the checked month');
+        assert.equal(await page.evaluate(`document.querySelector('.ol-wait').textContent`), 'Loading the outlook…');
+        assert.equal(await page.evaluate(`document.querySelector('.ol-view [role=status]').textContent`), 'Loading the outlook');
+        const before = await page.evaluate(TOPS);
+        release();
+        await page.until(`${HINDCAST_READY} && !document.querySelector('.ol-view').hasAttribute('aria-busy')`, 'the outlook once every tile is in');
+        await settle(page);
+        const afterTops = await page.evaluate(TOPS);
+        // On phone the loaded card may be shorter than the loading one (no floor), so only what sits
+        // above it and the map's size must hold; the map is below the fold there on first load.
+        const keys = width <= 640 ? ['title', 'month', 'caveat', 'card', 'mapW', 'mapH'] : Object.keys(before);
+        for (const k of keys) assert.ok(Math.abs(afterTops[k] - before[k]) <= 4, `${k} moved at ${width}: ${before[k]} -> ${afterTops[k]}`);
+        assert.equal(await page.evaluate(`!document.querySelector('.ol-map-wait, .ol-card.ol-sk, .ol-wait')`), true, 'placeholder gone');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        synthOpts.outlookHold = null;
+        release();
+        await page.close();
+      }
+    }
+  } finally {
+    for (const k of added.keys()) synthFiles.delete(k);
+  }
 });
 
 test('regions: the drawer lists regions by total or density, a row outlines the region and commits aoi=region, chip, pill and CSV name it', { skip }, async () => {
@@ -2311,7 +2373,7 @@ test('area warnings (gate V9 rule W, gate V10 rule P): one quiet box under the c
       synthFiles.delete('/data/persistent.json');
       if (files.masked) synthFiles.set('/data/masked.json', files.masked);
       if (files.persistent) synthFiles.set('/data/persistent.json', files.persistent);
-      for (const width of [1280, 390]) {
+      for (const width of [1280, 820, 390]) {
         // Tall enough to hold the caveat area without scrolling: scrolled captures come back blank.
         page = await browser.newPage({ width, height: 1400, downloadDir });
         try {
@@ -2373,7 +2435,7 @@ test('hotspot export: the month\'s raw FIRMS rows of the area as CSV, a link to 
   synthFiles.set('/data/manifest.json', { ...m, hotspots: { month: '2019-12', tiles: ['x12y7'], fields, count: rows.length } });
   synthFiles.set('/data/hotspots/x12y7.json', { schema: 1, month: '2019-12', fields, rows });
   try {
-    for (const width of [1280, 390]) {
+    for (const width of [1280, 820, 390]) {
       for (const scheme of ['light', 'dark']) {
         page = await open(width, hash, synthBase);
         try {

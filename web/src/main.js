@@ -37,7 +37,7 @@ import { shapeCsvLines, shapeMask, shapeParam } from './shapes.js';
 import { withRegionLines } from './components/export-menu.js';
 import { preferRegions } from './components/heat-map.js';
 import { liveInput, loadLiveTables, LIVE_REASONS } from './live-data.js';
-import { loadOutlook, OUTLOOK_URLS } from './outlook-data.js';
+import { loadOutlook, OUTLOOK_URLS, outlookLoader } from './outlook-data.js';
 import { buildResult, csvMeta, isSyntheticManifest, sliceSeries } from './view-data.js';
 import { closeIosHint, isIOS, registerSW, showIosHint } from './pwa.js';
 
@@ -257,7 +257,8 @@ export const MOUNTS = {
     data.subscribe(paint);
     paint(data.get());
   },
-  // The hindcast's files (data/outlook) are loaded at start, since they decide whether its tab exists.
+  // The outlook's tiles load at idle or when the tab opens, whichever comes first; the view shows its
+  // placeholder until they are in.
   hindcast: (el, { store, outlook, areaOf }) => {
     let ctl = null;
     let shown = null;
@@ -267,7 +268,7 @@ export const MOUNTS = {
       const area = { bbox: s.bbox, name: s.name };
       const key = `${s.bbox.join()}|${s.name}`;
       if (ctl) { if (key !== shown) ctl.setArea(area); shown = key; }
-      else if (s.view === 'hindcast') { ctl = outlookView.mount(el, { data: outlook, load: () => loadOutlook(), area }); shown = key; }
+      else if (s.view === 'hindcast') { ctl = outlookView.mount(el, { load: outlook, area }); shown = key; }
     };
     store.subscribe(show);
     show(store.get());
@@ -312,17 +313,17 @@ export const start = async (root = document.getElementById('app')) => {
   // One list for the whole app: the hotspots from overview.json join it when they arrive.
   const presets = presetsFor({ fixtures });
   const source = createDataSource(dataSourceConfig({ fixtures }));
-  // Production does not host data/outlook, so the Hindcast tab exists only when its files load.
-  // One small probe first keeps that case to a single 404.
-  const noOutlook = { months: [], track: null };
-  const outlookReady = fetch(OUTLOOK_URLS.report).then((r) => (r.ok ? loadOutlook() : noOutlook)).catch(() => noOutlook);
+  // The Outlook tab exists when data/outlook/report.json does (one small file, one 404 where the
+  // outlook is not hosted). Its hundreds of tiles never hold up the page (see the prefetch below).
+  const outlookProbe = fetch(OUTLOOK_URLS.report).then((r) => r.ok).catch(() => false);
   let manifestError = null;
   const manifest = await source.manifest().catch((e) => { manifestError = e; return null; });
   const places = { status: manifest ? 'loading' : 'missing', overview: null };
   const overviewReady = manifest ? source.overview() : Promise.resolve(null);
   const synthetic = isSyntheticManifest(manifest);
-  const outlook = await outlookReady;
-  const { views, preview } = viewsFor({ synthetic, previewParam: params.get('preview') === '1', hindcast: outlook.months.length > 0 });
+  const hasOutlook = await outlookProbe;
+  const { views, preview } = viewsFor({ synthetic, previewParam: params.get('preview') === '1', hindcast: hasOutlook });
+  const outlook = outlookLoader(loadOutlook);
   const span = manifest ? spanFromManifest(manifest) : null;
   const { state, errors } = parseHash(location.hash, { span, views });
   const store = createStore(state);
@@ -717,6 +718,18 @@ export const start = async (root = document.getElementById('app')) => {
     areas.update();
     refreshMounts.forEach((r) => r());
   });
+  // The outlook's tiles (several hundred small files) are fetched once the page has loaded, its area
+  // is in and the main thread is idle, so the tab usually opens drawn. Under Save-Data they wait for the tab.
+  if (hasOutlook && !navigator.connection?.saveData) {
+    const idle = globalThis.requestIdleCallback ?? ((fn) => setTimeout(fn, 1000));
+    const prefetch = () => idle(() => outlook().catch(() => {}), { timeout: 5000 });
+    const whenSettled = () => {
+      if (data.get().status !== 'loading') { prefetch(); return; }
+      const off = data.subscribe(({ status: st }) => { if (st !== 'loading') { off(); prefetch(); } });
+    };
+    if (document.readyState === 'complete') whenSettled();
+    else window.addEventListener('load', whenSettled, { once: true });
+  }
   return store;
 };
 

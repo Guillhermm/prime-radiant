@@ -2,7 +2,8 @@ import { COPY, dayName, inBrazilBox, isTransition, seasonCaveat } from '../outlo
 import { centerLabel, formatCount } from '../places.js';
 import { mount as mountTable, tableModel } from './data-table.js';
 import { h } from './h.js';
-import { mountHeatMap, swatch } from './heat-map.js';
+import { binPaths, mountHeatMap, swatch } from './heat-map.js';
+import { parseTileId, TILE_DEG } from '../../../core/grid.js';
 import { icon, svgEl } from './icons.js';
 import { segmented } from './segmented.js';
 
@@ -40,17 +41,28 @@ const cellBbox = (w, s) => [w, s, w + 1, s + 1];
 // A no-skill square says why: its tile failed the skill gate (gate V9 rule S), or usual activity is too low.
 const noSkillValue = (sq) => (sq.tileHidden ? COPY.noOutlookValue : COPY.noSkillValue);
 
-/** One map for every month: the union of their squares, so geometry, zoom and selection never move. */
-export const outlookMap = (months) => {
+/**
+ * One map for every month: the union of their squares, so geometry, zoom and selection never move.
+ * `frame` ({west, east, south, north}) fixes the extent (the tiles' box, known before any square);
+ * without it the extent is the squares' own.
+ */
+export const outlookMap = (months, frame = null) => {
   const all = new Map();
   for (const m of months) for (const q of m.squares.values()) if (!all.has(q.key)) all.set(q.key, { key: q.key, w: q.w, s: q.s, bbox: cellBbox(q.w, q.s), bin: 'none' });
   const squares = [...all.values()].sort((a, b) => b.s - a.s || a.w - b.w);
   if (!squares.length) return null;
-  return {
-    west: Math.min(...squares.map((q) => q.w)), east: Math.max(...squares.map((q) => q.w)) + 1,
-    south: Math.min(...squares.map((q) => q.s)), north: Math.max(...squares.map((q) => q.s)) + 1,
-    squares, ranks: new Map(), byKey: new Map(squares.map((q) => [q.key, q])),
-  };
+  // Loops, not Math.min(...list): a spread of tens of thousands of arguments can overflow the stack.
+  let west = Infinity;
+  let east = -Infinity;
+  let south = Infinity;
+  let north = -Infinity;
+  for (const q of squares) {
+    if (q.w < west) west = q.w;
+    if (q.w + 1 > east) east = q.w + 1;
+    if (q.s < south) south = q.s;
+    if (q.s + 1 > north) north = q.s + 1;
+  }
+  return { west, east, south, north, ...frame, squares, ranks: new Map(), byKey: new Map(squares.map((q) => [q.key, q])) };
 };
 
 const overlaps = ([w, s, e, n], q) => q.w < e && q.w + 1 > w && q.s < n && q.s + 1 > s;
@@ -170,7 +182,7 @@ export const outlookTable = (month) => {
 };
 
 /** The hatch key: both no-skill reasons once a square's tile failed the skill gate (gate V9 rule S). */
-export const noSkillKeyOf = (month) => ([...month.squares.values()].some((q) => q.tileHidden) ? COPY.noSkillBothKey : COPY.noSkillKey);
+export const noSkillKeyOf = (month) => (month.gateHides || [...month.squares.values()].some((q) => q.tileHidden) ? COPY.noSkillBothKey : COPY.noSkillKey);
 
 const legendEl = (month, layer) => {
   const item = (bin, label) => h('li', {}, swatch(bin), label);
@@ -215,9 +227,37 @@ const cardEl = (c, { open = c.scoredOpen ?? scoredOpen() } = {}) => {
 
 const tag = (text, cls) => h('span', { class: `tag ${cls}`, text });
 
+const hatchDefs = () => {
+  const hatch = svgEl('pattern', { id: 'ol-hatch', width: 3, height: 3, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
+  hatch.append(svgEl('rect', { width: 3, height: 3, class: 'ol-hatch-bg' }), svgEl('rect', { width: 1.2, height: 3, class: 'ol-hatch-line' }));
+  const defs = svgEl('defs');
+  defs.append(hatch);
+  return defs;
+};
+
+/** The box of tile ids in degrees: the map's frame, known before any square is. */
+export const tilesExtent = (ids) => {
+  let west = Infinity;
+  let east = -Infinity;
+  let south = Infinity;
+  let north = -Infinity;
+  for (const id of ids) {
+    const { tx, ty } = parseTileId(id);
+    west = Math.min(west, tx * TILE_DEG - 180);
+    east = Math.max(east, (tx + 1) * TILE_DEG - 180);
+    south = Math.min(south, ty * TILE_DEG - 90);
+    north = Math.max(north, (ty + 1) * TILE_DEG - 90);
+  }
+  return { west, east, south, north };
+};
+
+/** The frame of the outlook's map: the box of every month's tiles. */
+export const frameOf = (months) => tilesExtent(months.flatMap((m) => m.manifest?.tiles ?? []));
+
 /**
- * mount(container, {data | load(), area}). `data` is {months, track} (outlook-data.js) already loaded,
- * drawn at once with no skeleton; otherwise load() resolves to it. area is {bbox, name} of the area
+ * mount(container, {data | load({onTile}), area}). `data` is {months, track} (outlook-data.js) already
+ * loaded, drawn at once with no skeleton; otherwise load() resolves to it, and the loading plate fills
+ * with the squares onTile hands it. area is {bbox, name} of the area
  * the app has open. Returns {setArea(area), destroy()}.
  */
 export const mount = (container, { data: given = null, load = async () => given, area = null }) => {
@@ -231,11 +271,12 @@ export const mount = (container, { data: given = null, load = async () => given,
   const root = h('section', { class: 'ol-view', 'aria-labelledby': 'ol-title' });
   container.replaceChildren(root);
 
+  const waitLine = () => [h('p', { class: 'ol-wait', 'aria-hidden': 'true', text: `${COPY.loading}…` }), h('span', {}), h('span', {}), h('span', {}), h('span', {})];
+  // Before the manifests: a bare placeholder, replaced by the real frame as soon as they are in.
   const loading = () => {
     root.setAttribute('aria-busy', 'true');
     root.replaceChildren(h('p', { class: 'sr-only', role: 'status', text: COPY.loading }),
-      h('div', { class: 'ol-body' }, h('div', { class: 'card ol-card ol-sk' }, h('span', {}), h('span', {}), h('span', {}), h('span', {})),
-        h('div', { class: 'plate ol-plate ol-sk-plate' })));
+      h('div', { class: 'ol-body' }, h('div', { class: 'card ol-card ol-sk' }, ...waitLine()), h('div', { class: 'plate ol-plate ol-sk-plate' })));
   };
   const failed = () => {
     root.removeAttribute('aria-busy');
@@ -255,28 +296,54 @@ export const mount = (container, { data: given = null, load = async () => given,
   const layerHost = h('div', { class: 'ol-layer' });
   const mapTitle = h('h3', { class: 'ol-map-title' });
   const mapSub = h('p', { class: 'ol-map-sub' });
+  // The map's place in the plate: while tiles load, a still picture of the squares in so far, in the
+  // final map's frame and box, so nothing moves when the map takes its place.
+  const mapSlot = h('div', { class: 'ol-map-slot' });
   const legendHost = h('div', { class: 'ol-legend-host' });
   const tableHost = h('div', { class: 'ol-table' });
   const details = h('details', { class: 'card disclosure ol-table-box' }, h('summary', {}, h('span', { text: COPY.tableToggle }), icon('chevron', 'disclosure-chevron')), tableHost);
   details.addEventListener('toggle', () => { if (details.open) mountTable(tableHost, { model: outlookTable(month()) }); });
   let layerSeg = null;
+  let frame = null;
+  let still = null;
+  let stillTimer = 0;
+  const shownLayer = () => (month().checked ? layer : 'hindcast');
+
+  const drawStill = () => {
+    stillTimer = 0;
+    if (map || !still) return;
+    const m = month();
+    const shown = shownLayer();
+    const sq = [...m.squares.values()].map((q) => ({ w: q.w, s: q.s, bin: binOf(m, shown, q.key) }));
+    const paths = binPaths(sq, (q) => (q.w - frame.west) * 10, (q) => (frame.north - q.s - 1) * 10);
+    still.replaceChildren(hatchDefs(), ...[...paths].map(([bin, d]) => svgEl('path', { d, class: `hm-sq hm-b${bin}` })));
+  };
+  // Tiles arrive by the dozen: one redraw per 200 ms at most.
+  const tileIn = () => { if (!map && still) stillTimer ||= setTimeout(drawStill, 200); };
 
   // The fold keeps whatever the reader chose while the card repaints for a pick; a new month resets it.
   let scoredState = null;
   const paintCard = () => {
+    if (!map) {
+      card.classList.add('ol-sk');
+      card.replaceChildren(...waitLine());
+      return;
+    }
+    card.classList.remove('ol-sk');
     const was = card.querySelector('.ol-scored');
     if (was) scoredState = was.open;
     card.replaceChildren(...cardEl(cardModel(month(), model, { area: current, picked, track: data.track }), scoredState === null ? {} : { open: scoredState }));
   };
-  const paintMap = () => {
+  const paintMap = ({ fade = true } = {}) => {
     const m = month();
-    const shown = m.checked ? layer : 'hindcast';
-    map.setBins((q) => binOf(m, shown, q.key));
+    const shown = shownLayer();
+    if (map) map.setBins((q) => binOf(m, shown, q.key), { fade });
+    else drawStill();
     mapTitle.textContent = COPY.mapTitle(m, shown);
     mapSub.textContent = COPY.mapSub(m, shown);
     legendHost.replaceChildren(...legendEl(m, shown).filter(Boolean));
   };
-  const paintMonth = () => {
+  const paintMonth = ({ fade = true } = {}) => {
     const m = month();
     titleText.textContent = COPY.title(m);
     def.textContent = COPY.definition(m, data.months.find((x) => x.checked));
@@ -288,7 +355,7 @@ export const mount = (container, { data: given = null, load = async () => given,
     card.replaceChildren();
     layerHost.replaceChildren(m.checked ? layerSeg.el : h('p', { class: 'ol-nolayer', text: COPY.noOutcome(m) }));
     if (details.open) mountTable(tableHost, { model: outlookTable(m) });
-    paintMap();
+    paintMap({ fade });
     paintCard();
   };
   const placeArea = () => {
@@ -296,49 +363,69 @@ export const mount = (container, { data: given = null, load = async () => given,
     map.setArea(keys.length > 1 ? current.bbox : null);
     map.select(model.byKey.get(picked ?? keys[0]?.key) ?? null);
   };
+  const paintLiveNote = () => {
+    // The current outlook failed but the checked hindcast loaded: the tab opens on December and says so.
+    liveNote.replaceChildren(...(data.liveFailed ? [h('span', { text: COPY.liveFailed }),
+      h('button', { type: 'button', class: 'btn', text: COPY.retry, onclick: retryLive })] : []));
+    liveNote.hidden = !data.liveFailed;
+  };
 
-  const build = () => {
+  // Everything but the card and the map, from the manifests alone; the map's box is already final.
+  const frameView = () => {
     map?.stop();
-    root.removeAttribute('aria-busy');
-    model = outlookMap(data.months);
-    const describe = { label: COPY.mapLabel, readout: (q) => squareLine(month(), month().checked ? layer : 'hindcast', q).replace(/^[^:]+: /, ''), announce: (q) => squareLine(month(), month().checked ? layer : 'hindcast', q) };
-    const first = areaSquares(model, current?.bbox)[0] ?? null;
-    map = mountHeatMap(model, {}, {
-      focus: first, describe, zoom: false,
-      onPick: (q) => { picked = q.key; map.select(q); paintCard(); },
-    });
-    const hatch = svgEl('pattern', { id: 'ol-hatch', width: 3, height: 3, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
-    hatch.append(svgEl('rect', { width: 3, height: 3, class: 'ol-hatch-bg' }), svgEl('rect', { width: 1.2, height: 3, class: 'ol-hatch-line' }));
-    const defs = svgEl('defs');
-    defs.append(hatch);
-    map.mapEl.querySelector('svg').prepend(defs);
-
+    map = null;
+    model = null;
+    root.setAttribute('aria-busy', 'true');
+    frame = frameOf(data.months);
+    const W = (frame.east - frame.west) * 10;
+    const H = (frame.north - frame.south) * 10;
+    still = svgEl('svg', { class: 'hm', viewBox: `0 0 ${W} ${H}`, width: W, height: H, 'aria-hidden': 'true', focusable: 'false' });
+    mapSlot.replaceChildren(h('div', { class: 'hm-map ol-map-wait' }, still), h('div', { class: 'hm-bar' }, h('p', { class: 'hm-readout' })));
     const monthSeg = data.months.length > 1
       ? segmented(COPY.monthControl, data.months.map((m, i) => ({
         id: String(i), on: i === monthIdx, aria: COPY.monthOption(m),
         label: [h('span', { class: 'seg-long', text: COPY.monthOption(m) }), h('span', { class: 'seg-short', text: COPY.monthOptionShort(m) })],
       })), (id) => { monthIdx = Number(id); paintMonth(); })
       : null;
-    layerSeg = segmented(COPY.layerControl, [{ id: 'hindcast', label: COPY.layerHindcast, on: true }, { id: 'happened', label: COPY.layerHappened, on: false }], (id) => { layer = id; paintMap(); });
+    layerSeg = segmented(COPY.layerControl, [{ id: 'hindcast', label: COPY.layerHindcast, on: layer === 'hindcast' }, { id: 'happened', label: COPY.layerHappened, on: layer === 'happened' }], (id) => { layer = id; paintMap(); });
     const caveat = h('aside', { class: 'ol-caveat', 'aria-label': 'About this outlook' },
       h('b', { text: `${COPY.caveatLead} ` }), caveatText,
       h('a', { href: COPY.linkInpe.href, rel: 'noopener noreferrer', target: '_blank', text: COPY.linkInpe.text }), ' or ',
       h('a', { href: COPY.linkGwis.href, rel: 'noopener noreferrer', target: '_blank', text: COPY.linkGwis.text }), '.', caveatMore);
-    // The current outlook failed but the checked hindcast loaded: the tab opens on December and says so.
-    liveNote.replaceChildren(...(data.liveFailed ? [h('span', { text: COPY.liveFailed }),
-      h('button', { type: 'button', class: 'btn', text: COPY.retry, onclick: retryLive })] : []));
-    liveNote.hidden = !data.liveFailed;
+    paintLiveNote();
     root.replaceChildren(
+      h('p', { class: 'sr-only', role: 'status', text: COPY.loading }),
       h('header', { class: 'ol-head' },
         h('h2', { id: 'ol-title', class: 'ol-title' }, titleText, ' ', tag(COPY.tagExperimental, 'tag-exp'), ' ', kindTag),
         def, liveNote, monthSeg ? h('div', { class: 'ol-month' }, monthSeg.el) : null),
       caveat,
       h('div', { class: 'ol-body' }, card,
         h('section', { class: 'plate ol-plate', 'aria-labelledby': 'ol-map-title' }, layerHost,
-          h('div', { class: 'ol-map-head' }, mapTitle, mapSub), ...map.nodes, legendHost)),
+          h('div', { class: 'ol-map-head' }, mapTitle, mapSub), mapSlot, legendHost)),
       details);
     mapTitle.id = 'ol-map-title';
-    paintMonth();
+    paintMonth({ fade: false });
+  };
+
+  // The squares are all in: the interactive map and the card take the placeholders' places.
+  const fill = () => {
+    clearTimeout(stillTimer);
+    still = null;
+    model = outlookMap(data.months, frame);
+    const describe = { label: COPY.mapLabel, readout: (q) => squareLine(month(), shownLayer(), q).replace(/^[^:]+: /, ''), announce: (q) => squareLine(month(), shownLayer(), q) };
+    const first = areaSquares(model, current?.bbox)[0] ?? null;
+    map = mountHeatMap(model, {}, {
+      focus: first, describe, zoom: false, keyAt: ([lon, lat]) => `${Math.floor(lon)},${Math.floor(lat)}`,
+      onPick: (q) => { picked = q.key; map.select(q); paintCard(); },
+    });
+    map.mapEl.querySelector('svg').prepend(hatchDefs());
+    mapSlot.replaceChildren(...map.nodes);
+    root.querySelector(':scope > [role=status]')?.remove();
+    root.removeAttribute('aria-busy');
+    paintLiveNote();
+    if (details.open) mountTable(tableHost, { model: outlookTable(month()) });
+    paintMap({ fade: false });
+    paintCard();
     placeArea();
     map.start();
   };
@@ -349,19 +436,27 @@ export const mount = (container, { data: given = null, load = async () => given,
     if (!next?.months?.length) return;
     data = next;
     monthIdx = 0;
-    build();
+    frameView();
+    fill();
   };
 
+  const targets = (d) => d.months.map((m) => m.target).join();
   const start = async () => {
-    if (data?.months?.length) { build(); return; }
+    if (data?.months?.length) { frameView(); fill(); return; }
     loading();
+    let head = null;
     try {
-      data = await load();
+      data = await load({
+        onHead: (d) => { head = d; data = d; monthIdx = 0; frameView(); },
+        onTile: tileIn,
+      });
     } catch {
       data = null;
     }
     if (!data?.months?.length) { failed(); return; }
-    build();
+    // A month whose tiles failed is gone from the result: the frame is redrawn without it.
+    if (!head || targets(head) !== targets(data)) { monthIdx = 0; frameView(); }
+    fill();
   };
   start();
 
@@ -373,6 +468,6 @@ export const mount = (container, { data: given = null, load = async () => given,
       placeArea();
       paintCard();
     },
-    destroy() { map?.stop(); container.replaceChildren(); },
+    destroy() { map?.stop(); clearTimeout(stillTimer); container.replaceChildren(); },
   };
 };

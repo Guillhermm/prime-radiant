@@ -24,5 +24,5 @@ self.addEventListener('fetch', (event) => {
   const deps = (name) => caches.open(name).then((cache) => ({ cache, fetch: (r) => fetch(r), waitUntil: (p) => { try { event.waitUntil(p); } catch { /* event already settled */ } } }));
   if (route === 'network-first') event.respondWith(deps(DATA_CACHE).then((d) => networkFirst(event.request, d)));
   else if (route === 'shell') event.respondWith(deps(SHELL_CACHE).then((d) => shellResponse(event.request, d)));
-  // 'network-only' and 'bypass': no respondWith, the browser fetches as usual and nothing is stored.
+  // 'bypass': no respondWith, the browser fetches as usual and nothing is stored.
 });

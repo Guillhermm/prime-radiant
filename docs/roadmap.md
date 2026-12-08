@@ -34,7 +34,6 @@ prime-radiant/
   pipeline/        FIRMS archive CSV -> tiles + manifest                     (owner K)
     read.js, bin.js, dedupe.js, write-tiles.js, manifest.js, build.js, publish.js
     live.js          NRT CSV -> data/live tiles                               (M3)
-  api/live.js      Vercel function, keyed FIRMS proxy                          (owner G, M3, cuttable)
   web/                                                                        (owner G, except sensor-chart.js)
     index.html, styles/tokens.css, styles/app.css
     src/state.js     QueryState <-> URL hash
@@ -65,7 +64,7 @@ Owned by Kaue in `core/schema.js` + `fixtures/`, reviewed by Guilherme. A change
 | CalendarCell | `{year, month, value, status: observed|harmonized|no-data|partial, estimated:boolean, flags?:string[], median?, rank?}` | core/calendar | calendar-grid, cell-detail, kpi-strip |
 | QueryState | `{bbox:[w,s,e,n], shape: {kind:'circle',lon,lat,km}|{kind:'poly',ring}|null, name: string|null, from:"YYYY-MM", to:"YYYY-MM", view: calendar|sensors|anomalies|live, layer: counts|anomaly}` in URL hash `#aoi=bbox:w,s,e,n&name=..&from=..&to=..&view=..&layer=..` (`aoi` also `region:<id>`, `circle:lon,lat,km` or `poly:lon,lat;...`) | web/state | web |
 | Core API | `seriesForAoi`, `harmonize`, `baseline`, `toCalendar`, `kpis`, `toCsv` (M1); `anomaly`, `flags`, `yearRank` (M2); live tiles share the tile shape with `day[]` instead of `month[]` (M3) | core | web |
-| Live (M3) | `data/live/manifest.json` + tiles with `day[]`; `GET /api/live?bbox=&days=` -> Series `id:"live", comparable:false` | pipeline/live, api | live-view |
+| Live (M3) | `data/live/manifest.json` + tiles with `day[]`; published to R2 under `live/`; Series `id:"live", comparable:false` | pipeline/live | live-view |
 
 Contract test (`test/integration/contract.test.js`): fixtures validate against schema; from M1-K4 on, a sample of real tiles and the real manifest validate too.
 
@@ -421,13 +420,7 @@ Sync **S4**: anomaly stub replaced by real core; V2, D2, Q2; deploy.
 - Tests: unit on staleness rule and band path; integration on fixture live tiles.
 - Files: `web/src/components/live-view.js`, `data-source.js`.
 
-✅ **M3-G2 Keyed proxy api/live (cuttable)** · M · depends: M3-G1, H10
-- Deliverable: `api/live.js` Vercel function: `MAP_KEY` from env (set in the Vercel dashboard by the account owner, Guilherme), bbox validated and snapped to 0.5 deg, days 1-2, whitelisted sources, `Cache-Control: s-maxage=900, stale-while-revalidate`, `fetch` injected for tests, errors never echo the upstream URL (it contains the key); WAF rate-limit rule if Hobby allows it (unverified).
-- Acceptance: key never in response, logs or client bundle (grep of built site and a response capture); invalid bbox 400.
-- Tests: unit with stubbed fetch, including an upstream error containing the key.
-- Status: deployed without `MAP_KEY` (answers 503) and not used by the app.
-- Open (gate V3): `api/live.js` counts a fire-cell-day from the union of NOAA-20, NOAA-21 and MODIS NRT, which is not comparable to the single-sensor band and includes NOAA-21, which the archive excludes. Align it with `core/live.js` (NOAA-20 x K) before the live view uses the proxy.
-- Files: `api/live.js`, `vercel.json`.
+❌ **M3-G2 Keyed proxy api/live (cuttable)** · cut and removed 2026-12-08: the live view reads the daily job's data from R2 and nothing called the proxy.
 
 ✅ **M3-G3 Live release** · S · depends: M3-G1, M3-K2, V3
 - Deliverable: enable `live` in VIEWS, e2e on fixture live data, secret scan, audit, D3, Q3, deploy, README and demo true.
@@ -440,7 +433,7 @@ Load: K 2+2+1 = 5, G 2+2+1 = 5.
 | Kaue | Guilherme |
 |---|---|
 | M3-K1 NRT gridding | M3-G1 live view (on fixtures) |
-| M3-K2 daily Action | M3-G2 keyed proxy (if not cut) |
+| M3-K2 daily Action | M3-G2 keyed proxy (cut) |
 | M3-K3 comparison model, V3 | M3-G3 release |
 
 Sync **S5**: first real Action run feeds the preview; V3, D3, Q3; integration owner Kaue (owner of the Action); Guilherme, as Vercel account owner, runs the production deploy.
@@ -504,7 +497,7 @@ Off the critical path thanks to the contract: the whole web track (runs on fixtu
 
 ## 11. Cut list (in order, A and B stay complete)
 
-1. M3-G2 keyed proxy (cron path covers D).
+1. M3-G2 keyed proxy (cut; cron path covers D).
 2. D entirely, if M2 runs late (C before D, as the humans ordered).
 3. Per-calendar-month R (annual R only); CI by resampling (show R and level only, if V1 agrees).
 4. Global extent (demo region only).
@@ -529,7 +522,7 @@ Never cut: AOI by form and map, calendar with accessible ramp and no-data distin
 | H7 | Domain | Decided: https://primeradiant.zenus.systems, set in the Vercel project (`docs/deploy.md`) |
 | H8 | Map base | Decided 2026-11-14: vendored Leaflet 1.9.4 + OpenStreetMap tiles; SVG Natural Earth outline kept as the fallback (`docs/ux.md`) |
 | H9 | e2e tool | Decided: headless Chrome driven over the DevTools Protocol with Node built-ins (no dependency); tests skip when Chrome is absent |
-| H10 | D scope | Cron path only; keyed proxy built only with slack |
+| H10 | D scope | Cron path only; the keyed proxy was built, never used, and removed 2026-12-08 |
 | H11 | Post-S-NPP VIIRS | Decided 2026-11-14: after 2026-11-02 VIIRS continues as NOAA-20 x K, K = sum(S-NPP)/sum(NOAA-20) per AOI over full months 2018-04 to 2026-10 (`docs/method.md` 4.4), marked estimated; needs NOAA-20 binned as its own family in M1-K2 and gate V1 |
 | H12 | CSV export content | AOI aggregates, not raw detection rows |
 | H13 | Harmonization route | R per AOI with fallback; MODIS-only route kept as the V1 fallback |

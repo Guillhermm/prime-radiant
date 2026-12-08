@@ -55,10 +55,10 @@ export function cellCount(bbox, res = 0.1) {
  * @param {[number, number, number, number]} bbox [west, south, east, north] degrees
  * @param {Record<string, object> | {fine?: Record<string, object>, coarse?: Record<string, object>}} tiles tile objects keyed by tile id
  * @param {object} manifest validated manifest
- * @param {{res?: number, domain?: {rows: object}, mask?: {res: number, rows: object}}} [opts] force a tile resolution, 0.1 or 1; a decoded domain.json to apply; a region mask
+ * @param {{res?: number, domain?: {rows: object}, mask?: {res: number, rows: object}, domainRes?: number}} [opts] force a tile resolution, 0.1 or 1; a decoded domain.json to apply; a region mask; the resolution the domain cells are counted at (default: the tile resolution)
  * @returns {{modis: import('./index.js').Series, viirs: import('./index.js').Series, noaa20: import('./index.js').Series, res: number, domain: {cells: number, inside: number, partial: boolean}}} raw series (method {id:"raw", version:1}, comparable false), the resolution used and the domain count
  */
-export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask } = {}) {
+export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask, domainRes } = {}) {
   checkBbox(bbox);
   const leveled = tiles.fine !== undefined || tiles.coarse !== undefined;
   let use = mask ? mask.res : res;
@@ -72,7 +72,9 @@ export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask } = {}) 
   const covered = coverageLookup(manifest);
   const masked = mask ? createMask(mask) : null;
   const xr = w <= e ? [centerRange(w, e, -180, use)] : [centerRange(w, 180, -180, use), centerRange(-180, e, -180, use)];
-  let cells = cellCount(bbox, use);
+  // The domain is counted at domainRes (default: the tile level) so a box read at 1 deg keeps the 0.1 deg flag.
+  const dres = mask ? use : domainRes ?? use;
+  let cells = cellCount(bbox, dres);
   let inside = cells;
   if (masked) {
     const lookup = domain ? createDomain(domain) : null;
@@ -87,8 +89,9 @@ export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask } = {}) 
     }
   } else if (domain) {
     const lookup = createDomain(domain);
-    const ys = centerRange(s, n, -90, use);
-    inside = xr.reduce((a, [x0, x1]) => a + lookup.count(x0, x1, ys[0], ys[1], use), 0);
+    const dxr = w <= e ? [centerRange(w, e, -180, dres)] : [centerRange(w, 180, -180, dres), centerRange(-180, e, -180, dres)];
+    const ys = centerRange(s, n, -90, dres);
+    inside = dxr.reduce((a, [x0, x1]) => a + lookup.count(x0, x1, ys[0], ys[1], dres), 0);
   }
   const flag = inside === 0 ? 'outside-domain' : inside < cells ? 'partial-domain' : null;
   const SENSORS = ['modis', 'viirs', 'noaa20'];
@@ -169,7 +172,9 @@ export function fallbackLevels(bbox, manifest) { // eslint-disable-line no-unuse
 
 /**
  * Raw series for every fallback level, ready for harmonize. `tiles` must already hold the
- * tiles of the widest level wanted (the caller loads them); each level reuses seriesForAoi.
+ * tiles of the widest level wanted (the caller loads them); each level reuses seriesForAoi. The `tiles` and
+ * `ring` levels read the coarse (1 deg) tiles when `tiles.coarse` is given and `opts.res` is not forced;
+ * their domain flag is still counted at 0.1 deg, so values and flags equal the 0.1 deg read.
  * @param {[number, number, number, number]} bbox the AOI
  * @param {Record<string, object> | {fine?: object, coarse?: object}} tiles as for seriesForAoi
  * @param {object} manifest validated manifest
@@ -182,7 +187,10 @@ export function seriesForLevels(bbox, tiles, manifest, { global = null, ...opts 
   const { mask, ...unmasked } = opts;
   return fallbackLevels(bbox, manifest).map(({ level, bbox: b }) => {
     if (level === 'global' && global) return { level, modis: global.modis, viirs: global.viirs, noaa20: global.noaa20 };
-    const { modis, viirs, noaa20 } = seriesForAoi(b, tiles, manifest, level === 'aoi' ? opts : unmasked);
+    // The 10 deg boxes sit on the 1 deg grid: read the coarse tiles, keep the domain counted at 0.1 deg.
+    const boxed = level === 'tiles' || level === 'ring';
+    const lvl = level === 'aoi' ? opts : boxed && unmasked.res === undefined && tiles.coarse ? { ...unmasked, res: 1, domainRes: 0.1 } : unmasked;
+    const { modis, viirs, noaa20 } = seriesForAoi(b, tiles, manifest, lvl);
     return { level, modis, viirs, noaa20 };
   });
 }

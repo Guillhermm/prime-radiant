@@ -132,6 +132,13 @@ months, NOAA-20 for NOAA-20 x K months (`core/partial.js`).
   the level used and the UI shows a low-confidence chip. "Global" is everything the build
   holds (Brazil for a Brazil build, the world for a global one); the build precomputes it as
   `global.json` with the same function, so the app does not load every tile.
+- The "tiles" and "ring" levels are boxes of whole 10 degree tiles, so they sit on the 1 degree grid
+  and `seriesForLevels` reads them from the 1 degree tiles (which sum the 0.1 degree ones, check
+  `LEVEL_MISMATCH`) when those are loaded: the values are identical to the 0.1 degree read. The
+  domain is still counted in 0.1 degree cells for these levels, so the `partial-domain` and
+  `outside-domain` flags are identical too (a 1 degree cell counts as in the domain when any of its
+  0.1 degree cells is, which would otherwise hide a partial box). The AOI level keeps its own
+  resolution rule (0.1 degree up to 20,000 cells, 1 degree above).
 - In a build with no domain, an R taken from the global level (the whole world, about 2.4)
   is applied but never usable: it mixes biomes and is wrong for boreal forests (Yakutia
   1.31, gate G1), so the series is flagged low confidence. K is not affected (same

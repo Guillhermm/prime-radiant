@@ -24,6 +24,11 @@ test('manifest: errors are named', () => {
   assert.ok(codes(validateManifest({ ...manifest, tiles: ['x36y0'] })).includes('BAD_TILES'));
 });
 
+test('manifest: chunks is optional and must be {deg: 1}', () => {
+  assert.deepEqual(validateManifest({ ...manifest, chunks: { deg: 1 } }), []);
+  for (const chunks of [{ deg: 2 }, {}, 1, null]) assert.deepEqual(codes(validateManifest({ ...manifest, chunks })), ['BAD_CHUNKS']);
+});
+
 test('tile: valid, null vs 0 both accepted', () => assert.deepEqual(validateTile(tile(), { manifest }), []));
 test('tile: null vs 0 follows sensor coverage (null = not operating, 0 = none detected)', () => {
   // VIIRS coverage starts at month index 2 in the fixture manifest.

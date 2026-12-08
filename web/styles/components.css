@@ -558,16 +558,23 @@
    within the 100cqi the caption is sized to, and push the table into a sideways scroll it does not need. */
 .ol-table .data-table-scroll { overflow-x: auto; overflow-y: hidden; }
 .ol-sk > span { display: block; block-size: 1.25rem; border-radius: var(--radius-ctl); background: var(--color-surface-2); }
-.ol-sk > span:first-child { inline-size: 60%; }
+.ol-sk > span:first-of-type { inline-size: 60%; }
 .ol-sk-plate { min-block-size: 24rem; }
+.ol-wait { color: var(--color-text-muted); font-size: 0.875rem; }
+.ol-map-slot { display: contents; }
+.ol-map-wait { cursor: default; }
 @media (prefers-reduced-motion: no-preference) {
-  .ol-plate .hm-sq { transition: fill 160ms ease-out; }
   .ol-sk > span, .ol-sk-plate { animation: shimmer 1.2s ease-in-out 300ms infinite; }
 }
 @media (max-width: 64rem) {
   .ol-body { grid-template-columns: minmax(0, 1fr); grid-template-areas: "card" "plate"; }
+  /* Loading or loaded, the card above the map keeps one height floor (about a typical card), so the
+     map does not jump when the card fills. On phone only the loading card has it: the map is below
+     the fold there, and a short loaded card should not leave an empty box. */
+  .ol-card { min-block-size: 25rem; }
 }
 @media (max-width: 40rem) {
+  .ol-card:not(.ol-sk) { min-block-size: 0; }
   .ol-month .seg, .ol-layer .seg { display: flex; }
   .ol-month .seg-opt, .ol-layer .seg-opt { flex: 1; justify-content: center; padding-block: 0.25rem; text-align: center; line-height: 1.25; }
   .ol-plate { padding: 0.875rem 0.75rem; }

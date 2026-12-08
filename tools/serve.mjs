@@ -42,9 +42,8 @@ const route = (rules, path) => {
 export const loadSite = async (root, { extra = [] } = {}) => {
   const config = JSON.parse(await readFile(join(root, 'vercel.json'), 'utf8'));
   const ignore = await readFile(join(root, '.vercelignore'), 'utf8');
-  // api/ deploys as functions, not files: serving its source here would differ from Vercel.
   const rewritten = (config.rewrites ?? []).filter((r) => /^https:\/\//.test(r.destination)).map((r) => /^\/([^/]+)\/:path\*$/.exec(r.source)?.[1]).filter(Boolean);
-  const allowed = [...ignore.matchAll(/^!\/([^/\s]+)\s*$/gm)].map((m) => m[1]).filter((d) => d !== 'api').concat(rewritten, extra);
+  const allowed = [...ignore.matchAll(/^!\/([^/\s]+)\s*$/gm)].map((m) => m[1]).concat(rewritten, extra);
   const headerRules = config.headers.map((h) => ({ compiled: compileRoute(h.source), values: Object.fromEntries(h.headers.map((x) => [x.key, x.value])) }));
   // `headers` is the app's own rule (the first), for callers that answer a request themselves.
   const headers = headerRules[0].values;

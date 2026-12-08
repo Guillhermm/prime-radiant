@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadOutlook, parseMedianYears, parseNrtMonths, parseTile, shownTiles, testYears, trackRecord } from './outlook-data.js';
+import { loadOutlook, outlookLoader, parseMedianYears, parseNrtMonths, parseTile, shownTiles, testYears, trackRecord } from './outlook-data.js';
 
 const URLS = { unchecked: 'o/manifest.json', checked: 'o/hindcast/manifest.json', report: 'o/report.json' };
 
@@ -127,4 +127,90 @@ test('shownTiles and testYears read the manifest first, then the report; anythin
   assert.deepEqual(testYears({ test: { from: '2021-01', to: '2024-12' } }), ['2021', '2024']);
   assert.equal(testYears({ test: { from: '2021' } }), null);
   assert.equal(testYears(null), null);
+});
+
+test('loadOutlook hands each tile to onTile as it arrives, with its month and the month\'s tile ids', async () => {
+  const f = files();
+  f['o/manifest.json'] = { ...f['o/manifest.json'], mode: 'forecast' };
+  const heard = [];
+  await loadOutlook({ fetchFn: fetchFrom(f), urls: URLS, onTile: (t) => heard.push(t) });
+  assert.deepEqual(heard.map((t) => [t.checked, t.live, t.tiles.join(), t.squares.length]).sort(), [[false, true, 'x12y7', 2], [true, false, 'x12y7', 2]]);
+});
+
+test('outlookLoader shares one run, replays the tiles in so far to a late caller and keeps a good result', async () => {
+  let runs = 0;
+  let finish;
+  let tell;
+  const loadFn = ({ onTile }) => {
+    runs++;
+    tell = onTile;
+    return new Promise((r) => { finish = r; });
+  };
+  const load = outlookLoader(loadFn);
+  const early = [];
+  const late = [];
+  const a = load({ onTile: (t) => early.push(t) });
+  tell('t1');
+  const b = load({ onTile: (t) => late.push(t) });
+  tell('t2');
+  assert.equal(a, b);
+  assert.deepEqual(early, ['t1', 't2']);
+  assert.deepEqual(late, ['t1', 't2']);
+  finish({ months: [{}], liveFailed: false });
+  await a;
+  const after = [];
+  assert.equal(load({ onTile: (t) => after.push(t) }), a, 'a good run is kept');
+  assert.deepEqual(after, [], 'nothing replays once settled');
+  assert.equal(runs, 1);
+});
+
+test('outlookLoader drops a run that failed, found nothing or lost the current outlook, so Try again fetches anew', async () => {
+  for (const outcome of [Promise.reject(new Error('down')), Promise.resolve({ months: [] }), Promise.resolve({ months: [{}], liveFailed: true })]) {
+    let runs = 0;
+    const load = outlookLoader(() => { runs++; return runs === 1 ? outcome : Promise.resolve({ months: [{}], liveFailed: false }); });
+    await load().catch(() => null);
+    await load();
+    assert.equal(runs, 2);
+  }
+});
+
+test('loadOutlook tells onHead the months from the manifests alone, squares empty, and fills those same Maps', async () => {
+  const f = files();
+  let head = null;
+  let sizeAtHead = null;
+  const d = await loadOutlook({ fetchFn: fetchFrom(f), urls: URLS, onHead: (x) => { head = x; sizeAtHead = x.months.map((m) => m.squares.size); } });
+  assert.deepEqual(head.months.map((m) => m.target), ['2025-12', '2026-01']);
+  assert.deepEqual(sizeAtHead, [0, 0]);
+  assert.equal(head.months[0].trainedTo, '2020-12');
+  assert.equal(d.months[0], head.months[0], 'the same month objects, filled');
+  assert.equal(d.months[0].squares.size, 2);
+  const lost = files();
+  delete lost['o/tiles/x12y7.json'];
+  const r = await loadOutlook({ fetchFn: fetchFrom(lost), urls: URLS });
+  assert.deepEqual(r.months.map((m) => m.target), ['2025-12']);
+  assert.equal(r.liveFailed, true, 'a month whose tiles failed is reported like a missing one');
+});
+
+test('outlookLoader replays the head to a caller that joins after it', async () => {
+  let tellHead;
+  let finish;
+  const load = outlookLoader(({ onHead }) => { tellHead = onHead; return new Promise((r) => { finish = r; }); });
+  load();
+  tellHead('head');
+  const heard = [];
+  load({ onHead: (x) => heard.push(x) });
+  assert.deepEqual(heard, ['head']);
+  finish({ months: [{}] });
+});
+
+test('gateHides says from the manifests alone whether a month lists a tile that failed the skill gate', async () => {
+  const f = files();
+  f['o/manifest.json'] = { ...f['o/manifest.json'], tile_skill: { shown: [] } };
+  let head = null;
+  await loadOutlook({ fetchFn: fetchFrom(f), urls: URLS, onHead: (x) => { head = x; } });
+  assert.deepEqual(head.months.map((m) => m.gateHides), [true, true]);
+  const passed = files();
+  passed['o/manifest.json'] = { ...passed['o/manifest.json'], tile_skill: { shown: ['x12y7'] } };
+  const d = await loadOutlook({ fetchFn: fetchFrom(passed), urls: URLS });
+  assert.deepEqual(d.months.map((m) => m.gateHides), [false, false]);
 });
