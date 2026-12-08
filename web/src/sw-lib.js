@@ -1,7 +1,7 @@
 // Pure parts of the service worker: what to precache, what to name the caches, how to route a request.
 // Paths are relative to the worker's scope (/), so the same list works on localhost and in production.
 // Bump CACHE_VERSION whenever a precached file changes so installed apps refetch the shell atomically.
-export const CACHE_VERSION = 'v43';
+export const CACHE_VERSION = 'v44';
 export const SHELL_CACHE = `pr-shell-${CACHE_VERSION}`;
 export const DATA_CACHE = `pr-data-${CACHE_VERSION}`;
 
@@ -45,3 +45,39 @@ export const routeFor = ({ url, method }, scope) => {
 };
 
 export const staleCaches = (names) => names.filter((n) => n.startsWith('pr-') && n !== SHELL_CACHE && n !== DATA_CACHE);
+
+/** Only a complete 200 from our origin is stored: never a 206 range, an opaque or an error response. */
+export const cacheable = (res) => Boolean(res) && res.status === 200 && (res.type === 'basic' || res.type === 'default');
+
+/**
+ * Stores a copy without ever rejecting: Cache.put fails with a NetworkError when the body stream
+ * breaks (a large tile cut off, the page navigating away), and the page still has its response.
+ */
+export const putQuietly = (cache, key, res) => (cacheable(res) ? cache.put(key, res.clone()).catch(() => {}) : Promise.resolve());
+
+/** data/: the network answers, the cache is the offline fallback. `waitUntil` keeps the worker alive for the put. */
+export const networkFirst = async (request, { cache, fetch, waitUntil = () => {} }) => {
+  try {
+    const res = await fetch(request);
+    waitUntil(putQuietly(cache, request, res));
+    return res;
+  } catch (err) {
+    const hit = await cache.match(request);
+    if (hit) return hit;
+    throw err;
+  }
+};
+
+/** Shell: the cached copy answers at once and the network refreshes it in the background. */
+export const shellResponse = async (request, { cache, fetch, waitUntil = () => {} }) => {
+  const hit = await cache.match(request, { ignoreSearch: true });
+  const refresh = fetch(request).then((res) => {
+    waitUntil(putQuietly(cache, request.url.split('?')[0], res));
+    return res;
+  });
+  if (hit) {
+    waitUntil(refresh.catch(() => {}));
+    return hit;
+  }
+  return refresh;
+};

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, existsSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CACHE_VERSION, SHELL_CACHE, DATA_CACHE, SHELL_FILES, shellUrls, routeFor, staleCaches } from './sw-lib.js';
+import { CACHE_VERSION, SHELL_CACHE, DATA_CACHE, SHELL_FILES, shellUrls, routeFor, staleCaches, cacheable, networkFirst, shellResponse } from './sw-lib.js';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const SCOPE = 'http://localhost:8433/';
@@ -68,4 +68,49 @@ test('manifest has a stable scoped id, relative start_url/scope and standalone d
   assert.ok(m.icons.length > 0 && m.icons.every((i) => existsSync(join(repo, 'web', i.src))));
   const tokens = readFileSync(join(repo, 'web/styles/tokens.css'), 'utf8');
   assert.ok(tokens.includes(`--color-bg: ${m.background_color}`));
+});
+
+const res = (status = 200, type = 'basic') => ({ status, type, ok: status >= 200 && status < 300, clone() { return this; } });
+const fakeCache = ({ put = async () => {}, hit = null } = {}) => {
+  const puts = [];
+  return { puts, match: async () => hit, put: (k, r) => { puts.push(k); return put(k, r); } };
+};
+
+test('cacheable: only a complete basic 200', () => {
+  assert.equal(cacheable(res()), true);
+  assert.equal(cacheable(res(206)), false);
+  assert.equal(cacheable(res(404)), false);
+  assert.equal(cacheable(res(0, 'opaque')), false);
+  assert.equal(cacheable(null), false);
+});
+
+test('network-first: a rejecting Cache.put is swallowed and the page still gets the response', async () => {
+  const pending = [];
+  const cache = fakeCache({ put: async () => { throw new Error('NetworkError: Cache.put() encountered a network error'); } });
+  const r = res();
+  const out = await networkFirst({ url: 'https://x/data/a.bin' }, { cache, fetch: async () => r, waitUntil: (p) => pending.push(p) });
+  assert.equal(out, r);
+  assert.equal(cache.puts.length, 1);
+  await Promise.all(pending);
+});
+
+test('network-first: a 206 is not stored; offline falls back to the cache', async () => {
+  const cache = fakeCache({ hit: 'cached' });
+  await networkFirst({ url: 'u' }, { cache, fetch: async () => res(206) });
+  assert.equal(cache.puts.length, 0);
+  assert.equal(await networkFirst({ url: 'u' }, { cache, fetch: async () => { throw new TypeError('offline'); } }), 'cached');
+  await assert.rejects(networkFirst({ url: 'u' }, { cache: fakeCache(), fetch: async () => { throw new TypeError('offline'); } }), TypeError);
+});
+
+test('shell: cached copy answers, the refresh put may reject without an unhandled rejection', async () => {
+  const pending = [];
+  const cache = fakeCache({ hit: 'cached', put: async () => { throw new Error('NetworkError'); } });
+  const out = await shellResponse({ url: 'https://x/src/main.js?v=1' }, { cache, fetch: async () => res(), waitUntil: (p) => pending.push(p) });
+  assert.equal(out, 'cached');
+  await Promise.all(pending);
+  await Promise.all(pending);
+  assert.deepEqual(cache.puts, ['https://x/src/main.js']);
+  const miss = fakeCache({ put: async () => { throw new Error('NetworkError'); } });
+  const r = res();
+  assert.equal(await shellResponse({ url: 'https://x/a' }, { cache: miss, fetch: async () => r }), r);
 });
