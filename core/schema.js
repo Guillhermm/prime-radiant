@@ -544,7 +544,9 @@ export function validateMasked(o) {
 /**
  * persistent.json (pipeline/persistent.js, gate V10 rule P): flagged 0.1 deg cells with their
  * fire-cell-days over the 12-month window, in the per-month `series` ('viirs', 'noaa20' or null).
- * Cells are [x, y, count] as in masked.json.
+ * Cells are [x, y, count] as in masked.json, optionally [x, y, count, since] (gate V12 claim C: the last month of
+ * the window of the build that first flagged the cell; the set is sticky). `carried` counts cells kept only
+ * because an earlier build flagged them.
  * @param {unknown} o
  */
 export function validatePersistent(o) {
@@ -559,11 +561,12 @@ export function validatePersistent(o) {
   if (!Array.isArray(o.series) || o.series.length !== 12 || o.series.some((s) => s !== null && s !== 'viirs' && s !== 'noaa20')) {
     e.push(err('BAD_FIELD', 'series', 'series must hold 12 entries of viirs, noaa20 or null'));
   }
+  if (o.carried !== undefined && !isCount(o.carried)) e.push(err('BAD_FIELD', 'carried', 'carried must be a non-negative integer'));
   if (!Array.isArray(o.cells)) return [...e, err('BAD_FIELD', 'cells', 'cells must be an array')];
   const seen = new Set();
   o.cells.forEach((c, i) => {
-    const ok = Array.isArray(c) && c.length === 3 && Number.isInteger(c[0]) && c[0] >= 0 && c[0] < 3600 && Number.isInteger(c[1]) && c[1] >= 0 && c[1] < 1800 && isCount(c[2]);
-    if (!ok) e.push(err('BAD_CELL', `cells[${i}]`, 'a cell must be [x, y, count] inside the grid with a non-negative integer count'));
+    const ok = Array.isArray(c) && (c.length === 3 || (c.length === 4 && !Number.isNaN(monthNum(c[3])))) && Number.isInteger(c[0]) && c[0] >= 0 && c[0] < 3600 && Number.isInteger(c[1]) && c[1] >= 0 && c[1] < 1800 && isCount(c[2]);
+    if (!ok) e.push(err('BAD_CELL', `cells[${i}]`, 'a cell must be [x, y, count] or [x, y, count, since] inside the grid with a non-negative integer count and a YYYY-MM since'));
     else if (seen.has(c[1] * 3600 + c[0])) e.push(err('DUPLICATE_CELL', `cells[${i}]`, 'each cell appears once'));
     else seen.add(c[1] * 3600 + c[0]);
   });

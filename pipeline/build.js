@@ -3,6 +3,7 @@
  *   node pipeline/build.js --in raw/country --in raw/firms-2026 --out data/ [--bbox w,s,e,n]
  *     [--domain pipeline/domain/brazil.geojson] [--admin1 pipeline/domain/brazil-admin1.geojson]
  *     [--products raw/area-2026/products.json]  (writes nrt_months to the manifest)
+ *     [--persistent-prev file.json|none]  (previous persistent.json for the sticky set; default: the live site, --site URL)
  *     [--hotspots-month YYYY-MM]  (spill only that month's hotspot rows; nothing is exported when the input ends before its last day)
  * With --domain, records outside the polygon are dropped (clipped_by_domain) after the bbox
  * prefilter and domain.json is written next to the manifest. Coverage still counts them.
@@ -30,7 +31,7 @@ import { regionOf, writeOverview } from './overview.js';
 import { createPlaces } from './places.js';
 import { writePlaces } from './gazetteer.js';
 import { writeGlobalLevel } from './levels.js';
-import { buildPersistent, persistentInfo } from './persistent.js';
+import { buildPersistent, persistentInfo, fetchPersistentPrev, checkPrev, SITE } from './persistent.js';
 import { createHotspots, productOf } from './hotspots.js';
 import { createMaskedTally, MASKED_WINDOW } from './masked.js';
 import { createMaskBuilder, maskKey, serializeMask, STATIC_MASK } from './static-mask.js';
@@ -56,9 +57,10 @@ export function inBbox([w, s, e, n], lon, lat) {
 
 /**
  * @param {{inputs: string[], outDir: string, bbox?: number[], month0?: string, dataVersion?: string,
- *   generatedAt?: string, baseUrl?: string, domainFile?: string, admin1File?: string, staticMask?: boolean, productsFile?: string, hotspotsMonth?: string}} o
+ *   generatedAt?: string, baseUrl?: string, domainFile?: string, admin1File?: string, staticMask?: boolean, productsFile?: string, hotspotsMonth?: string, persistentPrev?: object|null}} o
+ * `persistentPrev` is the previously published persistent.json (sticky set, gate V12 claim C); null or omitted: none.
  */
-export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVersion, generatedAt = new Date().toISOString(), baseUrl = 'data/', domainFile, admin1File, staticMask = true, productsFile, hotspotsMonth }) {
+export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVersion, generatedAt = new Date().toISOString(), baseUrl = 'data/', domainFile, admin1File, staticMask = true, productsFile, hotspotsMonth, persistentPrev = null }) {
   const t0 = performance.now();
   if (bbox) checkBbox(bbox);
   let clipper, domainBox, domainInfo, region = null;
@@ -175,7 +177,7 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
     fs.writeFileSync(path.join(outDir, 'static-mask.json'), serializeMask(mask));
     fs.writeFileSync(path.join(outDir, 'masked.json'), `${JSON.stringify(maskedTally.result(manifest.dataVersion))}\n`);
   }
-  fs.writeFileSync(path.join(outDir, 'persistent.json'), `${JSON.stringify(buildPersistent(manifest, tileIds.map((id) => [id, countsFor(id)])))}\n`);
+  fs.writeFileSync(path.join(outDir, 'persistent.json'), `${JSON.stringify(buildPersistent(manifest, tileIds.map((id) => [id, countsFor(id)]), { prev: persistentPrev }))}\n`);
   fs.writeFileSync(path.join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   const admin1 = admin1File ? JSON.parse(fs.readFileSync(admin1File, 'utf8')) : null;
   const places = admin1 ? createPlaces(admin1) : null;
@@ -211,16 +213,21 @@ function joinBbox(argv) {
 async function main() {
   const { values } = parseArgs({ args: joinBbox(process.argv.slice(2)), options: {
     in: { type: 'string', multiple: true }, out: { type: 'string' }, bbox: { type: 'string' },
-    domain: { type: 'string' }, admin1: { type: 'string' }, 'no-static-mask': { type: 'boolean', default: false }, month0: { type: 'string' }, 'data-version': { type: 'string' }, 'base-url': { type: 'string' }, products: { type: 'string' }, 'hotspots-month': { type: 'string' },
+    domain: { type: 'string' }, admin1: { type: 'string' }, 'no-static-mask': { type: 'boolean', default: false }, month0: { type: 'string' }, 'data-version': { type: 'string' }, 'base-url': { type: 'string' }, products: { type: 'string' }, 'hotspots-month': { type: 'string' }, 'persistent-prev': { type: 'string' }, site: { type: 'string' },
   } });
   if (!values.in?.length || !values.out) {
     console.error('usage: node pipeline/build.js --in <dir|file> [--in ...] --out <dir> [--bbox w,s,e,n] [--domain file.geojson] [--month0 YYYY-MM]');
     process.exit(2);
   }
   const bbox = values.bbox ? values.bbox.split(',').map(Number) : undefined;
+  // The previous set: a file (tests, local builds), "none" for the first publish, else the live site. Never silently empty.
+  const prevArg = values['persistent-prev'];
+  const persistentPrev = prevArg === 'none' ? null
+    : prevArg ? checkPrev(JSON.parse(fs.readFileSync(prevArg, 'utf8')), prevArg)
+      : await fetchPersistentPrev({ site: values.site ?? SITE });
   const { stats } = await build({
     inputs: values.in, outDir: values.out, bbox, month0: values.month0,
-    domainFile: values.domain, admin1File: values.admin1, staticMask: !values['no-static-mask'], dataVersion: values['data-version'], baseUrl: values['base-url'], productsFile: values.products, hotspotsMonth: values['hotspots-month'],
+    domainFile: values.domain, admin1File: values.admin1, staticMask: !values['no-static-mask'], dataVersion: values['data-version'], baseUrl: values['base-url'], productsFile: values.products, hotspotsMonth: values['hotspots-month'], persistentPrev,
   });
   console.log(JSON.stringify(stats, null, 2));
 }

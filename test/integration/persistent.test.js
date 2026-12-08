@@ -40,7 +40,7 @@ test('a cell hot on 25 of 30 days in 10 of the last 12 months is written to pers
   assert.deepEqual(manifest.persistent, { file: 'persistent.json', from: '2025-07', to: '2026-06', rule: doc.rule });
   assert.equal(doc.series.every((s) => s === 'noaa20'), true);
   // 40.05N -9.95E: x = floor(170.05 * 10) = 1700, y = floor(130.05 * 10) = 1300
-  assert.deepEqual(doc.cells, [[1700, 1300, 250]]);
+  assert.deepEqual(doc.cells, [[1700, 1300, 250, '2026-06']]);
   assert.deepEqual(persistentInBbox(doc, [-10, 40, -9.9, 40.1]), { cells: 1, fcd: 250 });
   // 10 flagged months x 25 + B 9 x 25 + C 12 + D 3 x 25 noaa20 fire-cell-days in the window
   assert.equal(persistentShare(250, 250 + 9 * 25 + 12 + 3 * 25), 250 / 562);
@@ -55,4 +55,23 @@ test('a build whose sensors never reach 20 acquisition days writes an empty list
   assert.deepEqual(doc.cells, []);
   assert.deepEqual(doc.series, Array(12).fill(null));
   assert.deepEqual(validatePersistent(doc), []);
+});
+
+test('the previous set reaches the build: a flagged cell stays after the sources go quiet, and the CLI refuses an unreadable previous set', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-persist-'));
+  fs.writeFileSync(path.join(dir, 'q_2025.csv'), `${HEAD}\n${days('2025-03', 5).map((d) => row(40.05, -9.95, d)).join('\n')}\n`);
+  const prev = { schema: 1, dataVersion: 'v0', unit: 'fire-cell-days', from: '2025-06', to: '2026-05', rule: 'r', series: Array(12).fill('viirs'), cells: [[1700, 1300, 400, '2026-05']] };
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-persist-out-'));
+  await build({ inputs: [dir], outDir: out, month0: '2025-01', dataVersion: 'v1', generatedAt: '2026-07-01T00:00:00Z', staticMask: false, persistentPrev: prev });
+  const doc = JSON.parse(fs.readFileSync(path.join(out, 'persistent.json'), 'utf8'));
+  assert.deepEqual(validatePersistent(doc), []);
+  assert.equal(doc.carried, 1);
+  assert.deepEqual(doc.cells.map((c) => [c[0], c[1], c[3]]), [[1700, 1300, '2026-05']]);
+  const { spawnSync } = await import('node:child_process');
+  const cli = (...a) => spawnSync(process.execPath, ['pipeline/build.js', '--in', dir, '--out', out, '--persistent-prev', ...a], { encoding: 'utf8' });
+  const bad = cli(path.join(dir, 'missing.json'));
+  assert.equal(bad.status, 1);
+  const invalid = path.join(dir, 'bad.json');
+  fs.writeFileSync(invalid, '{"schema":2}');
+  assert.match(cli(invalid).stderr, /invalid/);
 });

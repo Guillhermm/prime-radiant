@@ -2,11 +2,14 @@ import { cellAreaKm2, cellCenter, parseTileId } from './grid.js';
 import { monthIndex } from './months.js';
 import { createDomain, createMask } from './domain.js';
 import { coverageLookup, checkBbox } from './tiles.js';
+import { cellKey } from './persistent.js';
 
 /** Above this many fine (0.1 deg) cells in the AOI, seriesForAoi switches to the coarse level. */
 export const MAX_FINE_CELLS = 20000;
 
 const MICRO = 1e6;
+
+const inLonOf = (w, e, lon) => (w <= e ? lon >= w && lon <= e : lon >= w || lon <= e);
 
 // Count grid cells of step `step` (deg) whose centers lie in [lo, hi] (edges inclusive),
 // on an axis whose grid starts at `origin`. Integer microdegrees avoid float noise.
@@ -78,13 +81,19 @@ export function areaKm2(bbox, { domain, mask } = {}) {
  * the coarse level is used when the AOI holds more than MAX_FINE_CELLS fine cells and
  * `coarse` is given, else fine. A flat map without `opts.res` is read as fine.
  *
+ * Exclusion (gate V12 claim C): with `opts.exclude`, a Set of `cellKey`s (core/persistent.js
+ * `persistentExclusion`), the 0.1 deg cells in it add nothing, in every month alike. Only the fine
+ * level can drop them: a read at 1 deg ignores the set and says so (`excluded.applied` false). The
+ * result's `excluded` is `{cells, applied, all}`: the AOI's in-domain cells in the set, whether it was
+ * applied, and `all` when none is left, in which case every value is null (no cell to count is not 0).
+ *
  * @param {[number, number, number, number]} bbox [west, south, east, north] degrees
  * @param {Record<string, object> | {fine?: Record<string, object>, coarse?: Record<string, object>}} tiles tile objects keyed by tile id
  * @param {object} manifest validated manifest
- * @param {{res?: number, domain?: {rows: object}, mask?: {res: number, rows: object}, domainRes?: number}} [opts] force a tile resolution, 0.1 or 1; a decoded domain.json to apply; a region mask; the resolution the domain cells are counted at (default: the tile resolution)
- * @returns {{modis: import('./index.js').Series, viirs: import('./index.js').Series, noaa20: import('./index.js').Series, res: number, domain: {cells: number, inside: number, partial: boolean}}} raw series (method {id:"raw", version:1}, comparable false), the resolution used and the domain count
+ * @param {{res?: number, domain?: {rows: object}, mask?: {res: number, rows: object}, domainRes?: number, exclude?: Set<number>}} [opts] force a tile resolution, 0.1 or 1; a decoded domain.json to apply; a region mask; the resolution the domain cells are counted at (default: the tile level); cells to leave out
+ * @returns {{modis: import('./index.js').Series, viirs: import('./index.js').Series, noaa20: import('./index.js').Series, res: number, domain: {cells: number, inside: number, partial: boolean}, excluded: {cells: number, applied: boolean, all: boolean}}} raw series (method {id:"raw", version:1}, comparable false), the resolution used, the domain count and the exclusion
  */
-export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask, domainRes } = {}) {
+export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask, domainRes, exclude } = {}) {
   checkBbox(bbox);
   const leveled = tiles.fine !== undefined || tiles.coarse !== undefined;
   let use = mask ? mask.res : res;
@@ -120,21 +129,38 @@ export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask, domainR
     inside = dxr.reduce((a, [x0, x1]) => a + lookup.count(x0, x1, ys[0], ys[1], dres), 0);
   }
   const flag = inside === 0 ? 'outside-domain' : inside < cells ? 'partial-domain' : null;
+  const applied = Boolean(exclude?.size) && use === 0.1;
+  // Excluded cells of the AOI that the tiles could hold (in the mask and the domain), counted once.
+  let dropped = 0;
+  if (applied && inside > 0) {
+    const lookup = domain ? createDomain(domain) : null;
+    const inMask = masked ? (x, y) => masked.has(x, y) : () => true;
+    for (const k of exclude) {
+      const x = k % 3600;
+      const y = (k - x) / 3600;
+      const lon = x * 0.1 - 180 + 0.05;
+      const lat = y * 0.1 - 90 + 0.05;
+      if (inLonOf(w, e, lon) && lat >= s && lat <= n && inMask(x, y) && (!lookup || lookup.count(x, x, y, y, use) === 1)) dropped++;
+    }
+  }
+  const allExcluded = applied && inside > 0 && dropped >= inside;
   const SENSORS = ['modis', 'viirs', 'noaa20'];
   const values = Object.fromEntries(SENSORS.map((sensor) =>
-    [sensor, Array.from({ length: span }, (_, i) => (inside > 0 && covered(sensor, i) ? 0 : null))]));
-  const inLon = (lon) => (w <= e ? lon >= w && lon <= e : lon >= w || lon <= e);
+    [sensor, Array.from({ length: span }, (_, i) => (inside > 0 && !allExcluded && covered(sensor, i) ? 0 : null))]));
+  const inLon = (lon) => inLonOf(w, e, lon);
   const per = use === 1 ? 10 : 100;
-  for (const [id, t] of inside > 0 ? Object.entries(set) : []) {
+  for (const [id, t] of inside > 0 && !allExcluded ? Object.entries(set) : []) {
     // Skip tiles wholly outside the bbox, then test each cell center once (not once per row).
     const sw = cellCenter(id, 0, use);
     const ne = cellCenter(id, per * per - 1, use);
     if (ne.lat < s || sw.lat > n || (w <= e ? ne.lon < w || sw.lon > e : ne.lon < w && sw.lon > e)) continue;
     const inc = new Uint8Array(per * per);
-    const { tx, ty } = masked ? parseTileId(id) : {};
+    const { tx, ty } = masked || applied ? parseTileId(id) : {};
     for (let c = 0; c < per * per; c++) {
       const { lon, lat } = cellCenter(id, c, use);
-      inc[c] = inLon(lon) && lat >= s && lat <= n && (!masked || masked.has(tx * per + (c % per), ty * per + Math.floor(c / per))) ? 1 : 0;
+      const x = masked || applied ? tx * per + (c % per) : 0;
+      const y = masked || applied ? ty * per + Math.floor(c / per) : 0;
+      inc[c] = inLon(lon) && lat >= s && lat <= n && (!masked || masked.has(x, y)) && !(applied && exclude.has(cellKey(x, y))) ? 1 : 0;
     }
     for (let i = 0; i < t.cell.length; i++) {
       const month = t.month[i];
@@ -152,7 +178,7 @@ export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask, domainR
       method: { id: 'raw', version: 1 }, comparable: false, ...(flag ? { flags: [{ month: null, flag }] } : {}),
     };
   }
-  return { ...out, res: use, domain: { cells, inside, partial: inside > 0 && inside < cells } };
+  return { ...out, res: use, domain: { cells, inside, partial: inside > 0 && inside < cells }, excluded: { cells: dropped, applied, all: allExcluded } };
 }
 
 const wrapLon = (x) => ((((x + 180) % 360) + 360) % 360) - 180;

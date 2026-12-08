@@ -5,6 +5,7 @@ import { areaKm2, seriesForAoi, cellCount, MAX_FINE_CELLS, fallbackLevels, serie
 import { validateSeries } from './schema.js';
 import { regionMasks } from './regions.js';
 import { cellAreaKm2 } from './grid.js';
+import { persistentExclusion } from './persistent.js';
 
 const fx = (p) => JSON.parse(readFileSync(new URL(`../fixtures/${p}`, import.meta.url), 'utf8'));
 const manifest = fx('manifest.json');
@@ -262,4 +263,46 @@ test('seriesForLevels: the tiles and ring levels use the coarse tiles, the aoi l
   assert.equal(sum(tiles.modis.values), 0);
   assert.equal(sum(ring.modis.values), 0);
   assert.equal(sum(aoi.modis.values) > 0, true);
+});
+
+// Gate V12 claim C. Tile x17y13: cells 0 (x1700,y1300) and 1 (x1701,y1300) sit in the 3x3 block of a flagged cell at 1700,1300.
+const flagged = persistentExclusion({ cells: [[1700, 1300, 9]] });
+
+test('exclude drops the 3x3 block of a flagged cell in every month, other cells stay', () => {
+  const r = seriesForAoi(tile, fine, manifest, { exclude: flagged });
+  assert.deepEqual(r.modis.values, [2, 2, 2, 0, 2, 2]);
+  assert.deepEqual(r.viirs.values, [null, null, 9, 0, 6, 6]);
+  assert.deepEqual(r.noaa20.values, [null, null, null, null, 3, 6]);
+  assert.deepEqual(r.excluded, { cells: 4, applied: true, all: false }, 'the block half outside the tile box does not count');
+  assert.deepEqual(seriesForAoi(tile, fine, manifest).viirs.values, [null, null, 15, 0, 10, 10], 'without the set nothing changes');
+  assert.deepEqual(seriesForAoi(tile, fine, manifest).excluded, { cells: 0, applied: false, all: false });
+});
+
+test('exclude counts only cells inside the area and domain; a block across the antimeridian counts both sides', () => {
+  const out = seriesForAoi([-9.8, 40.5, -9.7, 40.6], fine, manifest, { exclude: flagged });
+  assert.equal(out.excluded.cells, 0);
+  assert.deepEqual(out.viirs.values, seriesForAoi([-9.8, 40.5, -9.7, 40.6], fine, manifest).viirs.values);
+  const across = persistentExclusion({ cells: [[0, 1505, 1]] });
+  assert.equal(seriesForAoi([179, 60, -179, 61], {}, manifest, { exclude: across }).excluded.cells, 9);
+  assert.equal(seriesForAoi([179, 60, 180, 61], {}, manifest, { exclude: across }).excluded.cells, 3, 'east side only');
+});
+
+test('an area whose every cell is excluded has no value (null), never 0 fires', () => {
+  const one = [-10, 40, -9.9, 40.1]; // cell x1700,y1300 only
+  assert.deepEqual(seriesForAoi(one, fine, manifest).viirs.values, [null, null, 3, 0, 2, 2]);
+  const r = seriesForAoi(one, fine, manifest, { domain, exclude: flagged });
+  assert.deepEqual(r.excluded, { cells: 1, applied: true, all: true });
+  for (const s of [r.modis, r.viirs, r.noaa20]) assert.ok(s.values.every((v) => v === null));
+});
+
+test('a 1 deg read cannot drop 0.1 deg cells: the set is ignored and the result says so', () => {
+  const r = seriesForAoi(tile, { fine, coarse }, manifest, { res: 1, exclude: flagged });
+  assert.deepEqual(r.viirs.values, seriesForAoi(tile, { fine, coarse }, manifest, { res: 1 }).viirs.values);
+  assert.equal(r.excluded.applied, false);
+});
+
+test('exclude with a region mask drops only masked cells', () => {
+  const mask = { res: 0.1, rows: { 1300: [[1700, 1701]] } };
+  const r = seriesForAoi(tile, fine, manifest, { mask, exclude: flagged });
+  assert.deepEqual(r.excluded, { cells: 2, applied: true, all: true });
 });

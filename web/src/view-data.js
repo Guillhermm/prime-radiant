@@ -1,4 +1,4 @@
-import { areaKm2, seriesForAoi, seriesForLevels, harmonize, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount, MAX_FINE_CELLS, maskedShare, maskedShareWarns, maskedInBbox, persistentInBbox, persistentShare, persistentWarns } from '../../core/index.js';
+import { areaKm2, seriesForAoi, seriesForLevels, harmonize, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount, MAX_FINE_CELLS, maskedShare, maskedShareWarns, maskedInBbox, persistentInBbox, persistentShare, persistentWarns, persistentExclusion, exclusionSummary } from '../../core/index.js';
 import { caveatsFor, NRT_CITATION } from '../../core/caveats.js';
 import { FIRMS_ACKNOWLEDGMENT, METHOD_URL, NATURAL_EARTH_CREDIT, currentCitation } from '../../core/citation.js';
 
@@ -165,6 +165,13 @@ export const persistentSources = (doc, { bbox, mask = null, sensors }) => {
  * are NRT). The result has `nrt` ({modis, viirs, noaa20} month lists) and `provisional` (any shown
  * month with a value is NRT). `staticRemoved` is masked.json, when the build has one (`staticSources`),
  * and `persistent` persistent.json (`persistentSources`).
+ *
+ * Gate V12 claim C: when `persistent` holds flagged cells, the anomaly, year rank, KPI anomaly block and
+ * the caveats' anomaly flags are computed on a second harmonized series that leaves out the 3x3 block of
+ * 0.1 deg cells around each flagged cell, in the baseline and the month alike. Calendar cells, medians,
+ * totals and every export keep all cells. `exclusion` is `{cells, fireCellDays, all, applied}` (`exclusionSummary`
+ * plus `applied`, false when the area is read at 1 deg and the cells cannot be dropped), null without a
+ * flagged cell in the area. When `all` is true every cell of the area is excluded: ranks are null (no rank, never 0).
  */
 export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, global = null, mask = null, staticRemoved = null, persistent = null }) => {
   // A region's mask narrows the area level to its cells; the fallback levels keep their boxes (core).
@@ -176,7 +183,13 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
   const partialMonths = partialMonthsFor(harmonized, manifest); // partial for the sensor that supplies each month
   // The baseline runs on the whole record so a month's median does not depend on the range shown.
   const base = baseline(harmonized.series, { partialMonths });
-  const anomalySeries = anomaly(harmonized, manifest, { sensors });
+  // Rank on the series without the persistent-source blocks (gate V12 C); the calendar keeps the full one.
+  const exclude = persistent?.cells?.length ? persistentExclusion(persistent) : null;
+  const ex = exclude ? seriesForAoi(bbox, tiles, manifest, { ...opts, exclude }) : null;
+  const rankSide = ex?.excluded.applied && ex.excluded.cells
+    ? { sensors: { modis: ex.modis, viirs: ex.viirs, noaa20: ex.noaa20 }, harmonized: harmonize(seriesForLevels(bbox, tiles, manifest, { ...opts, global, exclude }), manifest) }
+    : { sensors, harmonized };
+  const anomalySeries = anomaly(rankSide.harmonized, manifest, { sensors: rankSide.sensors });
   const sources = sourcesOf(harmonized, sensors, manifest);
   const allCells = toCalendar(harmonized, base, manifest).map((c, i) => ({
     ...c, source: sources[i], medianYears: base.yearsUsed[i],
@@ -199,9 +212,11 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
     allCells,
     // Core's anomaly Series over the whole history (not sliced): withAnomaly matches it to cells by month.
     anomaly: anomalySeries,
-    yearRank: yearRank(harmonized, manifest),
+    yearRank: yearRank(rankSide.harmonized, manifest),
     typical: typicalYear(harmonized.series, { partialMonths }),
-    kpis: kpis(harmonized, base, manifest, { from, to, sensors }),
+    kpis: rankSide.harmonized === harmonized ? kpis(harmonized, base, manifest, { from, to, sensors })
+      : { ...kpis(harmonized, base, manifest, { from, to, sensors }), anomaly: kpis(rankSide.harmonized, baseline(rankSide.harmonized.series, { partialMonths: partialMonthsFor(rankSide.harmonized, manifest) }), manifest, { from, to, sensors: rankSide.sensors }).anomaly },
+    exclusion: ex?.excluded.cells ? { ...exclusionSummary({ cells: ex.excluded.cells, all: ex.excluded.all, full: harmonized.series, kept: rankSide.harmonized.series, from, to }), applied: ex.excluded.applied } : null,
     staticSources: statics,
     persistentSources: persistentSources(persistent, { bbox, mask, sensors }),
     caveats: caveatsFor({ ...harmonized, anomaly: anomalySeries }, { domain: manifest.domain ?? null, global: !manifest.domain, provisional, staticSources: Boolean(statics?.warn) }),
