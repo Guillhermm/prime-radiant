@@ -1,0 +1,7 @@
+{
+  "cell": [0,0,0,0,0,1,1,1,1,1],
+  "month": [0,1,2,4,5,0,1,2,4,5],
+  "modis": [3,3,3,3,3,2,2,2,2,2],
+  "viirs": [null,null,3,2,2,null,null,3,2,2],
+  "noaa20": [null,null,null,3,2,null,null,null,0,0]
+}

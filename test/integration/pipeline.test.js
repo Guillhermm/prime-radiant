@@ -12,7 +12,8 @@ const opts = { domainFile: path.join(root, 'domain', 'box.geojson'), inputs, mon
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'pr-build-'));
 const read = (...p) => fs.readFileSync(path.join(...p), 'utf8');
 const rels = ['manifest.json', 'domain.json', 'tiles/0.1/x17y13.json', 'tiles/1/x17y13.json'];
-const goldenRels = [...rels, 'hotspots/x17y13.json'];
+const chunkRels = ['0', '12', '54', '99'].map((k) => `tiles/0.1/x17y13/${k}.json`);
+const goldenRels = [...rels, ...chunkRels, 'hotspots/x17y13.json'];
 
 test('fixture CSVs build to the golden files, byte for byte', async () => {
   const out = tmp();
@@ -20,7 +21,19 @@ test('fixture CSVs build to the golden files, byte for byte', async () => {
   for (const r of goldenRels) assert.equal(read(out, r), read(root, 'golden', r), r);
 });
 test('golden tiles equal the hand-kept fixture tiles', () => {
-  for (const r of rels.slice(1)) assert.equal(read(root, 'golden', r), read(root, r));
+  for (const r of [...rels.slice(1), ...chunkRels]) assert.equal(read(root, 'golden', r), read(root, r));
+});
+test('chunks equal the 1 deg rows: same set of cells, each chunk sums to its row', async () => {
+  const out = tmp();
+  await build({ ...opts, outDir: out });
+  const coarse = JSON.parse(read(out, 'tiles/1/x17y13.json'));
+  assert.deepEqual(fs.readdirSync(path.join(out, 'tiles/0.1/x17y13')).map((f) => +f.replace('.json', '')).sort((a, b) => a - b), [...new Set(coarse.cell)]);
+  const sum = (xs) => (xs.every((v) => v === null) ? null : xs.reduce((a, v) => a + v, 0));
+  coarse.cell.forEach((k, i) => {
+    const ch = JSON.parse(read(out, `tiles/0.1/x17y13/${k}.json`));
+    const rows = ch.cell.map((_, j) => j).filter((j) => ch.month[j] === coarse.month[i]);
+    for (const s of ['modis', 'viirs', 'noaa20']) assert.equal(sum(rows.map((j) => ch[s][j])), coarse[s][i], `${s} cell ${k} month ${coarse.month[i]}`);
+  });
 });
 test('manifest and tiles pass the schema; coarse sums equal fine sums', async () => {
   const out = tmp();

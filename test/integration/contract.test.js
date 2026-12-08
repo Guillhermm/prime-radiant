@@ -11,7 +11,7 @@ const manifest = json('manifest.json');
 const sum = (a) => a.reduce((s, v) => s + (v ?? 0), 0);
 const tiles = [];
 for (const [dir, res] of [['0.1', 0.1], ['1', 1]]) {
-  for (const f of readdirSync(fx(`tiles/${dir}/`))) tiles.push({ dir, res, id: f.replace('.json', ''), t: json(`tiles/${dir}/${f}`) });
+  for (const f of readdirSync(fx(`tiles/${dir}/`)).filter((f) => f.endsWith('.json'))) tiles.push({ dir, res, id: f.replace('.json', ''), t: json(`tiles/${dir}/${f}`) });
 }
 
 test('fixture manifest validates', () => assert.deepEqual(validateManifest(manifest), []));
@@ -116,7 +116,7 @@ const realJson = (p) => JSON.parse(readFileSync(join(realDir, p), 'utf8'));
 test('real manifest validates and lists exactly the fine tiles on disk', real, () => {
   const m = realJson('manifest.json');
   assert.deepEqual(validateManifest(m), []);
-  const onDisk = (d) => readdirSync(join(realDir, 'tiles', d)).map((f) => f.replace('.json', '')).sort();
+  const onDisk = (d) => readdirSync(join(realDir, 'tiles', d)).filter((f) => f.endsWith('.json')).map((f) => f.replace('.json', '')).sort();
   assert.deepEqual(onDisk('0.1'), [...m.tiles].sort());
   assert.deepEqual(onDisk('1'), [...m.tiles].sort());
 });

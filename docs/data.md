@@ -52,6 +52,10 @@ NRT months (2026-09 onward) have no `type` field, so they cannot be filtered to
 vegetation fires. These request files are not mixed into the archive series (method note, caveat 7);
 the 2026 gap fill below does splice area API NRT months onto SP, as provisional months.
 
+## Tile layout and 1 deg chunks
+
+`tiles/0.1/x{tx}y{ty}.json` (fine, one 10 deg tile) and `tiles/1/x{tx}y{ty}.json` (the 1 deg sums) are columnar `{cell, month, modis, viirs, noaa20}`. The fine level is also written split by 1 deg cell: `tiles/0.1/x{tx}y{ty}/{k}.json`, with `k = floor(row/10)*10 + floor(col/10)`, the cell's index inside its tile, the same value as the `cell` column of the 1 deg tile. A chunk has the same format and the fine rows of cell `k` only; cell ids stay local to the 10 deg tile, so `validateTile` works on a chunk. A chunk exists exactly when the 1 deg tile has a row for `k`: the manifest has no chunk list, only `chunks: {deg: 1}` (`validateManifest`), and `pipeline/publish.js` checks both directions plus that every cell of a chunk belongs to `k`. The 10 deg fine tiles are still written for one version while the app moves to chunks (transition, planned to be dropped). Measured on the fixture build: 4 chunks, 624 bytes, against 405 bytes for the fine tile. Production `202612080210` has 427 tiles and 17,213 distinct 1 deg cells in `tiles/1/` (counted 2026-12-08), so a global build adds about 17,213 files (one object each in R2); their bytes are the fine tiles' bytes plus about 55 bytes of column keys per file, about 1 MB more (estimate, not built).
+
 ## Reproduce
 
 - Country files: one `curl -f` per URL above into `raw/country/`.

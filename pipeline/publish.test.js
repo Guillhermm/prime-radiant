@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { validateVersions } from '../core/schema.js';
-import { IMMUTABLE, KEEP_ARCHIVE_VERSIONS, ROOT_CACHE, archiveKeep, keepVersions, publish, publishLive, publishOutlook, publishedManifest, rollback, sign, signingKey } from './publish.js';
+import { IMMUTABLE, loadBuild, KEEP_ARCHIVE_VERSIONS, ROOT_CACHE, archiveKeep, keepVersions, publish, publishLive, publishOutlook, publishedManifest, rollback, sign, signingKey } from './publish.js';
 
 const ENV = { R2_ACCOUNT_ID: 'a'.repeat(32), R2_ACCESS_KEY_ID: 'AKID-TEST', R2_SECRET_ACCESS_KEY: 'secret-test-value', R2_BUCKET: 'prime-radiant-data' };
 const fixture = (rel) => fs.readFileSync(new URL(`../fixtures/${rel}`, import.meta.url));
@@ -12,7 +12,7 @@ const fixture = (rel) => fs.readFileSync(new URL(`../fixtures/${rel}`, import.me
 // A one-tile build from the fixtures: manifest, domain, fine and coarse x17y13.
 const dirs = [];
 after(() => dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
-const makeBuild = ({ version = '20261115', tile } = {}) => {
+const makeBuild = ({ version = '20261115', tile, chunks = false } = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-publish-'));
   dirs.push(dir);
   const manifest = { ...JSON.parse(fixture('manifest.json')), dataVersion: version, tiles: ['x17y13'] };
@@ -21,6 +21,10 @@ const makeBuild = ({ version = '20261115', tile } = {}) => {
   for (const res of ['0.1', '1']) {
     fs.mkdirSync(path.join(dir, 'tiles', res), { recursive: true });
     fs.writeFileSync(path.join(dir, 'tiles', res, 'x17y13.json'), tile ?? fixture(`tiles/${res}/x17y13.json`));
+  }
+  if (chunks) {
+    fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ ...manifest, chunks: { deg: 1 } }));
+    fs.cpSync(new URL('../fixtures/tiles/0.1/x17y13', import.meta.url), path.join(dir, 'tiles', '0.1', 'x17y13'), { recursive: true });
   }
   return dir;
 };
@@ -305,4 +309,19 @@ test('archive versions past the newest KEEP_ARCHIVE_VERSIONS are pruned, never t
   assert.equal(out.removed.length, 11);
   assert.ok(JSON.parse(r2.store.get('versions.json').body).every((x) => left.includes(x.dataVersion)), 'versions.json lists only kept versions');
   assert.deepEqual(archiveKeep('d', 'a', ['a', 'b', 'c'], 2), new Set(['d', 'c', 'a']));
+});
+
+test('loadBuild accepts chunks that match the 1 deg rows', () => {
+  assert.equal(loadBuild(makeBuild({ chunks: true })).files.filter((f) => f.startsWith('tiles/0.1/x17y13/')).length, 4);
+});
+test('loadBuild refuses a missing chunk, an extra chunk and a chunk with another cell', () => {
+  const missing = makeBuild({ chunks: true });
+  fs.rmSync(path.join(missing, 'tiles/0.1/x17y13/12.json'));
+  assert.throws(() => loadBuild(missing), /12\.json is missing/);
+  const extra = makeBuild({ chunks: true });
+  fs.copyFileSync(path.join(extra, 'tiles/0.1/x17y13/12.json'), path.join(extra, 'tiles/0.1/x17y13/13.json'));
+  assert.throws(() => loadBuild(extra), /13\.json has no row/);
+  const wrong = makeBuild({ chunks: true });
+  fs.copyFileSync(path.join(wrong, 'tiles/0.1/x17y13/12.json'), path.join(wrong, 'tiles/0.1/x17y13/54.json'));
+  assert.throws(() => loadBuild(wrong), /outside 1 deg cell 54/);
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTiles, coarsen, serializeTile, compareTileIds } from './write-tiles.js';
+import { buildTiles, chunksOf, coarsen, serializeTile, compareTileIds } from './write-tiles.js';
 
 const cov = { modis: [0, 5], viirs: [2, 5], noaa20: [4, 5] };
 const M = (o) => new Map(Object.entries(o).map(([k, v]) => [+k, v])); // binRecords month level
@@ -32,4 +32,18 @@ test('serialize: one array per line, trailing newline', () => {
 });
 test('tile ids sort west to east then south to north', () => {
   assert.deepEqual(['x17y13', 'x2y5', 'x2y15', 'x0y15'].sort(compareTileIds), ['x0y15', 'x2y5', 'x2y15', 'x17y13']);
+});
+test('chunks split fine by 1 deg cell, cell ids kept, and sum to the coarse rows', () => {
+  const fine = { cell: [0, 1, 1020, 9999], month: [3, 3, 3, 3], modis: [3, 2, 1, 0], viirs: [0, 1, 4, 5], noaa20: [null, null, null, null] };
+  const chunks = chunksOf(fine);
+  assert.deepEqual([...chunks.keys()], [0, 12, 99]);
+  assert.deepEqual(chunks.get(0).cell, [0, 1]);
+  assert.deepEqual(chunks.get(12).cell, [1020]);
+  const c = coarsen(fine, cov);
+  c.cell.forEach((k, i) => {
+    for (const s of ['modis', 'viirs', 'noaa20']) {
+      const part = chunks.get(k)[s];
+      assert.equal(part.every((v) => v === null) ? null : part.reduce((a, v) => a + v, 0), c[s][i]);
+    }
+  });
 });

@@ -42,7 +42,7 @@ test('adding 2026 changes neither the 2000-2025 tiles nor static-mask.json', asy
   await build({ ...opts, inputs: [dir({ 'viirs-snpp_2023_Box.csv': OLD.filter((r) => r.includes('2023')), 'viirs-snpp_2024_Box.csv': OLD.filter((r) => r.includes(',2024-')), 'viirs-snpp_2025_Box.csv': OLD.filter((r) => r.includes(',2025-')) })], outDir: a });
   const rb = await build({ ...opts, inputs: [dir({ 'viirs-snpp_2023_Box.csv': OLD.filter((r) => r.includes('2023')), 'viirs-snpp_2024_Box.csv': OLD.filter((r) => r.includes(',2024-')), 'viirs-snpp_2025_Box.csv': OLD.filter((r) => r.includes(',2025-')), 'viirs-snpp_2026_Box.csv': NEW })], outDir: b });
   assert.equal(fs.readFileSync(path.join(a, 'static-mask.json'), 'utf8'), fs.readFileSync(path.join(b, 'static-mask.json'), 'utf8'));
-  const tiles = fs.readdirSync(path.join(a, 'tiles', '0.1'));
+  const tiles = fs.readdirSync(path.join(a, 'tiles', '0.1')).filter((f) => f.endsWith('.json'));
   assert.ok(tiles.length > 0);
   for (const t of tiles) assert.deepEqual(before2026(read(b, `tiles/0.1/${t}`)), before2026(read(a, `tiles/0.1/${t}`)), t);
   assert.ok(rb.stats.static_masked > 0);
@@ -51,7 +51,7 @@ test('adding 2026 changes neither the 2000-2025 tiles nor static-mask.json', asy
 test('a 2026 type-2 row does not mask older counts, and a 2026 row in a masked cell is dropped', async () => {
   const o = out();
   const r = await build({ ...opts, inputs: [dir({ 'viirs-snpp_2023_Box.csv': OLD.filter((x) => x.includes('2023')), 'viirs-snpp_2024_Box.csv': OLD.filter((x) => x.includes(',2024-')), 'viirs-snpp_2026_Box.csv': NEW })], outDir: o });
-  const t = read(o, 'tiles/0.1/' + fs.readdirSync(path.join(o, 'tiles', '0.1'))[0]);
+  const t = read(o, 'tiles/0.1/' + fs.readdirSync(path.join(o, 'tiles', '0.1')).filter((f) => f.endsWith('.json'))[0]);
   const at = (m) => t.month.flatMap((x, i) => (x === m ? [t.viirs[i]] : []));
   assert.equal(at(28).length, 1, '2024-05 count in the 2026-typed cell survives');
   assert.equal(at(28)[0], 1);

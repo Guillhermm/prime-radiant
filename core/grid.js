@@ -43,6 +43,12 @@ export function cellsPerSide(res = RES) {
 }
 
 /** Build a tile id from tile indexes. */
+/** Index (row/10 * 10 + col/10, both floored) of the 1 deg cell holding a 0.1 deg cell, inside its 10 deg tile. */
+export function coarseCellOf(cell) {
+  const per = cellsPerSide(RES);
+  return Math.floor(cell / per / 10) * 10 + Math.floor((cell % per) / 10);
+}
+
 export function tileId(tx, ty) {
   return `x${tx}y${ty}`;
 }

@@ -16,6 +16,7 @@ import path from 'node:path';
 import { createHash, createHmac } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { coarseCellOf } from '../core/grid.js';
 import { validateManifest, validateTile, validateDomain, validateMasked, validatePersistent, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile, validateVersions, validateHotspots } from '../core/schema.js';
 
 export const IMMUTABLE = 'public, max-age=31536000, immutable';
@@ -134,12 +135,27 @@ export const loadBuild = (dir) => {
   check('manifest.json', validateManifest(manifest));
   if (!VERSION.test(manifest.dataVersion)) throw new Error('publish: dataVersion must be letters, digits, dot, dash or underscore');
   const files = walk(dir);
+  // Chunks exist exactly for the 1 deg rows of their tile, and hold only that cell's fine rows.
+  const checkChunks = (id) => {
+    const wanted = new Set(read(`tiles/1/${id}.json`).cell);
+    const prefix = `tiles/0.1/${id}/`;
+    const found = new Set(files.filter((f) => f.startsWith(prefix)).map((f) => f.slice(prefix.length)));
+    for (const k of wanted) if (!found.delete(`${k}.json`)) throw new Error(`publish: ${prefix}${k}.json is missing, the 1 deg tile has a row for cell ${k}`);
+    if (found.size) throw new Error(`publish: ${prefix}${[...found][0]} has no row in the 1 deg tile`);
+    for (const k of wanted) {
+      const rel = `${prefix}${k}.json`;
+      const chunk = read(rel);
+      check(rel, validateTile(chunk, { manifest, res: 0.1 }));
+      if (chunk.cell.some((c) => coarseCellOf(c) !== k)) throw new Error(`publish: ${rel} holds cells outside 1 deg cell ${k}`);
+    }
+  };
   for (const id of manifest.tiles) {
     for (const res of [0.1, 1]) {
       const rel = `tiles/${res}/${id}.json`;
       if (!files.includes(rel)) throw new Error(`publish: ${rel} is listed in the manifest but missing`);
       check(rel, validateTile(read(rel), { manifest, res }));
     }
+    if (manifest.chunks) checkChunks(id);
   }
   if (manifest.hotspots) {
     let rows = 0;

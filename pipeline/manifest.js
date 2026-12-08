@@ -103,6 +103,7 @@ export function buildManifest({ month0, days, acquisition, tiles, dataVersion, g
     generated_at: generatedAt,
     base_url: baseUrl,
     grid: { res: 0.1, tile_deg: 10, coarse_res: 1 },
+    chunks: { deg: 1 },
     month0,
     last_month: last,
     granularity: 'month',

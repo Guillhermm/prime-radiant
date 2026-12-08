@@ -48,6 +48,9 @@ export function validateManifest(m) {
   if (!isObj(g) || g.res !== 0.1 || g.tile_deg !== 10 || g.coarse_res !== 1) {
     e.push(err('BAD_GRID', 'grid', 'grid must be {res:0.1, tile_deg:10, coarse_res:1}'));
   }
+  if (m.chunks !== undefined && (!isObj(m.chunks) || m.chunks.deg !== 1)) {
+    e.push(err('BAD_CHUNKS', 'chunks', 'chunks must be {deg: 1}'));
+  }
   for (const k of ['month0', 'last_month']) {
     if (Number.isNaN(monthNum(m[k]))) e.push(err('BAD_MONTH', k, `${k} must be YYYY-MM`));
   }
