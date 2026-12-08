@@ -370,7 +370,12 @@ test('excluded.json (gate V12 claim C): fetched only for an area read at 1 deg, 
   assert.deepEqual(ok.calls.filter((u) => u.endsWith('excluded.json')), ['../fixtures/excluded.json']);
   assert.equal((await src(fakeFetch()).load(BIGBOX)).excluded, null, 'no manifest entry');
   assert.equal((await src(withExtra(entry, { 'excluded.json': 404 })).load(BIGBOX)).excluded, null);
-  assert.equal((await src(withExtra(entry, { 'excluded.json': { ...EXC, unit: 'x' } })).load(BIGBOX)).excluded, null, 'invalid');
+  const bad = withExtra(entry, { 'excluded.json': { ...EXC, unit: 'x' } });
+  const badDs = src(bad);
+  assert.equal((await badDs.load(BIGBOX)).excluded, null, 'invalid');
+  assert.equal(bad.calls.filter((u) => u.includes('excluded.json')).length, 2, 'an invalid file is refetched once past the caches');
+  await badDs.load(BIGBOX);
+  assert.equal(bad.calls.filter((u) => u.includes('excluded.json')).length, 4, 'a failure is not cached: the next load tries again');
 });
 
 test('hotspots: the listed tiles asked for, validated against the manifest; a bad tile or no block rejects', async () => {

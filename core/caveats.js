@@ -30,7 +30,7 @@ const DEFS = [
   ['unit-fire-cell-days', 'caveat', 'Counts are fire-cell-days, not burned area.',
     'Counts are fire-cell-days (a 0.1 degree cell with at least one detection on a day), not fires, fire size or burned area.'],
   ['estimated-before-viirs', 'caveat', 'Values before VIIRS are estimates.',
-    'Values before the VIIRS era (and after S-NPP ends) are estimates scaled to VIIRS-equivalent: MODIS x R or NOAA-20 x K, not observations. R is fit on 2012-2021; applied to the larger fire years of 2002-2007 it likely overestimates them.'],
+    'Values before the VIIRS era (and after S-NPP ends) are estimates scaled to VIIRS-equivalent: MODIS x R or NOAA-20 x K, not observations. R is fit on 2012-2021 and is lower in big-fire years, so very large fire years before 2012 (such as the Amazon in 2002-2007) are likely overestimated.'],
   ['no-confidence-filter', 'caveat', 'No confidence filter applied.',
     'Detections of every confidence level are counted, so some may be false alarms. Only presumed vegetation fires (FIRMS type 0) are kept.'],
   ['detection-limits', 'caveat', 'Zero means none detected, not none burning.',
@@ -46,7 +46,7 @@ const DEFS = [
   ['domain-only', 'caveat', 'Data cover the domain outline only.',
     'Data cover only the domain the build was clipped to (a Natural Earth 10m outline, v5.1.2; the About drawer names it). Areas outside read as no data; border cells hold only detections inside the outline, so they undercount.'],
   ['global-extent', 'caveat', 'Outside Brazil: checked with caveats.',
-    'The method was first validated for Brazil (gate V1) and then checked worldwide (gates G1 and G2, 2026-11-15). Gas flares, volcanoes and industrial heat sources are removed with FIRMS source types and multi-year persistence; some flares may remain, and a spot about 1 km across that burns on 10 or more days a year, in two years, is dropped. The MODIS to VIIRS ratio was not checked region by region, and a ratio taken from the whole world is shown as low confidence. Counts are per 0.1 degree cell, whose area shrinks toward the poles, so do not compare areas at different latitudes. Days are UTC days.'],
+    'The method was first validated for Brazil (gate V1) and then checked worldwide (gates G1 and G2, 2026-11-15). Gas flares, volcanoes and industrial heat sources are removed with FIRMS source types and multi-year persistence; some flares may remain, and a spot about 1 km across that burns on 10 or more days a year, in two years, is dropped. The ratio is fit per area; checked in eight regions outside Brazil (gate V12), single-year errors had medians of 1-6%, up to 16%. Counts are per 0.1 degree cell, whose area shrinks toward the poles, so do not compare areas at different latitudes. Days are UTC days.'],
   // anomaly caveats (gate V2 A6), added when anomaly results are present
   ['anomaly-rule', 'anomaly', 'Anomaly: rank against earlier years.',
     'The anomaly is the percentile rank of a month against the same calendar month in earlier years (50% = typical). A month is flagged when it ranks in the top tenth of earlier years (ties count against it) and the same holds on MODIS alone or VIIRS alone.'],
@@ -177,12 +177,15 @@ const pctText = (share) => {
   return pct === 0 && share > 0 ? 'less than 1' : String(pct);
 };
 
-/** Gate V10 rule P, the wording of docs/gates/V10.md; the share sentence is left out when the share is null. */
-export const persistentWarning = (cells, share) => `${cells} grid ${cells === 1 ? 'cell' : 'cells'} here showed heat on at least a quarter of days in 10 of the last 12 months, in every season. That fits an industrial source (gas flare, mine, plant) or a long-smoldering peat fire, not a passing vegetation fire.${share === null ? '' : ` ${cells === 1 ? 'It holds' : 'They hold'} ${pctText(share)}% of this area's detections over the last 12 months, so recent highs here, especially outside the fire season, may come from ${cells === 1 ? 'it' : 'them'}.`}`;
+/** Gate V10 rule P, reworded for the sticky set of gate V12 C (a carried cell can hold no detection this year). */
+export const persistentWarning = (cells, share) => `${cells} grid ${cells === 1 ? 'cell' : 'cells'} here ${cells === 1 ? 'was' : 'were'} flagged for heat on at least a quarter of days in 10 of 12 months, in every season, in this or an earlier year. That fits an industrial source (gas flare, mine, plant) or a long-smoldering peat fire.${share === null ? '' : ` ${cells === 1 ? 'It holds' : 'They hold'} ${pctText(share)}% of this area's detections over the last 12 months.`} The calendar counts ${cells === 1 ? 'it' : 'them'}; anomalies and records leave ${cells === 1 ? 'it' : 'them'} out.`;
 
-/** Gate V12 C3: what the anomalies and records leave out; the calendar and the export keep it. */
-export const exclusionText = ({ cells, fireCellDays = null }) =>
-  `${cells.toLocaleString('en-US')} ${cells === 1 ? 'cell' : 'cells'} excluded from anomalies and records${fireCellDays === null ? '' : `, ${fireCellDays.toLocaleString('en-US')} fire-cell-days`}; the calendar and the export still count them.`;
+/** Gate V12 C3: what the anomalies and records leave out; `applied` false when the exclusion could not be read for this area. */
+export const exclusionText = ({ cells, fireCellDays = null, applied = true }) => {
+  const n = `${cells.toLocaleString('en-US')} ${cells === 1 ? 'cell' : 'cells'} (the flagged cells and their neighbors)`;
+  if (applied === false) return `${n} should be left out of anomalies and records, but the file that removes them did not load, so anomalies and records here still count them. Try again later.`;
+  return `${n} left out of anomalies and records${fireCellDays === null ? '' : `: about ${Math.round(fireCellDays).toLocaleString('en-US')} fire-cell-days in the months shown`}. The calendar and the export still count them. If one is a real peat fire, its anomaly is hidden here.`;
+};
 
 // Gate V12 A caveats, in the gate's numbers.
 export const R_YEAR_ERROR = 'In a single year the estimate can be off by up to 16% in boreal regions, California and northern Australia.';
@@ -217,9 +220,11 @@ export const triggeredCaveats = (s = {}) => {
   const out = [];
   const w = s.staticSources?.warn ? staticSourcesWarning(s.staticSources.share) : null;
   const p = s.persistent?.warn ? persistentWarning(s.persistent.cells, s.persistent.share) : null;
-  if (w || p) {
-    const texts = [w, p, s.exclusion?.cells && s.exclusion.applied !== false ? exclusionText(s.exclusion) : null].filter(Boolean);
-    out.push({ id: 'sources', label: 'Static heat sources', short: 'Static heat sources may be counted in this area.', texts, covers: ['static-sources'] });
+  const x = s.exclusion?.cells ? exclusionText(s.exclusion) : null;
+  if (w || p || x) {
+    const texts = [w, p, x].filter(Boolean);
+    const short = s.exclusion?.applied === false ? 'Static heat sources: their exclusion from anomalies could not be applied.' : 'Static heat sources: counted in the calendar, left out of anomalies.';
+    out.push({ id: 'sources', label: 'Static heat sources', short, texts, covers: ['static-sources'] });
   }
   const e = s.estimate;
   if (e?.months > 0) {

@@ -121,5 +121,6 @@ test('a 1 deg read with excluded.json ranks like the 0.1 deg read of the same da
 test('a 1 deg read without excluded.json is not excluded and says so', () => {
   const r = buildResult({ bbox: BIG, from: '2025-09', to: '2025-11', manifest, tiles: { fine: tiles, coarse: { x17y13: coarseTile } }, persistent: PERSIST });
   assert.equal(r.anomaly.values[idx('2025-10')], 1);
-  assert.equal(r.exclusion, null);
+  assert.deepEqual(r.exclusion, { cells: 9, fireCellDays: null, all: false, applied: false }, 'the block cells are still counted so the caveat can name them');
+  assert.equal(r.caveatView.triggered.find((t) => t.id === 'sources').short, 'Static heat sources: their exclusion from anomalies could not be applied.');
 });

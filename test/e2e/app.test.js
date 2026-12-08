@@ -2365,7 +2365,7 @@ test('area caveats (gate V12 D; V9 rule W, V10 rule P): two fixed in the line, a
   const persistent = { schema: 1, dataVersion: m.dataVersion, unit: 'fire-cell-days', from: '2019-01', to: '2019-12', rule: 'test',
     series: Array(12).fill('viirs'), cells: [[x, y, 1], [x + 1, y, 1], [0, 0, 5]] };
   const V9 = /^Persistent industrial heat sources are common here \(\d+% of past detections were removed\)\. Sources that appeared after 2025 may be counted as fire, in standard as well as near-real-time months\.$/;
-  const V10 = /^2 grid cells here showed heat on at least a quarter of days in 10 of the last 12 months, in every season\. That fits an industrial source \(gas flare, mine, plant\) or a long-smoldering peat fire, not a passing vegetation fire\. They hold (less than 1|\d+)% of this area's detections over the last 12 months, so recent highs here, especially outside the fire season, may come from them\.$/;
+  const V10 = /^2 grid cells here were flagged for heat on at least a quarter of days in 10 of 12 months, in every season, in this or an earlier year\. That fits an industrial source \(gas flare, mine, plant\) or a long-smoldering peat fire\. They hold (less than 1|\d+)% of this area's detections over the last 12 months\. The calendar counts them; anomalies and records leave them out\.$/;
   const cases = { v9: { masked }, v10: { persistent }, both: { masked, persistent } };
   try {
     for (const [name, files] of Object.entries(cases)) {
@@ -2409,7 +2409,7 @@ test('area caveats (gate V12 D; V9 rule W, V10 rule P): two fixed in the line, a
           if (files.masked) assert.match(texts[0], V9);
           if (files.persistent) {
             assert.match(texts.at(-2), V10);
-            assert.match(texts.at(-1), /excluded/);
+            assert.match(texts.at(-1), /^\d+ cells \(the flagged cells and their neighbors\) left out of anomalies and records/);
           }
           assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true);
           assert.deepEqual(page.problems, []);

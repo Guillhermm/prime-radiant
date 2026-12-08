@@ -300,18 +300,14 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
   };
 
   // excluded.json only for an area core reads at 1 deg (it is large, and 0.1 deg reads drop the cells themselves).
-  // Without it the ranks of that area are not excluded; any failure is null.
+  // Without it the ranks of that area are not excluded and view-data's caveat says so; a failure is null and
+  // is not cached, so the next load tries again.
   let excludedPromise = null;
   const excludedFile = (m, coarseRead) => {
     if (!coarseRead || !m.excluded) return Promise.resolve(null);
-    excludedPromise ??= (async () => {
-      try {
-        const f = await getJson(excludedUrl(m, root));
-        return validateExcluded(f, { manifest: m }).length ? null : f;
-      } catch {
-        return null;
-      }
-    })();
+    const url = excludedUrl(m, root);
+    excludedPromise ??= getJson(url, undefined, (f) => invalid('excluded', url, validateExcluded(f, { manifest: m })))
+      .catch(() => { excludedPromise = null; return null; });
     return excludedPromise;
   };
 

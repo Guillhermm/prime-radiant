@@ -85,7 +85,7 @@ export function areaKm2(bbox, { domain, mask } = {}) {
  * `persistentExclusion`), the 0.1 deg cells in it add nothing, in every month alike. Only the fine
  * level drops them from the tiles. A read at 1 deg subtracts `opts.removed` instead, the build's excluded.json
  * (per 1 deg cell and month, what the excluded 0.1 deg cells added to the tiles); without it the read is not
- * excluded and `excluded.applied` is false. The result's `excluded` is `{cells, applied, all}`: the AOI's cells in
+ * excluded and `excluded.applied` is false (its `cells` still counts the set in the AOI, so the caller can say so). The result's `excluded` is `{cells, applied, all}`: the AOI's cells in
  * the set (at 1 deg, the 0.1 deg block cells listed in the 1 deg cells whose centers are inside), whether it was
  * applied, and `all` when none is left (0.1 deg reads only), in which case every value is null (no cell to count is not 0).
  *
@@ -145,6 +145,14 @@ export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask, domainR
       const lon = x * 0.1 - 180 + 0.05;
       const lat = y * 0.1 - 90 + 0.05;
       if (inLonOf(w, e, lon) && lat >= s && lat <= n && inMask(x, y) && (!lookup || lookup.count(x, x, y, y, use) === 1)) dropped++;
+    }
+  }
+  if (exclude?.size && use === 1 && !removed && inside > 0) {
+    // Not applied, but still counted: the caller has to say that these cells were not taken off.
+    for (const k of exclude) {
+      const cx = Math.floor((k % 3600) / 10);
+      const cy = Math.floor(Math.floor(k / 3600) / 10);
+      if (inLonOf(w, e, cx - 180 + 0.5) && cy - 90 + 0.5 >= s && cy - 90 + 0.5 <= n && (!masked || masked.has(cx, cy))) dropped++;
     }
   }
   const allExcluded = fineApplied && inside > 0 && dropped >= inside;

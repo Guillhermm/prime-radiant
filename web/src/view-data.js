@@ -225,7 +225,10 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
   const statics = staticSources(staticRemoved, { bbox, mask, viirs: aoi.viirs });
   const persistentAt = persistentSources(persistent, { bbox, mask, sensors });
   const caveats = caveatsFor({ ...harmonized, anomaly: anomalySeries }, { domain: manifest.domain ?? null, global: !manifest.domain, provisional, staticSources: Boolean(statics?.warn) });
-  const exclusion = ex?.excluded.cells ? { ...exclusionSummary({ cells: ex.excluded.cells, all: ex.excluded.all, full: harmonized.series, kept: rankSide.harmonized.series, from, to }), applied: ex.excluded.applied } : null;
+  // Not applied (a 1 deg read without excluded.json): the ranks keep the cells and the caveat says so; nothing was removed to count.
+  const exclusion = !ex?.excluded.cells ? null : ex.excluded.applied
+    ? { ...exclusionSummary({ cells: ex.excluded.cells, all: ex.excluded.all, full: harmonized.series, kept: rankSide.harmonized.series, from, to }), applied: true }
+    : { cells: ex.excluded.cells, fireCellDays: null, all: false, applied: false };
   // Density is per km2 of the 0.1 deg cells holding data (gate V11): inside the domain only, whatever
   // level core summed; a region counts its mask's cells.
   const aoiKm2 = areaKm2(bbox, { ...(domain ? { domain } : {}), ...(mask ? { mask } : {}) });

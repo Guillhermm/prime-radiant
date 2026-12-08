@@ -75,11 +75,11 @@ test('static sources (gate V9 rule W): the item only when asked, the warning in 
   assert.match(staticSourcesWarning(1), /\(100% of past/);
 });
 
-test('persistence wording (gate V10 rule P): singular, no share, less than 1, never 100 below a whole', () => {
+test('persistence wording (gate V10 rule P, sticky set of V12 C): singular, no share, less than 1, never 100 below a whole', () => {
   assert.equal(persistentWarning(3, 0.214),
-    '3 grid cells here showed heat on at least a quarter of days in 10 of the last 12 months, in every season. That fits an industrial source (gas flare, mine, plant) or a long-smoldering peat fire, not a passing vegetation fire. They hold 21% of this area\'s detections over the last 12 months, so recent highs here, especially outside the fire season, may come from them.');
-  assert.match(persistentWarning(2, null), /^2 grid cells here showed .+ not a passing vegetation fire\.$/);
-  assert.match(persistentWarning(1, 0.5), /^1 grid cell here showed .+ It holds 50% of .+ may come from it\.$/);
+    '3 grid cells here were flagged for heat on at least a quarter of days in 10 of 12 months, in every season, in this or an earlier year. That fits an industrial source (gas flare, mine, plant) or a long-smoldering peat fire. They hold 21% of this area\'s detections over the last 12 months. The calendar counts them; anomalies and records leave them out.');
+  assert.match(persistentWarning(2, null), /^2 grid cells here were flagged .+ peat fire\. The calendar counts them; anomalies and records leave them out\.$/);
+  assert.match(persistentWarning(1, 0.5), /^1 grid cell here was flagged .+ It holds 50% of .+ The calendar counts it; anomalies and records leave it out\.$/);
   assert.match(persistentWarning(2, 0.001), /They hold less than 1% of/);
   assert.match(persistentWarning(2, 0.999), /They hold 99% of/);
   assert.match(persistentWarning(2, 1), /They hold 100% of/);
@@ -114,14 +114,20 @@ test('V12 D: Yakutia with flares and estimates: sources first, then the estimate
   assert.match(v.rest[0].long, /median of the earlier years for this month is 0/);
 });
 
-test('V12 D: the rule-P exclusion summary joins the sources caveat when the build gives it', () => {
-  const s = { ...plain, persistent: { cells: 2, share: 0.1, warn: true }, exclusion: { cells: 18, fireCellDays: 4210 } };
+test('V12 D: the rule-P exclusion summary joins the sources caveat, triggers it alone, and says when it was not applied', () => {
+  const s = { ...plain, persistent: { cells: 2, share: 0.1, warn: true }, exclusion: { cells: 18, fireCellDays: 4210.4, applied: true } };
   const [src] = triggeredCaveats(s);
-  assert.equal(src.texts.at(-1), '18 cells excluded from anomalies and records, 4,210 fire-cell-days; the calendar and the export still count them.');
+  assert.equal(src.short, 'Static heat sources: counted in the calendar, left out of anomalies.');
+  assert.equal(src.texts.at(-1), '18 cells (the flagged cells and their neighbors) left out of anomalies and records: about 4,210 fire-cell-days in the months shown. The calendar and the export still count them. If one is a real peat fire, its anomaly is hidden here.');
   assert.equal(triggeredCaveats({ ...s, exclusion: null })[0].texts.length, 1);
-  assert.equal(triggeredCaveats({ ...s, exclusion: { cells: 1, fireCellDays: null } })[0].texts.at(-1), '1 cell excluded from anomalies and records; the calendar and the export still count them.');
-  assert.equal(triggeredCaveats({ ...s, exclusion: { cells: 9, fireCellDays: 40, applied: false } })[0].texts.length, 1, 'not applied at 1 deg, not stated');
-  assert.deepEqual(triggeredCaveats({ ...plain, exclusion: { cells: 18, fireCellDays: 4210 } }), [], 'no warning, no sources caveat');
+  assert.equal(triggeredCaveats({ ...s, exclusion: { cells: 1, fireCellDays: null } })[0].texts.at(-1), '1 cell (the flagged cells and their neighbors) left out of anomalies and records. The calendar and the export still count them. If one is a real peat fire, its anomaly is hidden here.');
+  const off = triggeredCaveats({ ...s, exclusion: { cells: 9, fireCellDays: null, applied: false } })[0];
+  assert.equal(off.short, 'Static heat sources: their exclusion from anomalies could not be applied.');
+  assert.match(off.texts.at(-1), /^9 cells .+ did not load, so anomalies and records here still count them\./);
+  const alone = triggeredCaveats({ ...plain, exclusion: { cells: 6, fireCellDays: 12, applied: true } });
+  assert.deepEqual(alone.map((t) => t.id), ['sources'], 'neighbor cells only: the exclusion is still stated');
+  assert.equal(alone[0].texts.length, 1);
+  assert.deepEqual(triggeredCaveats({ ...plain, exclusion: { cells: 0, fireCellDays: null } }), []);
 });
 
 test('V12 D: Cerrado before 2012: the estimate alone, no drift inside the fit years', () => {
