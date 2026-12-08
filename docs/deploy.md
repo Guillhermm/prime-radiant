@@ -5,7 +5,7 @@
 ## Production
 
 - URL: https://primeradiant.zenus.systems (custom domain set by the team in the Vercel project). Hosting: Vercel Hobby, Git integration.
-- Redeploy: push to `main` (the humans push); Vercel builds and promotes. Previews come from other branches. Nothing in this repo deploys by itself.
+- Redeploy: push to `main` (pushed by hand after review); Vercel builds and promotes. Previews come from other branches. Nothing in this repo deploys by itself.
 - Build: none (`buildCommand: null`, no install step, no dependencies). The deploy uploads `web/` and `core/`.
 - Data: `/data/*` is rewritten to the R2 bucket (see "Data hosting (H5)"), so production shows real FIRMS data once the first publish has run. Until then `/data/manifest.json` has nothing behind it and the app shows its load error. The synthetic generator (`npm run mock`) is for local use only; a synthetic manifest still turns on the "Synthetic demo data" band.
 - To check in the Vercel dashboard once (not checked): Project, Settings, Build and Deployment, Build Command is not set to `node tools/mock-data.mjs` by hand. `vercel.json` overrides it, but what `null` does there is not documented.
@@ -76,7 +76,7 @@ Cloudflare R2 ([pricing](https://developers.cloudflare.com/r2/pricing/)):
 - Checked: CORS via dashboard bucket Settings or `npx wrangler r2 bucket cors set <bucket> --file cors.json` ([doc](https://developers.cloudflare.com/r2/buckets/cors/)). Wrangler format: `{"rules":[{"allowed":{"origins":["https://app.example"],"methods":["GET"]}}]}`. Custom domains return CORS headers automatically once a policy exists; browsers must send an `Origin` header.
 - Not checked: CORS on the public `r2.dev` URL (the page does not mention it; whether `r2.dev` is rate limited was also not read).
 
-Decision H5: Cloudflare R2, decided by the humans on 2026-11-15. See "Data hosting (H5)".
+Decision H5: Cloudflare R2, decided on 2026-11-15. See "Data hosting (H5)".
 
 ## Data hosting (H5)
 

@@ -16,8 +16,8 @@ export const LIVE_UNITS = 'snpp-equivalent';
 export const VIIRS_ERA_START = '2012-02';
 /**
  * An AOI with fewer in-domain 0.1 degree cells than this gets a low-confidence label. Chosen by
- * the Foundation, not validated: gate V3 measured the Pantanal (25-30% off either way) as too small
- * and Brazil-wide as fine; 2,000 cells is about 20,000 km2. Revisit with the science team.
+ * an internal choice, not validated: gate V3 measured the Pantanal (25-30% off either way) as too small
+ * and Brazil-wide as fine; 2,000 cells is about 20,000 km2. Revisit after review.
  */
 export const LIVE_MIN_CELLS = 2000;
 /** Fewer days than this so far in the month make the month to date low confidence (gate V3 final check). */

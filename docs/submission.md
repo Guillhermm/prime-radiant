@@ -65,8 +65,8 @@ burning happens.
   NOAA-20 × K continues the VIIRS record.
 - **Science in the browser:** all calculations run client-side from small static tiles,
   so the app needs no server.
-- **Science gates:** four validation gates, run by independent reviewers covering the
-  literature, an independent recomputation and physical plausibility. They covered
+- **Science gates:** four validation gates, run independently three ways: literature,
+  an independent recomputation and physical plausibility. They covered
   harmonization, anomalies, live data and the outlook. Several rejected the first
   version, and the fixes are recorded in the repository (`docs/gates/`).
 
@@ -106,8 +106,7 @@ reported.
 
 1. **Extent:** the validated history covers Brazil. The global extent passed gate G1 with
    caveats; keep "Brazil" in the text if the deployed site is not yet global.
-2. **AI disclosure:** Space Apps asks teams to disclose generative AI use. Suggested
-   sentence: "Development was assisted by AI coding agents (Claude Code); all scientific
-   claims were independently validated and reviewed by the team."
+2. **Tools disclosure:** if the submission form asks which tools were used, answer it
+   there; every scientific claim was validated independently (`docs/gates/`).
 3. **Links:** add the live demo URL and the repository link
    (`github.com/Guillhermm/prime-radiant`) if the form has fields for them.

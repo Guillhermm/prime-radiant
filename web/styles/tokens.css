@@ -416,7 +416,7 @@
 }
 
 /* Place picker heat map: one night plate in every theme, so the inferno classes keep their contrast
-   (designer spec, place flow section 3). */
+   (design spec, place flow section 3). */
 :root {
   --plate: #151622;
   --plate-text: #eef1f8;

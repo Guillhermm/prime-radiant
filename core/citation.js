@@ -1,7 +1,7 @@
 /**
  * Citation text shared by the pipeline (manifest) and the web app (About, CSV, PNG).
  * Acknowledgment wording verified 2026-11-14 on https://www.earthdata.nasa.gov/data/tools/firms.
- * Algorithm DOIs verified in Crossref (reviewer, gate V1). Product DOIs resolved on doi.org
+ * Algorithm DOIs verified in Crossref (literature, gate V1). Product DOIs resolved on doi.org
  * 2026-12-08: MCD14ML to the FIRMS MCD14ML page; VNP14IMG.002 and VJ114IMG.002 to their
  * Earthdata catalog pages. The FIRMS VIIRS archive has no DOI of its own, so the upstream
  * swath products are named instead. Never cite the NRT DOIs (NRT_CITATION) for archive data.

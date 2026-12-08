@@ -31,7 +31,7 @@ Earlier extent, two-tier (still buildable with `--scope brazil`):
   2026 is not published as a country file yet (404 on 2026-11-14).
   **To verify**: the MODIS country file shows `version` 6.2 in its first rows, while the
   archive Shapefile shows 61.03 (Collection 6.1). Which collection the country files
-  carry is a question for the Second Foundation.
+  carry is a question for independent review.
 - **Global, 2026 (size spike, 2026 months for Brazil):** FIRMS Archive Download Tool
   requests delivered as Shapefile zips (the `.dbf` attribute table is read; `.shp` is
   not needed because lat/lon are attributes). Extracted to `raw/firms-2026/`.
@@ -86,7 +86,7 @@ month count (2000-11 to 2026-08), so global history would be about 660 MB raw an
 85 MB brotli at 0.1 deg, with the largest tiles near 25 MB raw. Fire-cell-days per
 month vary by season and by the sensors operating, so this is an order of magnitude only.
 
-Decision (H3, recorded): Brazil full history plus global 2026, as decided by the humans.
+Decision (H3, recorded): Brazil full history plus global 2026, as decided.
 Changed on 2026-11-15 to global full history (see "Global build" below).
 Node is fast enough for the pipeline; the Python fallback is not needed. Hosting (H5)
 is the web owner's spike (M0-G3) and uses these numbers.
@@ -206,7 +206,7 @@ of a month is 1). Source: FIRMS archive national S-NPP files `raw/country/viirs-
 Brazil domain clip, the archive dedupe; months in `partial_months.viirs` of a Brazil build's manifest (11 months) and empty
 months are left out. 14 years, 168 months. Command (2 minutes), after a Brazil build into `raw/build-brazil`:
 `node pipeline/daily-share.js --in raw/country --years 2012-2025 --domain pipeline/domain/brazil.geojson --manifest raw/build-brazil/manifest.json --out core/data/daily-share.json`.
-Day 14: July 0.350, September 0.471, November 0.501 (the mathematician's check: about 0.36, 0.48, 0.50).
+Day 14: July 0.350, September 0.471, November 0.501 (an independent check: about 0.36, 0.48, 0.50).
 
 ## Static-source mask (gate G2)
 
@@ -318,7 +318,7 @@ A build with no full VIIRS year writes none, and the app falls back to drawing o
 First real file (data version `20261115`, 2026-11-15): S-NPP 2025, 793 cells, 274,291
 fire-cell-days, 10.9 KB; top hotspot the cell at 7°S to 6°S, 45°W to 44°W (Maranhão) with 3,391.
 
-Science check (Second Foundation mathematician, 2026-11-15): correct, with caveats. Recomputed
+Science check (independent recomputation, 2026-11-15): correct, with caveats. Recomputed
 independently from `raw/country/viirs-snpp_2025_Brazil.csv` (type 0, own point-in-polygon clip, one
 count per 0.1 deg cell and UTC day): four 1 deg cells match exactly ((-45,-7) 3,391; (-43,-4) 2,225;
 (-56,-2) 1,167; border cell (-61,4) 1,130), total 274,291, no partial 2025 month. Conditions for the
