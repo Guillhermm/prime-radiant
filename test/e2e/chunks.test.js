@@ -47,6 +47,7 @@ test('chunked fixtures: an example loads its 1 deg tile and only the chunks it t
   assert.ok(urls.includes('/fixtures/tiles/1/x17y13.json'), 'the 1 deg tile');
   assert.ok(urls.some((p) => /^\/fixtures\/tiles\/0\.1\/x17y13\/\d+\.json$/.test(p)), 'at least one chunk');
   assert.ok(!urls.includes('/fixtures/tiles/0.1/x17y13.json'), 'not the 10 deg fine tile');
-  assert.deepEqual(page.problems, []);
+  // Where data/outlook/ is not served (CI) the Outlook probe is one expected 404, as in app.test.js.
+  assert.deepEqual(page.problems.filter((p) => !/404 .*\/data\/outlook\/report\.json/.test(p)), []);
   await page.close?.();
 });
