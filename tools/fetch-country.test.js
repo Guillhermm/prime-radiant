@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { countryFiles, fetchAll } from './fetch-country.mjs';
+import { countryFiles, fetchAll, latestYear } from './fetch-country.mjs';
 
 const dirs = [];
 after(() => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))));
@@ -36,4 +36,28 @@ test('downloads what is missing, keeps what is there, and fails on an HTTP error
   const out2 = await mkdtemp(join(tmpdir(), 'pr-country-'));
   dirs.push(out2);
   await assert.rejects(fetchAll({ out: out2, to: 2018, fetchFn: async () => ({ ok: false, status: 404 }), log: () => {} }), /HTTP 404/);
+});
+
+const published = (upTo) => async (url, opts) => {
+  assert.equal(opts.method, 'HEAD');
+  const year = Number(url.match(/_(\d{4})_/)[1]);
+  return { ok: year <= upTo, status: year <= upTo ? 200 : 404 };
+};
+
+test('latestYear walks down from the current year to the newest published one', async () => {
+  const now = new Date('2028-02-10T00:00:00Z');
+  assert.equal(await latestYear({ scope: 'global', now, fetchFn: published(2026) }), 2026, 'zip late by a year');
+  assert.equal(await latestYear({ scope: 'global', now, fetchFn: published(2028) }), 2028);
+  assert.equal(await latestYear({ now: new Date('2027-01-05T00:00:00Z'), fetchFn: published(2025) }), 2025, 'brazil scope');
+});
+
+test('latestYear needs every sensor: a year with one file missing is not published', async () => {
+  const fetchFn = async (url) => ({ ok: !url.includes('viirs-jpss1_2026'), status: url.includes('viirs-jpss1_2026') ? 404 : 200 });
+  assert.equal(await latestYear({ scope: 'global', now: new Date('2026-12-08T00:00:00Z'), fetchFn }), 2025);
+});
+
+test('latestYear fails loudly on anything but 200 or 404, and when nothing is published', async () => {
+  const now = new Date('2026-12-08T00:00:00Z');
+  await assert.rejects(latestYear({ now, fetchFn: async () => ({ ok: false, status: 503 }) }), /HTTP 503/);
+  await assert.rejects(latestYear({ now, fetchFn: published(2000) }), /no year/);
 });

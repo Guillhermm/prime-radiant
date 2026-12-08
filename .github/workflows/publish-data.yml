@@ -1,9 +1,10 @@
 name: publish-data
 # Rebuilds the tiles from the public FIRMS yearly country files and publishes them to R2
 # (docs/deploy.md, "Data hosting"). Monthly (the 2nd, 03:00 UTC) and by hand. `global` reads the 48
-# all-countries zips (about 9.8 GB) plus 2026 from the FIRMS area API (January through the last complete
-# month, MAP_KEY secret), with no clip; `brazil` reads the Brazil CSVs (about 3 GB) clipped to Brazil
-# and no 2026. The outlook workflow runs after a successful run (workflow_run).
+# all-countries zips (about 9.8 GB) up to the newest year FIRMS has published, plus the years after it from
+# the FIRMS area API (January of the next year through the last complete month, MAP_KEY secret; skipped
+# when that window is empty), with no clip; `brazil` reads the Brazil CSVs (about 3 GB) clipped to Brazil
+# and no area API. No year is written in this file. The outlook workflow runs after a successful run (workflow_run).
 on:
   schedule:
     - cron: '0 3 2 * *'
@@ -45,24 +46,34 @@ jobs:
         run: node --test
         env:
           REQUIRE_CHROME: '1'
+      # The tool probes FIRMS for the newest published year and prints it on stdout.
       - name: Download the FIRMS country files
         run: |
           if [ "$EXTENT" = global ]; then
-            node tools/fetch-country.mjs --scope global --out raw/global --to 2025
+            ZIP_YEAR="$(node tools/fetch-country.mjs --scope global --out raw/global --to latest)"
           else
-            node tools/fetch-country.mjs --out raw/country --to 2025
+            ZIP_YEAR="$(node tools/fetch-country.mjs --out raw/country --to latest)"
           fi
-      # About 200 requests, 36,000 transactions at the 5,000 per 10 minutes the key allows: 70 to 80 minutes.
-      # The tool reads the key's usage before each request and waits when the window would overflow.
-      - name: Download 2026 from the FIRMS area API (world)
+          echo "ZIP_YEAR=$ZIP_YEAR" >> "$GITHUB_ENV"
+          echo "Country files up to $ZIP_YEAR"
+      # The year after the newest zip through the last complete month. A world day of one product costs 36
+      # transactions at 5,000 per 10 minutes, so a late zip costs more (docs/deploy.md). Empty window: skipped.
+      - name: Download the rest from the FIRMS area API (world)
         if: env.EXTENT == 'global'
         env:
           MAP_KEY: ${{ secrets.MAP_KEY }}
         run: |
+          FROM="$((ZIP_YEAR + 1))-01-01"
           LAST="$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%F)"
-          echo "2026-01-01 to $LAST"
-          node tools/fetch-area.mjs --world --from 2026-01-01 --to "$LAST" --out raw/area-2026
-          du -sh raw/area-2026
+          if [[ "$LAST" < "$FROM" ]]; then
+            echo "Nothing after the $ZIP_YEAR zips yet ($FROM to $LAST): area API skipped"
+            echo "AREA=0" >> "$GITHUB_ENV"
+          else
+            echo "$FROM to $LAST"
+            node tools/fetch-area.mjs --world --from "$FROM" --to "$LAST" --out raw/area
+            du -sh raw/area
+            echo "AREA=1" >> "$GITHUB_ENV"
+          fi
       - name: Download the Natural Earth admin-1 file (global hotspot names)
         if: env.EXTENT == 'global'
         run: |
@@ -76,8 +87,10 @@ jobs:
           # A new version name each run: published versions are immutable and never rewritten.
           VERSION="$(date -u +%Y%m%d%H%M)"
           if [ "$EXTENT" = global ]; then
-            node pipeline/build.js --in raw/global --in raw/area-2026 --products raw/area-2026/products.json --out raw/build --admin1 raw/ne/admin1.geojson --data-version "$VERSION"
-            rm -rf raw/global raw/area-2026
+            AREA_ARGS=()
+            if [ "$AREA" = 1 ]; then AREA_ARGS=(--in raw/area --products raw/area/products.json); fi
+            node pipeline/build.js --in raw/global "${AREA_ARGS[@]}" --out raw/build --admin1 raw/ne/admin1.geojson --data-version "$VERSION"
+            rm -rf raw/global raw/area
           else
             node pipeline/build.js --in raw/country --out raw/build --domain pipeline/domain/brazil.geojson --admin1 pipeline/domain/brazil-admin1.geojson --data-version "$VERSION"
           fi
