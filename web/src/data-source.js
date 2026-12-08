@@ -207,7 +207,7 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
   };
 
   const manifest = () => {
-    manifestPromise ??= getJson(manifestUrl, undefined, (m) => invalid('manifest', manifestUrl, validateManifest(m))).then((m) => m).catch((err) => { manifestPromise = null; throw err; });
+    manifestPromise ??= getJson(manifestUrl, undefined, (m) => invalid('manifest', manifestUrl, validateManifest(m))).catch((err) => { manifestPromise = null; throw err; });
     return manifestPromise;
   };
 

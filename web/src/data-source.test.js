@@ -550,3 +550,18 @@ test('a 404 is not retried', async () => {
   await assert.rejects(src(fx).load(BOX), (e) => e.kind === 'http' && e.status === 404);
   assert.equal(fx.seen.length, 1);
 });
+
+test('a body that fails validation is refetched once, then used', async () => {
+  const fx = flaky(FIRST, [{ status: 200, text: '{"cell":[1]}' }, good]);
+  await src(fx).load(BOX);
+  assert.equal(fx.seen.length, 2);
+  assert.equal(fx.seen[1].init.cache, 'no-store');
+});
+
+test('a network error is not retried', async () => {
+  const base = fakeFetch();
+  let tries = 0;
+  const g = async (url, init) => (url.startsWith(FIRST) ? (tries++, Promise.reject(new TypeError('offline'))) : base(url, init));
+  await assert.rejects(src(g).load(BOX), (e) => e.kind === 'network');
+  assert.equal(tries, 1);
+});
