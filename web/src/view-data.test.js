@@ -244,3 +244,37 @@ test('NRT months are provisional anywhere in a global build: the label follows t
     assert.ok(r.caveats.some((x) => x.id === 'nrt-provisional') && r.caveats.some((x) => x.id === 'global-extent'), String(bbox));
   }
 });
+
+// persistent.json over the fixture months: one flagged cell in BOX (6 fire-cell-days), one far outside.
+const PERSIST = { schema: 1, dataVersion: 'fixture-1', unit: 'fire-cell-days', from: '2022-07', to: '2023-06', rule: 'test',
+  series: [null, null, null, null, null, null, 'viirs', 'viirs', 'viirs', 'noaa20', 'noaa20', 'noaa20'], cells: [[1755, 1355, 6], [100, 1600, 50]] };
+
+test('persistent sources (gate V10 rule P): flagged cells in the area, their share of the per-month series total', async () => {
+  const { validatePersistent } = await import('../../core/schema.js');
+  assert.deepEqual(validatePersistent(PERSIST), []);
+  const r = result({ persistent: PERSIST });
+  const sum = (id, from, to) => r.sensors[id].values.slice(from, to).reduce((a, v) => a + (v ?? 0), 0);
+  const at = (ym) => (Number(ym.slice(0, 4)) - Number(r.sensors.viirs.start.slice(0, 4))) * 12 + Number(ym.slice(5, 7)) - Number(r.sensors.viirs.start.slice(5, 7));
+  const total = sum('viirs', at('2023-01'), at('2023-04')) + sum('noaa20', at('2023-04'), at('2023-07'));
+  assert.ok(total >= 6, `fixture total ${total}`);
+  assert.deepEqual(r.persistentSources, { cells: 1, fcd: 6, total, share: 6 / total, warn: true });
+  assert.equal(result().persistentSources, null, 'no persistent.json, no line');
+  const empty = result({ persistent: { ...PERSIST, cells: [[100, 1600, 50]] } }).persistentSources;
+  assert.equal(empty.cells, 0);
+  assert.equal(empty.warn, false, 'no flagged cell in the area');
+});
+
+test('persistent sources: a mask counts its own cells, a bbox across the antimeridian both sides; no series, no share', async () => {
+  const { persistentSources } = await import('./view-data.js');
+  const sensors = { viirs: { start: '2022-07', values: Array(12).fill(10) }, noaa20: { start: '2022-07', values: Array(12).fill(5) } };
+  const mask = { res: 0.1, rows: { 1355: [[1755, 1755]] } };
+  assert.deepEqual(persistentSources(PERSIST, { bbox: BOX, mask, sensors }), { cells: 1, fcd: 6, total: 45, share: 6 / 45, warn: true });
+  const coarseMask = { res: 1, rows: { 1350: [[1750, 1759]] } };
+  assert.equal(persistentSources(PERSIST, { bbox: BOX, mask: coarseMask, sensors }).cells, 1, 'a coarse mask holds the fine cell');
+  const anti = { ...PERSIST, cells: [[0, 1505, 4], [3599, 1505, 6]] };
+  assert.equal(persistentSources(anti, { bbox: [179, 60, -179, 61], sensors }).fcd, 10);
+  const off = { viirs: { start: '2022-07', values: Array(12).fill(null) }, noaa20: { start: '2022-07', values: Array(12).fill(null) } };
+  assert.equal(persistentSources(PERSIST, { bbox: BOX, mask, sensors: off }).warn, false, 'no operating sensor: no share, no line');
+  const tiny = { viirs: { start: '2022-07', values: Array(12).fill(0) }, noaa20: { start: '2022-07', values: Array(12).fill(1) } };
+  assert.equal(persistentSources(PERSIST, { bbox: BOX, mask, sensors: tiny }).warn, false, 'flagged count above the total: no share rather than a wrong one');
+});

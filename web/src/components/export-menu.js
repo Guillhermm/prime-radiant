@@ -7,6 +7,8 @@ import { imageModel, renderSvg, synthNote, toPng } from './export-image.js';
 import { popover, restoreFocus } from './popover.js';
 import { nextItem } from './share-menu.js';
 import * as toast from './toast.js';
+import { FIRMS_ARCHIVE_LABEL, FIRMS_ARCHIVE_URL, hotspotCsv, hotspotLabel, hotspotTileIds, monthLabel, provenanceLines } from '../hotspots.js';
+import { formatCount } from '../format.js';
 
 const addMonths = (ym, n) => {
   const i = Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7)) - 1 + n;
@@ -62,6 +64,33 @@ export const withSyntheticNote = (text, synthetic) => (synthetic ? `${SYNTHETIC_
 
 export const savedMessage = (filename) => `${filename.endsWith('.png') ? 'Image' : 'CSV'} saved: ${filename}`;
 
+/** "prime-radiant-hotspots-<area>-2026-11.csv", the area's slug left out when empty. */
+export const hotspotFilename = (month, area = '') => {
+  const slug = areaSlug(area);
+  return `prime-radiant-hotspots${slug ? `-${slug}` : ''}-${month}.csv`;
+};
+
+export const hotspotSavedMessage = (filename, rows) => `CSV saved: ${filename}, ${formatCount(rows)} ${rows === 1 ? 'row' : 'rows'}`;
+export const noHotspotsMessage = (month) => `No hotspots in this area in ${monthLabel(month)}.`;
+
+/**
+ * The month's raw FIRMS rows inside the area as a CSV Blob. `what` is {info (manifest.hotspots),
+ * bbox, mask, meta (csvMeta of the result), areaLines ([key, value] region or shape lines),
+ * synthetic}; `fetchDocs(ids)` resolves to the validated tiles. The header is the other exports'
+ * provenance, its citation with the NRT products only when NRT rows are in the file.
+ * @returns {Promise<{rows: number, filename?: string, mime?: string, blob?: Blob}>} no file with 0 rows
+ */
+export const hotspotExport = async (what, { fetchDocs, yieldFn } = {}) => {
+  const { info, bbox, mask = null, meta, areaLines = [], synthetic = false } = what;
+  const docs = await fetchDocs(hotspotTileIds(info, { bbox, mask }));
+  const base = String(meta.citation ?? '').replace(NRT_CITATION, '').trim();
+  const header = (nrt) => provenanceLines(toCsv('calendar', [], { ...meta, citation: nrt ? `${base} ${NRT_CITATION}`.trim() : base }).split('\r\n'));
+  const { parts, rows } = await hotspotCsv(docs, { bbox, mask }, { header, month: info.month, ...(yieldFn ? { yieldFn } : {}) });
+  if (!rows) return { rows };
+  const head = withSyntheticNote(areaLines.length ? withRegionLines(parts[0], areaLines) : parts[0], synthetic);
+  return { rows, filename: hotspotFilename(info.month, meta.aoi), mime: MIME, blob: new Blob([head, ...parts.slice(1)], { type: MIME }) };
+};
+
 export const EXPORT_ITEMS = [
   { id: 'csv', label: 'CSV', icon: 'table' },
   { id: 'png', label: 'Image (PNG)', icon: 'image' },
@@ -98,8 +127,10 @@ const browserDownload = ({ filename, mime, text, blob }) => {
 let seq = 0;
 
 /**
- * mount(container, deps). An Export button with a menu: CSV of what is on screen, or a PNG of the
- * calendar. The menu follows the share menu's keys (arrows, Home, End; Escape and Tab close and
+ * mount(container, deps). An Export button with a menu: CSV of what is on screen, a PNG of the
+ * calendar and, when the build has them, the month's raw hotspot rows of the area with a link to
+ * the FIRMS archive (`hotspotInfo()` is manifest.hotspots or null, `getHotspots()` the input of
+ * hotspotExport, `fetchHotspots(ids)` its tiles). The menu follows the share menu's keys (arrows, Home, End; Escape and Tab close and
  * focus returns to the button). deps: `getFile()` returns {filename, mime, text} or null before an
  * area loads, `getImage()` the input of imageExport or null, `isSynthetic()`; optional
  * `download(file)`, `notify(message, {kind})` and `rasterize` for tests. Results go to a toast.
@@ -114,8 +145,20 @@ export const mount = (container, deps) => {
     type: 'button', class: 'btn btn-primary export-button', popovertarget: id, 'aria-haspopup': 'menu', 'aria-controls': id, 'aria-label': 'Export',
   }, icon('download'), h('span', { class: 'btn-label', text: 'Export' }), icon('chevron'));
   const why = h('span', { id: 'export-why', class: 'sr-only' });
+  const hotspotItem = h('button', { type: 'button', role: 'menuitem', tabindex: '-1', class: 'export-item', 'data-id': 'hotspots', hidden: true }, icon('crosshair'), h('span', { class: 'export-item-label' }));
+  const archiveLink = h('a', {
+    role: 'menuitem', tabindex: '-1', class: 'export-item export-link', href: FIRMS_ARCHIVE_URL, target: '_blank', rel: 'noopener noreferrer', hidden: true,
+  }, icon('external'), h('span', { class: 'export-item-label', text: FIRMS_ARCHIVE_LABEL }), h('span', { class: 'sr-only', text: ' (opens in a new tab)' }));
+  const rule = h('div', { role: 'separator', class: 'export-sep', hidden: true });
   const menu = h('div', { id, class: 'export-menu', popover: 'auto', role: 'menu', 'aria-label': 'Export' },
-    EXPORT_ITEMS.map((it) => h('button', { type: 'button', role: 'menuitem', tabindex: '-1', class: 'export-item', 'data-id': it.id }, icon(it.icon), it.label)));
+    EXPORT_ITEMS.map((it) => h('button', { type: 'button', role: 'menuitem', tabindex: '-1', class: 'export-item', 'data-id': it.id }, icon(it.icon), it.label)),
+    rule, hotspotItem, archiveLink);
+  // The hotspot rows are a build option: the item, its link and the rule show only when the manifest has them.
+  const paintHotspots = () => {
+    const label = hotspotLabel(deps.hotspotInfo?.() ?? null);
+    hotspotItem.lastChild.textContent = label ?? '';
+    for (const el of [rule, hotspotItem, archiveLink]) el.hidden = !label;
+  };
   container.replaceChildren(button, why, menu);
   const disabled = () => button.getAttribute('aria-disabled') === 'true';
   // Registered before the popover's own listeners: a canceled click also cancels popovertarget.
@@ -126,9 +169,10 @@ export const mount = (container, deps) => {
   });
   const ctl = popover(menu, [button], {
     onOpen: () => {
+      paintHotspots();
       const r = button.getBoundingClientRect();
       menu.style.setProperty('--pop-top', `${Math.round(r.bottom + 6)}px`);
-      menu.style.setProperty('--pop-start', `${Math.round(r.right - 208)}px`);
+      menu.style.setProperty('--pop-end', `${Math.round(document.documentElement.clientWidth - r.right)}px`);
       requestAnimationFrame(() => menu.querySelector('[role=menuitem]')?.focus());
     },
     onClose: (btn) => restoreFocus(menu, btn),
@@ -147,9 +191,27 @@ export const mount = (container, deps) => {
       button.removeAttribute('title');
     }
   };
+  let busy = false;
+  const runHotspots = async () => {
+    const what = deps.getHotspots?.();
+    if (!what) return notify('Nothing to export yet. Choose an area first.', { kind: 'error' });
+    busy = true;
+    hotspotItem.setAttribute('aria-disabled', 'true');
+    try {
+      notify(`Preparing the hotspot rows for ${monthLabel(what.info.month)}…`, { kind: 'info', ms: 60000 });
+      const file = await hotspotExport({ ...what, synthetic: deps.isSynthetic?.() ?? false }, { fetchDocs: deps.fetchHotspots });
+      if (!file.rows) return notify(noHotspotsMessage(what.info.month));
+      download(file);
+      return notify(hotspotSavedMessage(file.filename, file.rows));
+    } finally {
+      busy = false;
+      hotspotItem.removeAttribute('aria-disabled');
+    }
+  };
   const run = async (kind) => {
     ctl.hide();
     try {
+      if (kind === 'hotspots') return busy ? undefined : await runHotspots();
       if (kind === 'csv') {
         const file = deps.getFile();
         if (!file) return notify('Nothing to export yet. Choose an area first.', { kind: 'error' });
@@ -167,10 +229,11 @@ export const mount = (container, deps) => {
   };
   menu.addEventListener('click', (e) => {
     const b = e.target.closest('[role=menuitem]');
-    if (b) run(b.dataset.id);
+    if (b?.tagName === 'A') ctl.hide();
+    else if (b) run(b.dataset.id);
   });
   menu.addEventListener('keydown', (e) => {
-    const list = [...menu.querySelectorAll('[role=menuitem]')];
+    const list = [...menu.querySelectorAll('[role=menuitem]:not([hidden])')];
     if (e.key === 'Tab') { ctl.hide(); return; }
     const n = nextItem(e.key, list.indexOf(document.activeElement), list.length);
     if (n === null) return;

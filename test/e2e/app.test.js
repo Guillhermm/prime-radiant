@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, readdir, mkdtemp, rm } from 'node:fs/promises';
+import { readFile, readdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -2310,5 +2310,122 @@ test('Outlook (gate V9 rule S): a square in a tile that failed the skill gate re
     }
   } finally {
     for (const k of added.keys()) synthFiles.delete(k);
+  }
+});
+
+const SHOTS = process.env.SHOT_DIR;
+const shot = async (page, name) => { if (SHOTS) await writeFile(join(SHOTS, name), await page.screenshot()); };
+
+test('persistence warning (gate V10 rule P): its own caveat line when persistent.json flags a cell in the area, nothing without the file', { skip }, async () => {
+  const bbox = [-58.2, -20.1, -55, -15.3];
+  const hash = `#${bboxHash(bbox)}&view=calendar`;
+  const line = `(() => { const e = document.querySelector('.caveat-persistent'); return e && !e.hidden ? e.textContent : null; })()`;
+  let page = await open(1280, hash, synthBase);
+  try {
+    await page.until(CALENDAR_READY, 'calendar without persistent.json');
+    assert.equal(await page.evaluate(line), null);
+    assert.deepEqual(page.problems, [], 'no request for a file the manifest does not list');
+  } finally { await page.close(); }
+
+  const m = synthFiles.get('/data/manifest.json');
+  const x = Math.floor((-56.55 + 180) / 0.1);
+  const y = Math.floor((-17.55 + 90) / 0.1);
+  synthFiles.set('/data/manifest.json', { ...m, persistent: { file: 'persistent.json', from: '2019-01', to: '2019-12', rule: 'test' } });
+  synthFiles.set('/data/persistent.json', { schema: 1, dataVersion: m.dataVersion, unit: 'fire-cell-days', from: '2019-01', to: '2019-12', rule: 'test',
+    series: Array(12).fill('viirs'), cells: [[x, y, 1], [x + 1, y, 1], [0, 0, 5]] });
+  try {
+    for (const width of [1280, 390]) {
+      for (const scheme of ['light', 'dark']) {
+        // Tall enough to hold the caveat lines without scrolling: scrolled captures come back blank.
+        page = await browser.newPage({ width, height: 1400, downloadDir });
+        try {
+          await page.emulateMedia([{ name: 'prefers-color-scheme', value: scheme }]);
+          await page.goto(`${synthBase}/${hash}`);
+          await page.until(`${line} !== null`, `the persistence line at ${width}`);
+          assert.match(await page.evaluate(line), /^2 grid cells here showed heat on at least a quarter of days in 10 of the last 12 months, in every season\. That fits an industrial source \(gas flare, mine, plant\) or a long-smoldering peat fire, not a passing vegetation fire\. They hold (less than 1|\d+)% of this area's detections over the last 12 months, so recent highs here, especially outside the fire season, may come from them\.$/);
+          assert.equal(await page.evaluate(`(() => { const [a, b] = [document.querySelector('.caveat .caveat-line'), document.querySelector('.caveat-persistent')]; return b.getBoundingClientRect().top >= a.getBoundingClientRect().bottom; })()`), true, 'under the caveat line');
+          assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true);
+          assert.deepEqual(page.problems, []);
+          await settle(page);
+          await shot(page, `persistent-${width}-${scheme}.png`);
+        } finally { await page.close(); }
+      }
+    }
+  } finally {
+    synthFiles.set('/data/manifest.json', m);
+    synthFiles.delete('/data/persistent.json');
+  }
+});
+
+test('hotspot export: the month\'s raw FIRMS rows of the area as CSV, a link to the FIRMS archive, hidden without hotspot rows', { skip }, async () => {
+  const bbox = [-58.2, -20.1, -55, -15.3];
+  const hash = `#${bboxHash(bbox)}&view=calendar`;
+  const item = `document.querySelector('.export-menu [data-id="hotspots"]')`;
+  let page = await open(1280, hash, synthBase);
+  try {
+    await page.until(CALENDAR_READY, 'calendar');
+    await settle(page);
+    await page.click('.export-button');
+    await page.until(`document.querySelector('.export-menu').matches(':popover-open')`, 'menu open');
+    assert.equal(await page.evaluate(`${item}.hidden && document.querySelector('.export-link').hidden`), true, 'no hotspots in the manifest: no item, no link');
+    assert.deepEqual(page.problems, []);
+  } finally { await page.close(); }
+
+  const fields = ['latitude', 'longitude', 'acq_date', 'acq_time', 'sensor', 'satellite', 'confidence', 'frp', 'daynight', 'type', 'product'];
+  const m = synthFiles.get('/data/manifest.json');
+  // 100,000 rows in the area's tile, a quarter of them inside the box, plus one NRT row inside.
+  const rows = Array.from({ length: 100000 }, (_, i) => [i % 4 ? -10.5 : -17.55, i % 4 ? -51.5 : -56.55, '2019-12-03', '0412', 'viirs', 'SNPP', 'n', 2.5, 'N', i % 8 ? null : 2, 'SP']);
+  rows.push([-17.45, -56.45, '2019-12-30', '1700', 'noaa20', 'NOAA20', 'h', 9, 'D', null, 'NRT']);
+  synthFiles.set('/data/manifest.json', { ...m, hotspots: { month: '2019-12', tiles: ['x12y7'], fields, count: rows.length } });
+  synthFiles.set('/data/hotspots/x12y7.json', { schema: 1, month: '2019-12', fields, rows });
+  try {
+    for (const width of [1280, 390]) {
+      for (const scheme of ['light', 'dark']) {
+        page = await open(width, hash, synthBase);
+        try {
+          await page.emulateMedia([{ name: 'prefers-color-scheme', value: scheme }]);
+          await page.until(CALENDAR_READY, `calendar at ${width}`);
+          await settle(page);
+          await page.click('.export-button');
+          await page.until(`document.querySelector('.export-menu').matches(':popover-open') && !${item}.hidden`, 'menu with the hotspot item');
+          await settle(page);
+          await shot(page, `export-menu-${width}-${scheme}.png`);
+          assert.equal(await page.evaluate(`${item}.textContent`), 'Hotspots, December 2019 (CSV)');
+          assert.deepEqual(await page.evaluate(`(() => { const a = document.querySelector('.export-link'); return [a.textContent, a.href, a.target, a.rel, a.getAttribute('role')]; })()`),
+            ['Full hotspot archive at NASA FIRMS (opens in a new tab)', 'https://firms.modaps.eosdis.nasa.gov/download/', '_blank', 'noopener noreferrer', 'menuitem']);
+          assert.equal(await page.evaluate(`(() => { const r = document.querySelector('.export-menu').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })()`), true, `menu inside the viewport at ${width}`);
+          await page.press('End');
+          assert.equal(await page.evaluate(`document.activeElement?.classList.contains('export-link')`), true, 'End reaches the link');
+          await page.press('ArrowUp');
+          assert.equal(await page.evaluate(`document.activeElement?.dataset.id`), 'hotspots');
+          if (width !== 1280 || scheme !== 'light') { await page.press('Escape'); continue; }
+          const before = new Set(await readdir(downloadDir));
+          // Frame gaps while the rows are filtered and written: the page must keep painting.
+          await page.evaluate(`window.__gaps = []; (() => { let t = performance.now(); const tick = (n) => { window.__gaps.push(n - t); t = n; if (window.__gaps.length < 2000) requestAnimationFrame(tick); }; requestAnimationFrame(tick); })()`);
+          await page.press('Enter');
+          let file;
+          for (let i = 0; i < 100 && !file; i++) { file = (await readdir(downloadDir)).find((f) => f.endsWith('.csv') && !before.has(f)); if (!file) await wait(100); }
+          assert.ok(file, 'a CSV is saved');
+          assert.match(file, /^prime-radiant-hotspots-.*-2019-12\.csv$/);
+          const lines = (await readFile(join(downloadDir, file), 'utf8')).split('\r\n');
+          const head = lines.indexOf(fields.join(','));
+          assert.equal(lines.length - head - 2, 25001, 'the rows inside the box, header and final CRLF aside');
+          assert.equal(lines[0].startsWith('# '), true, 'synthetic note first');
+          assert.match(lines.find((l) => l.startsWith('# rows:')), /raw FIRMS hotspot rows for December 2019; one per detection; 25001 rows/);
+          assert.ok(lines.some((l) => l.startsWith('# static sources: the static-source mask is not applied')));
+          assert.ok(lines.some((l) => l.startsWith('# provisional:')));
+          assert.match(lines.find((l) => l.startsWith('# citation:')), /VJ114IMGT/, 'an NRT row brings the NRT products into the citation');
+          assert.ok(lines.includes('-17.45,-56.45,2019-12-30,1700,noaa20,NOAA20,h,9,D,,NRT'));
+          await page.until(`document.querySelector('.toast-msg')?.textContent.endsWith('25,001 rows')`, 'the toast gives the row count');
+          const worst = await page.evaluate(`Math.max(...window.__gaps.slice(1))`);
+          assert.ok(worst < 400, `longest frame gap ${Math.round(worst)} ms`);
+          console.log(`# hotspot export, 100,001 rows: longest frame gap ${Math.round(worst)} ms`);
+          assert.deepEqual(page.problems, []);
+        } finally { await page.close(); }
+      }
+    }
+  } finally {
+    synthFiles.set('/data/manifest.json', m);
+    synthFiles.delete('/data/hotspots/x12y7.json');
   }
 });

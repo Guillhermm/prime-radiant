@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createDataSource, tilesNeeded, tileUrl, domainUrl, maskedUrl, overviewUrl, placesUrl, globalUrl, regionUrl, dataSourceConfig, DataSourceError } from './data-source.js';
+import { createDataSource, tilesNeeded, tileUrl, domainUrl, maskedUrl, persistentUrl, hotspotUrl, overviewUrl, placesUrl, globalUrl, regionUrl, dataSourceConfig, DataSourceError } from './data-source.js';
 import { buildGlobalLevel } from '../../pipeline/levels.js';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
@@ -319,4 +319,48 @@ test('masked.json (gate V9 rule W): never asked for without a manifest entry; fe
   assert.equal((await src(withMasked(404)).load(BOX)).staticRemoved, null);
   assert.equal((await src(withMasked({ ...MASKED, sensor: 'modis' })).load(BOX)).staticRemoved, null, 'invalid file');
   assert.equal((await src(withMasked({ ...MASKED, to: '2024-12' })).load(BOX)).staticRemoved, null, 'window differs from the manifest');
+});
+
+const PERSIST = { schema: 1, dataVersion: 'fixture-1', unit: 'fire-cell-days', from: '2022-07', to: '2023-06', rule: 'r',
+  series: Array(12).fill('viirs'), cells: [[1755, 1355, 6]] };
+const HS_FIELDS = ['latitude', 'longitude', 'acq_date', 'acq_time', 'sensor', 'satellite', 'confidence', 'frp', 'daynight', 'type', 'product'];
+const HS = { month: '2026-11', tiles: ['x17y13', 'x0y15'], fields: HS_FIELDS, count: 1 };
+const withExtra = (extra, files) => {
+  const f = fakeFetch();
+  const g = async (url, init) => {
+    if (url.endsWith('manifest.json')) return { ok: true, json: async () => ({ ...manifest, ...extra }) };
+    const key = Object.keys(files).find((k) => url.endsWith(k));
+    if (key) { f.calls.push(url); const body = files[key]; return body === 404 ? { ok: false, status: 404 } : { ok: true, json: async () => body }; }
+    return f(url, init);
+  };
+  g.calls = f.calls;
+  return g;
+};
+
+test('persistent.json (gate V10 rule P): only with a manifest entry, fetched once, anything wrong is null', async () => {
+  const plain = fakeFetch();
+  assert.equal((await src(plain).load(BOX)).persistent, null);
+  assert.ok(!plain.calls.some((u) => u.includes('persistent')));
+  assert.equal(persistentUrl(manifest), null);
+  const entry = { persistent: { file: 'persistent.json', from: '2022-07', to: '2023-06', rule: 'r' } };
+  const ok = withExtra(entry, { 'persistent.json': PERSIST });
+  const ds = src(ok);
+  assert.deepEqual((await ds.load(BOX)).persistent, PERSIST);
+  assert.deepEqual((await ds.loadShape({ res: 0.1, bbox: [-5, 45, -4, 46], cells: 1, rows: { 1355: [[1755, 1755]] } })).persistent, PERSIST);
+  assert.deepEqual(ok.calls.filter((u) => u.endsWith('persistent.json')), ['../fixtures/persistent.json']);
+  assert.equal((await src(withExtra(entry, { 'persistent.json': 404 })).load(BOX)).persistent, null);
+  assert.equal((await src(withExtra(entry, { 'persistent.json': { ...PERSIST, unit: 'x' } })).load(BOX)).persistent, null, 'invalid');
+  assert.equal((await src(withExtra(entry, { 'persistent.json': { ...PERSIST, from: '2022-08', to: '2023-07' } })).load(BOX)).persistent, null, 'other window');
+});
+
+test('hotspots: the listed tiles asked for, validated against the manifest; a bad tile or no block rejects', async () => {
+  assert.equal(hotspotUrl(manifest, 'x17y13', '../'), '../fixtures/hotspots/x17y13.json');
+  assert.throws(() => hotspotUrl(manifest, '../x'));
+  const tile = { schema: 1, month: '2026-11', fields: HS_FIELDS, rows: [[45, -5, '2026-11-03', '0412', 'VIIRS', 'N', 'n', 3.1, 'N', null, 'SP']] };
+  const f = withExtra({ hotspots: HS }, { 'hotspots/x17y13.json': tile, 'hotspots/x18y13.json': tile });
+  assert.deepEqual(await src(f).hotspots(['x17y13', 'x18y13']), [tile], 'x18y13 is not listed: not asked for');
+  assert.deepEqual(f.calls.filter((u) => u.includes('hotspots/')), ['../fixtures/hotspots/x17y13.json']);
+  await assert.rejects(src(withExtra({ hotspots: HS }, { 'hotspots/x17y13.json': { ...tile, month: '2026-10' } })).hotspots(['x17y13']), (e) => e instanceof DataSourceError && e.kind === 'invalid');
+  await assert.rejects(src(withExtra({ hotspots: HS }, { 'hotspots/x17y13.json': 404 })).hotspots(['x17y13']), (e) => e.kind === 'http');
+  await assert.rejects(src(fakeFetch()).hotspots(['x17y13']), (e) => e.kind === 'invalid');
 });
