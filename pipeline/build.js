@@ -27,6 +27,7 @@ import { regionOf, writeOverview } from './overview.js';
 import { createPlaces } from './places.js';
 import { writePlaces } from './gazetteer.js';
 import { writeGlobalLevel } from './levels.js';
+import { createMaskedTally, MASKED_WINDOW } from './masked.js';
 import { createMaskBuilder, maskKey, serializeMask, STATIC_MASK } from './static-mask.js';
 
 const EXT = /\.(csv|csv\.gz|zip|dbf)$/i;
@@ -95,6 +96,7 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
   let staticMasked = 0;
 
   const into = createBinResult();
+  const maskedTally = createMaskedTally(into.dedupe);
   const store = createStore();
   const coverage = createCoverage();
   const reader = { read: 0, accepted: 0, rejected: {} };
@@ -109,7 +111,7 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
           if (rec.hasType && rec.utcDay.slice(0, 7) >= month0) coverage.add(rec);
           if (bbox && !inBbox(bbox, rec.lon, rec.lat)) { clipped++; continue; }
           if (clipper && !(inBbox(domainBox, rec.lon, rec.lat) && clipper.contains(rec.lon, rec.lat))) { clippedByDomain++; continue; }
-          if (mask && rec.hasType && mask.has(maskKey(rec.lat, rec.lon))) { staticMasked++; continue; }
+          if (mask && rec.hasType && mask.has(maskKey(rec.lat, rec.lon))) { staticMasked++; maskedTally.add(rec); continue; }
           yield rec;
         }
       };
@@ -119,6 +121,7 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
       for (const [k, v] of Object.entries(rs.rejected)) reader.rejected[k] = (reader.rejected[k] ?? 0) + v;
     }
     if (y !== null) {
+      maskedTally.closeYear(y);
       into.dedupe.dropYear(y);
       compactInto(store, into.counts);
     }
@@ -143,12 +146,16 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
     month0, days: coverage.days(), acquisition: coverage.acquisition(), tiles: tileIds, generatedAt, baseUrl, domain: domainInfo,
     nrtMonths: productsFile ? nrtMonthsOf(JSON.parse(fs.readFileSync(productsFile, 'utf8'))) : undefined,
     dataVersion: dataVersion ?? generatedAt.slice(0, 10).replaceAll('-', ''),
+    masked: mask ? { file: 'masked.json', sensor: 'viirs', from: MASKED_WINDOW.from, to: MASKED_WINDOW.to } : undefined,
   });
   const written = writeTileSet(tileIds, countsFor, coverageIndexes(manifest), outDir);
   fs.mkdirSync(outDir, { recursive: true });
   if (clipper) fs.writeFileSync(path.join(outDir, 'domain.json'), `${JSON.stringify(clipper.domain)}\n`);
   // The live job applies the same mask to near-real-time records, which carry no type.
-  if (mask) fs.writeFileSync(path.join(outDir, 'static-mask.json'), serializeMask(mask));
+  if (mask) {
+    fs.writeFileSync(path.join(outDir, 'static-mask.json'), serializeMask(mask));
+    fs.writeFileSync(path.join(outDir, 'masked.json'), `${JSON.stringify(maskedTally.result(manifest.dataVersion))}\n`);
+  }
   fs.writeFileSync(path.join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   const admin1 = admin1File ? JSON.parse(fs.readFileSync(admin1File, 'utf8')) : null;
   const places = admin1 ? createPlaces(admin1) : null;
@@ -164,7 +171,7 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
     manifest,
     stats: {
       detections_in: reader.read, accepted: reader.accepted, rejected: reader.rejected, clipped_by_bbox: clipped, clipped_by_domain: clippedByDomain,
-      static_masked: staticMasked, static_mask: maskStats && { ...STATIC_MASK, ...maskStats },
+      static_masked: staticMasked, masked_cell_days: maskedTally.total(), static_mask: maskStats && { ...STATIC_MASK, ...maskStats },
       skipped: into.stats.skipped, bin_rejected: into.stats.rejected, duplicates: into.stats.duplicates,
       fire_cell_days: fcd, tiles: written.stats,
       place_names: placeNames.entries.length,

@@ -1,11 +1,15 @@
 name: outlook
 # Monthly fire outlook (docs/deploy.md, "Monthly outlook"): rebuilds it from the published archive
 # and live data and publishes it under outlook/ in R2 only when the manifest's mode is "forecast".
+# It also runs after every successful publish-data run (workflow_run), so a new archive build gets its outlook.
 # A hindcast, or any failed step, leaves what is published as it was.
 on:
   schedule:
     - cron: '15 4 3 * *'
   workflow_dispatch:
+  workflow_run:
+    workflows: [publish-data]
+    types: [completed]
 permissions:
   contents: read
 concurrency:
@@ -13,6 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   outlook:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

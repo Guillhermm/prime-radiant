@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BANNED } from '../outlook-copy.js';
-import { areaSquares, areaSummary, binOf, cardModel, chanceBin, outcomeOf, outlookMap, outlookTable, pctOf, squareLine } from './outlook-view.js';
+import { areaSquares, areaSummary, binOf, cardModel, chanceBin, noSkillKeyOf, outlookMap, outcomeOf, outlookTable, pctOf, squareLine } from './outlook-view.js';
 
 const sq = (w, s, p, extra = {}) => ({ key: `${w},${s}`, w, s, p, noSkill: false, median: 10, ...extra });
 const month = (target, checked, list) => ({
@@ -97,9 +97,9 @@ test('January card: the hindcast row only, not checked, no score', () => {
   assert.deepEqual(c.scored.map(([k]) => k), ['Track record'], 'no month score without an outcome');
 });
 
-test('outside Brazil, an empty area and a square missing that month say so, with no numbers', () => {
+test('outside the outlook squares, an empty area and a square missing that month say so, with no numbers', () => {
   const out = cardModel(dec, model, { area: { bbox: [10, 40, 12, 42], name: 'Rome' } });
-  assert.equal(out.message, 'The outlook covers Brazil only.');
+  assert.equal(out.message, 'The outlook has no squares in this area.');
   assert.deepEqual(out.rows, []);
   assert.equal(cardModel(dec, model, { area: { bbox: [-55, -15, -54, -14] } }).message, 'No outlook squares fall in this area.');
   assert.equal(cardModel(jan, model, { area: { bbox: [-60, -20, -59, -19] } }).message, 'No hindcast for this square in January 2026.');
@@ -173,4 +173,46 @@ test('a later live month keeps its caveats: December gets the season caveat, Jan
   assert.match(card(live('2027-01', '2026-12-31')).caveat, /^January is the rainy season/);
   assert.equal(card(live('2027-03', '2027-02-28')).caveat, 'Low confidence.');
   assert.equal(card(live('2027-05', '2027-04-30')).caveat, null);
+});
+
+test('gate V9 rule S: a square whose tile failed the skill gate reads No outlook with the test years, distinct from low activity', () => {
+  const hidden = (m, extra = {}) => month(m.target, m.checked, [...m.squares.values()].map((q) => (q.noSkill ? { ...q, tileHidden: true, ...extra } : q)));
+  const janH = { ...hidden(jan), testYears: ['2022', '2025'] };
+  const c = cardModel(janH, model, { area: { bbox: [-47, -11, -46, -10], name: null } });
+  assert.deepEqual([c.rows[0].value, c.verdict, c.bar], ['No outlook', 'No outlook here: it did not beat persistence in 2022-2025.', null]);
+  assert.equal(cardModel(jan, model, { area: { bbox: [-47, -11, -46, -10], name: null } }).verdict, 'Little or no fire this month here; the model has no skill.');
+  assert.equal(cardModel({ ...hidden(jan), testYears: null }, model, { area: { bbox: [-47, -11, -46, -10], name: null } }).verdict, 'No outlook here: it did not beat persistence.');
+
+  const decH = { ...hidden(dec), testYears: ['2022', '2025'] };
+  const d = cardModel(decH, model, { area: { bbox: [-60, -20, -59, -19], name: null } });
+  assert.equal(d.verdict, 'No outlook here: it did not beat persistence in 2022-2025. 2 fire-cell-days happened; usual is 1.');
+  const q = model.byKey.get('-60,-20');
+  assert.match(squareLine(decH, 'hindcast', q), /no outlook here/);
+  assert.match(squareLine(dec, 'hindcast', q), /no skill here/);
+  const row = outlookTable(decH).rows.find((r) => r.cells[0] === 'No outlook');
+  assert.equal(row.cells.at(-1), 'no outlook here');
+});
+
+test('global outlook (gate V9 C3): the limits line wherever a chance shows, one hatch key naming both reasons, Brazil season caveats only in Brazil', () => {
+  const LIMITS = 'Predicts season timing, not extreme years; lightning and weather are not modeled.';
+  const c = cardModel(jan, model, { area: { bbox: [-48, -10, -47, -9], name: null } });
+  assert.equal(c.limits, LIMITS);
+  assert.equal(cardModel(jan, model, { area: { bbox: [-47, -11, -46, -10], name: null } }).limits, null, 'no chance, no line');
+  assert.equal(noSkillKeyOf(jan), 'no skill here');
+  const hidden = month(jan.target, false, [...jan.squares.values()].map((q) => (q.noSkill ? { ...q, tileHidden: true } : q)));
+  assert.equal(noSkillKeyOf(hidden), 'no skill here: little activity, or did not beat persistence');
+
+  const decBr = cardModel(dec, model, { area: { bbox: [-48, -10, -47, -9], name: null } });
+  assert.match(decBr.caveat, /central Brazil/);
+  const africa = month('2025-12', true, [sq(23, -8, 0.7, { observed: true, value: 20, median: 10 })]);
+  const a = cardModel(africa, outlookMap([africa]), { area: { bbox: [23, -8, 24, -7], name: null } });
+  assert.equal(a.caveat, null, 'a square in Africa gets no Brazil season caveat');
+  assert.equal(a.limits, LIMITS);
+});
+
+test('a square in a tile that passed reads "beat persistence" with the test years, and no tile score', () => {
+  const passed = { ...month(jan.target, false, [...jan.squares.values()].map((q) => ({ ...q, tilePassed: true }))), testYears: ['2022', '2025'] };
+  const c = cardModel(passed, model, { area: { bbox: [-48, -10, -47, -9], name: null } });
+  assert.equal(c.limits, 'This 10° area beat persistence in 2022-2025. Predicts season timing, not extreme years; lightning and weather are not modeled.');
+  assert.ok(!strings(c).some((t) => /accura|BSS/i.test(t)));
 });

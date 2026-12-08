@@ -1832,10 +1832,10 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
     assert.equal(await page.evaluate(`document.querySelector('.view-hindcast').textContent.split('Not checked yet').length - 1`), 1, 'said once, in the map slot');
     assert.equal(await page.evaluate(`[...document.querySelectorAll('[role=tab]')].map((t) => t.dataset.view).join()`), 'home,calendar,sensors,anomalies,hindcast,live');
     assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.ol-legend-note')].map((p) => p.textContent).slice(-1)`), ["Usual is the median of this square's earlier Novembers, 2012-2025."]);
-    assert.equal(await page.evaluate(`document.querySelector('.ol-map-sub').textContent`), 'Brazil only · 1° squares · data through 31 Oct 2026');
+    assert.equal(await page.evaluate(`document.querySelector('.ol-map-sub').textContent`), '1° squares · data through 31 Oct 2026');
     assert.equal(await page.evaluate(`document.querySelector('.ol-scored').open`), false, 'About this outlook folded, desktop too');
     assert.match(await page.evaluate(`document.querySelector('.ol-scored').textContent`), /^About this outlook.*Uses hotspots to31 Oct 2026Built17 Nov 2026/);
-    assert.equal(await page.evaluate(`document.querySelector('.context-title .eyebrow').textContent`), 'Outlook · real FIRMS data, Brazil', 'real data, no synthetic suffix');
+    assert.equal(await page.evaluate(`document.querySelector('.context-title .eyebrow').textContent`), 'Outlook · real FIRMS data', 'real data, no synthetic suffix');
     const liveText = await page.evaluate(`document.querySelector('.view-hindcast').textContent.toLowerCase()`);
     for (const w of JSON.parse(BANNED_JS)) assert.ok(!liveText.includes(w), `"${w}" on the live month`);
 
@@ -1850,7 +1850,7 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
 
     await page.click('.ol-layer [data-id="happened"]');
     await page.until(`document.querySelector('.ol-map-title').textContent.startsWith('What happened')`, 'What happened layer');
-    assert.equal(await page.evaluate(`document.querySelector('.ol-map-sub').textContent`), 'Brazil only · 1° squares · outcome, December 2025');
+    assert.equal(await page.evaluate(`document.querySelector('.ol-map-sub').textContent`), '1° squares · outcome, December 2025');
     assert.equal(await page.evaluate(`document.querySelectorAll('.ol-plate .hm-bol-a1, .ol-plate .hm-bol-b1, .ol-plate .hm-bol-0').length`), 0, 'two outcome fills only');
     assert.equal(await page.evaluate(`document.querySelector('.ol-legend').parentElement.textContent.includes('null')`), false, 'no stray null under the legend');
     assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.ol-legend-note')].map((p) => p.textContent)`), ["Usual is the median of this square's earlier Decembers, 2012-2024."]);
@@ -2234,5 +2234,65 @@ test('top bar: no sideways scroll and every tab and action on screen from 320 to
       assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, `no horizontal scroll at ${width}`);
       assert.deepEqual(await page.evaluate(offscreen), [], `top bar controls inside the viewport at ${width}`);
     } finally { await page.close(); }
+  }
+});
+
+test('static-source warning (gate V9 rule W): a second caveat line when masked.json says so, nothing without the file', { skip }, async () => {
+  const bbox = [-58.2, -20.1, -55, -15.3];
+  const hash = `#${bboxHash(bbox)}&view=calendar`;
+  const staticLine = `(() => { const e = document.querySelector('.caveat-static'); return e && !e.hidden ? e.textContent : null; })()`;
+  let page = await open(1280, hash, synthBase);
+  try {
+    await page.until(CALENDAR_READY, 'calendar without masked.json');
+    assert.equal(await page.evaluate(staticLine), null);
+    assert.deepEqual(page.problems, [], 'no request for a file the manifest does not list');
+  } finally { await page.close(); }
+
+  const m = synthFiles.get('/data/manifest.json');
+  // One fine cell inside the area, far more than the area kept: the share is near 100%.
+  const x = Math.floor((-56.55 + 180) / 0.1);
+  const y = Math.floor((-17.55 + 90) / 0.1);
+  const masked = { schema: 1, dataVersion: m.dataVersion, sensor: 'viirs', unit: 'fire-cell-days', from: '2012-01', to: '2019-12',
+    fine: { res: 0.1, cells: [[x, y, 1e7]] }, coarse: { res: 1, cells: [[Math.floor(x / 10), Math.floor(y / 10), 1e7]] } };
+  synthFiles.set('/data/manifest.json', { ...m, masked: { file: 'masked.json', sensor: 'viirs', from: '2012-01', to: '2019-12' } });
+  synthFiles.set('/data/masked.json', masked);
+  try {
+    for (const width of [1280, 390]) {
+      page = await open(width, hash, synthBase);
+      try {
+        await page.until(`${staticLine} !== null`, `the static-source line at ${width}`);
+        assert.match(await page.evaluate(staticLine), /^Persistent industrial heat sources are common here \(\d+% of past detections were removed\)\. Near-real-time months may count new sources as fire\.$/);
+        assert.equal(await page.evaluate(`(() => { const [a, b] = document.querySelectorAll('.caveat .caveat-line'); return b.getBoundingClientRect().top >= a.getBoundingClientRect().bottom; })()`), true, 'under the caveat line');
+        assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true);
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    }
+  } finally {
+    synthFiles.set('/data/manifest.json', m);
+    synthFiles.delete('/data/masked.json');
+  }
+});
+
+test('Outlook (gate V9 rule S): a square in a tile that failed the skill gate reads No outlook with the report\'s test years', { skip }, async () => {
+  const added = outlookFiles();
+  const live = added.get('/data/outlook/manifest.json');
+  added.set('/data/outlook/manifest.json', { ...live, tile_skill: { tiles_tested: live.tiles.length, shown: live.tiles.filter((id) => id !== 'x12y7') } });
+  // The pipeline flags every cell of a failed tile no-skill, in both months.
+  for (const k of ['/data/outlook/tiles/x12y7.json', '/data/outlook/hindcast/tiles/x12y7.json']) added.set(k, { ...added.get(k), no_skill: Array(100).fill(1) });
+  for (const [k, v] of added) synthFiles.set(k, v);
+  const verdict = `(document.querySelector('.view-hindcast .ol-verdict')?.textContent ?? null)`;
+  try {
+    for (const [bbox, want] of [[[-58.9, -19.9, -58.1, -19.1], /^No outlook here: it did not beat persistence in 2022-2025\.$/], [[-49.9, -19.9, -49.1, -19.1], /^Little or no fire this month here; the model has no skill\.$/]]) {
+      const page = await open(1280, `#${bboxHash(bbox)}&view=hindcast`, synthBase);
+      try {
+        await page.until(`${HINDCAST_READY} && ${verdict} !== null`, `outlook card for ${bbox}`);
+        assert.match(await page.evaluate(verdict), want);
+        assert.match(await page.evaluate(`document.querySelector('.ol-caveat').textContent`), /Predicts season timing, not extreme years; lightning and weather are not modeled\./);
+        assert.equal(await page.evaluate(`[...document.querySelectorAll('.ol-legend li')].at(-1).textContent`), 'no skill here: little activity, or did not beat persistence');
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    }
+  } finally {
+    for (const k of added.keys()) synthFiles.delete(k);
   }
 });

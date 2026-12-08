@@ -32,6 +32,9 @@ export const SEASON_CAVEATS = {
   1: 'January is the rainy season across most of Brazil but the start of the dry season in the far north. Less reliable here.',
 };
 export const seasonCaveat = (ym) => SEASON_CAVEATS[Number(ym.slice(5, 7))] ?? null;
+// The season caveats describe Brazil; a 1° square outside this box does not get them.
+export const BRAZIL_BOX = [-74, -34, -34, 6];
+export const inBrazilBox = (w, s) => w >= BRAZIL_BOX[0] && w < BRAZIL_BOX[2] && s >= BRAZIL_BOX[1] && s < BRAZIL_BOX[3];
 
 /** "Aug-Oct 2026", "Oct 2026" or "Nov 2025-Feb 2026" for a [first, last] pair of "YYYY-MM". */
 export const monthSpan = ([a, b]) => {
@@ -72,10 +75,14 @@ export const COPY = {
   linkGwis: { text: 'GWIS', href: 'https://gwis.jrc.ec.europa.eu/' },
 
   mapTitle: (m, layer) => (layer === 'happened' ? `What happened, ${monthName(m.target)}` : `Chance of above-usual activity, ${monthName(m.target)}`),
-  mapSub: (m, layer) => (m.live ? `Brazil only · 1° squares · data through ${dayName(m.basedOn)}` : layer === 'happened' ? `Brazil only · 1° squares · outcome, ${monthName(m.target)}` : `Brazil only · 1° squares · model trained on years to ${m.trainedTo.slice(0, 4)}`),
-  mapLabel: 'Outlook map of Brazil in 1° squares. Arrow keys move one square, Shift and an arrow five, Enter picks the square.',
+  mapSub: (m, layer) => (m.live ? `1° squares · data through ${dayName(m.basedOn)}` : layer === 'happened' ? `1° squares · outcome, ${monthName(m.target)}` : `1° squares · model trained on years to ${m.trainedTo.slice(0, 4)}`),
+  mapLabel: 'Outlook map in 1° squares. Arrow keys move one square, Shift and an arrow five, Enter picks the square.',
   bins: ['under 35%', '35–45%', '46–54% even chance', '55–64%', '65% or more'],
   noSkillKey: 'no skill here',
+  // One hatch for both no-skill reasons; the key names both once a tile failed the skill gate.
+  noSkillBothKey: 'no skill here: little activity, or did not beat persistence',
+  // Physicist's condition at gate V9 C3: shown wherever a chance is shown.
+  limits: 'Predicts season timing, not extreme years; lightning and weather are not modeled.',
   aboveKey: 'above usual',
   belowKey: 'at or below usual',
   noOutcomeKey: 'no outcome recorded',
@@ -92,6 +99,13 @@ export const COPY = {
     return 'no lean, near an even chance';
   },
   noSkillValue: 'No skill',
+  // Gate V9 rule S: a square whose 10° tile failed the per-tile skill gate. Years from report.json.
+  noOutlookValue: 'No outlook',
+  noOutlookKey: 'no outlook here',
+  noOutlook: (years) => (years ? `No outlook here: it did not beat persistence in ${years[0]}-${years[1]}.` : 'No outlook here: it did not beat persistence.'),
+  // Gate V9 C3 math re-check: a passed tile is described only this way, never as accuracy or with its own score.
+  tilePassed: (years) => (years ? `This 10° area beat persistence in ${years[0]}-${years[1]}.` : 'This 10° area beat persistence.'),
+  noOutlookChecked: (years, value, median) => `${COPY.noOutlook(years)} ${value} fire-cell-days happened; usual is ${median}.`,
   happenedValue: (v) => `${v} fire-cell-days`,
   happenedNote: (above, median) => `${above ? 'above usual' : 'at or below usual'} (${median})`,
   outcome: { with: 'Went with the lean.', against: 'Went against the lean.', none: 'No lean.', close: 'Within 1 fire-cell-day of usual: too close to call from satellite counts.' },
@@ -100,7 +114,7 @@ export const COPY = {
   noSkillUnchecked: 'Little or no fire this month here; the model has no skill.',
   notInMonth: (m) => `No ${m.live ? 'outlook' : 'hindcast'} for this square in ${monthName(m.target)}.`,
   noOutcomeSquare: 'No outcome recorded for this square.',
-  outside: 'The outlook covers Brazil only.',
+  outside: 'The outlook has no squares in this area.',
   noSquares: 'No outlook squares fall in this area.',
   notChecked: (m) => (m.live ? `Not checked yet: ${monthName(m.target)} is still under way.` : `Not checked: our archive ends ${monthName(m.archiveEnd)}.`),
   lowConfidence: 'Low confidence.',
@@ -120,7 +134,6 @@ export const COPY = {
   about: 'About this outlook',
   usesLabel: 'Uses hotspots to',
   builtLabel: 'Built',
-  brazilWide: 'Brazil-wide',
 
   issuedLabel: 'Run as if issued',
   issued: (m) => `${dayName(dayAfter(m.basedOn))}, using hotspots to ${dayName(m.basedOn)}`,

@@ -87,6 +87,12 @@ export function validateManifest(m) {
       e.push(err('BAD_DOMAIN', 'domain', 'domain must be {id, version, file, res:0.1} with non-empty strings'));
     }
   }
+  if (m.masked !== undefined) {
+    const k = m.masked;
+    if (!isObj(k) || k.file !== 'masked.json' || k.sensor !== 'viirs' || !(monthNum(k.from) <= monthNum(k.to))) {
+      e.push(err('BAD_MASKED', 'masked', 'masked must be {file: "masked.json", sensor: "viirs", from, to} with YYYY-MM months'));
+    }
+  }
   if (!Array.isArray(m.caveats) || m.caveats.some((c) => typeof c !== 'string')) {
     e.push(err('BAD_CAVEATS', 'caveats', 'caveats must be an array of ids'));
   }
@@ -446,6 +452,47 @@ export function validateLiveTile(t, { manifest } = {}) {
       else if (inside && v === null) e.push(err('NULL_INSIDE_COVERAGE', `${k}[${i}]`, `${k} is null on day ${d} inside its coverage; use 0 for none detected`));
       else if (!inside && v !== null) e.push(err('COUNT_OUTSIDE_COVERAGE', `${k}[${i}]`, `${k} has a count on day ${d} outside its coverage; must be null`));
     });
+  }
+  return e;
+}
+
+/**
+ * masked.json (pipeline/masked.js): S-NPP fire-cell-days the archive static-source mask removed, per
+ * cell, at 0.1 deg and 1 deg. Cells are [x, y, count] with x = floor((lon + 180) / res), y = floor((lat + 90) / res).
+ * @param {unknown} o
+ */
+export function validateMasked(o) {
+  if (!isObj(o)) return [err('NOT_OBJECT', '', 'masked must be an object')];
+  const e = [];
+  if (o.schema !== 1) e.push(err('BAD_SCHEMA', 'schema', 'schema must be 1'));
+  if (typeof o.dataVersion !== 'string' || !o.dataVersion) e.push(err('BAD_FIELD', 'dataVersion', 'dataVersion must be a non-empty string'));
+  if (o.sensor !== 'viirs') e.push(err('BAD_FIELD', 'sensor', 'sensor must be viirs'));
+  if (o.unit !== 'fire-cell-days') e.push(err('BAD_FIELD', 'unit', 'unit must be fire-cell-days'));
+  if (!(monthNum(o.from) <= monthNum(o.to))) e.push(err('BAD_FIELD', 'from', 'from and to must be YYYY-MM, from <= to'));
+  const sums = {};
+  for (const [k, res] of [['fine', 0.1], ['coarse', 1]]) {
+    const lv = o[k];
+    if (!isObj(lv) || lv.res !== res || !Array.isArray(lv.cells)) {
+      e.push(err('BAD_LEVEL', k, `${k} must be {res: ${res}, cells: [...]}`));
+      continue;
+    }
+    const nx = 360 / res;
+    const ny = 180 / res;
+    const seen = new Set();
+    let sum = 0;
+    lv.cells.forEach((c, i) => {
+      const ok = Array.isArray(c) && c.length === 3 && Number.isInteger(c[0]) && c[0] >= 0 && c[0] < nx && Number.isInteger(c[1]) && c[1] >= 0 && c[1] < ny && isCount(c[2]) && c[2] > 0;
+      if (!ok) e.push(err('BAD_CELL', `${k}.cells[${i}]`, 'a cell must be [x, y, count] inside the grid with count > 0'));
+      else if (seen.has(c[1] * nx + c[0])) e.push(err('DUPLICATE_CELL', `${k}.cells[${i}]`, 'each cell appears once'));
+      else {
+        seen.add(c[1] * nx + c[0]);
+        sum += c[2];
+      }
+    });
+    sums[k] = sum;
+  }
+  if (sums.fine !== undefined && sums.coarse !== undefined && sums.fine !== sums.coarse) {
+    e.push(err('LEVEL_MISMATCH', 'coarse', 'the coarse level must sum the fine level'));
   }
   return e;
 }

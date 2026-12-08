@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadOutlook, parseMedianYears, parseNrtMonths, parseTile, trackRecord } from './outlook-data.js';
+import { loadOutlook, parseMedianYears, parseNrtMonths, parseTile, shownTiles, testYears, trackRecord } from './outlook-data.js';
 
 const URLS = { unchecked: 'o/manifest.json', checked: 'o/hindcast/manifest.json', report: 'o/report.json' };
 
@@ -18,7 +18,7 @@ const fetchFrom = (f) => async (url) => (url in f ? { ok: true, status: 200, jso
 
 test('parseTile keys squares by their south-west corner and keeps the outcome', () => {
   const [a, b] = parseTile('x12y7', decTile, { checked: true });
-  assert.deepEqual(a, { key: '-60,-20', w: -60, s: -20, p: 0.62, noSkill: false, median: 14, observed: true, value: 19 });
+  assert.deepEqual(a, { key: '-60,-20', w: -60, s: -20, tile: 'x12y7', p: 0.62, noSkill: false, median: 14, observed: true, value: 19 });
   assert.equal(b.key, '-59,-19');
   assert.equal(b.noSkill, true);
 });
@@ -95,4 +95,36 @@ test('a forecast manifest without nrt_months loads with no provisional months; a
   f['o/manifest.json'] = { ...f['o/manifest.json'], nrt_months: ['2026-10'] };
   const bad = await loadOutlook({ fetchFn: fetchFrom(f), urls: URLS });
   assert.deepEqual([bad.months.map((m) => m.target), bad.liveFailed], [['2025-12'], true]);
+});
+
+test('gate V9 rule S: no-skill squares of a tile that failed the skill gate are tileHidden; test years come from the report', async () => {
+  const f = files();
+  // x12y7 failed: its one-time skill square (no_skill 0 in the hindcast) is not touched, the no-skill ones are.
+  f['o/manifest.json'] = { ...f['o/manifest.json'], tile_skill: { tiles_tested: 2, shown: ['x13y7'] } };
+  f['o/tiles/x12y7.json'] = { ...janTile, no_skill: [1, 1] };
+  const { months } = await loadOutlook({ fetchFn: fetchFrom(f), urls: URLS });
+  const [dec, jan] = months;
+  assert.deepEqual([...jan.squares.values()].map((q) => q.tileHidden), [true, true]);
+  assert.deepEqual([...dec.squares.values()].map((q) => [q.noSkill, q.tileHidden]), [[false, false], [true, true]], 'the hindcast reads the same gate');
+  assert.deepEqual(jan.testYears, ['2022', '2025']);
+  assert.ok([...jan.squares.values()].every((q) => q.tilePassed === false), 'x12y7 failed');
+
+  const before = await loadOutlook({ fetchFn: fetchFrom(files()), urls: URLS });
+  assert.ok([...before.months[0].squares.values()].every((q) => q.tileHidden === false), 'an outlook built before the gate has no hidden tiles');
+
+  const passed = files();
+  passed['o/manifest.json'] = { ...passed['o/manifest.json'], tile_skill: { shown: ['x12y7'] } };
+  const p = await loadOutlook({ fetchFn: fetchFrom(passed), urls: URLS });
+  assert.equal(p.months[0].squares.get('-59,-19').tileHidden, false, 'median-0 no-skill square in a shown tile keeps its own reason');
+  assert.equal(p.months[0].squares.get('-59,-19').tilePassed, true);
+});
+
+test('shownTiles and testYears read the manifest first, then the report; anything malformed is null', () => {
+  assert.deepEqual([...shownTiles({ tile_skill: { shown: ['a'] } }, { tile_skill: { shown: ['b'] } })], ['a']);
+  assert.deepEqual([...shownTiles(null, { tile_skill: { shown: [] } })], []);
+  assert.equal(shownTiles({}, {}), null);
+  assert.equal(shownTiles({ tile_skill: { shown: [3] } }, null), null);
+  assert.deepEqual(testYears({ test: { from: '2021-01', to: '2024-12' } }), ['2021', '2024']);
+  assert.equal(testYears({ test: { from: '2021' } }), null);
+  assert.equal(testYears(null), null);
 });

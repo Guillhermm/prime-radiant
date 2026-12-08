@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createDataSource, tilesNeeded, tileUrl, domainUrl, overviewUrl, placesUrl, globalUrl, regionUrl, dataSourceConfig, DataSourceError } from './data-source.js';
+import { createDataSource, tilesNeeded, tileUrl, domainUrl, maskedUrl, overviewUrl, placesUrl, globalUrl, regionUrl, dataSourceConfig, DataSourceError } from './data-source.js';
 import { buildGlobalLevel } from '../../pipeline/levels.js';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
@@ -286,4 +286,37 @@ test('loadRegion: a missing, malformed or mismatched region file is a typed erro
   await assert.rejects(src(withRegion({ ...MASK, bbox: [1, 2] })).loadRegion('BR-MT'), (e) => e.kind === 'invalid');
   await assert.rejects(src(withRegion({ ...MASK, rows: { 5: [[3, 1]] } })).loadRegion('BR-MT'), (e) => e.kind === 'invalid');
   await assert.rejects(src(fakeFetch()).loadRegion('nope'), (e) => e.kind === 'invalid');
+});
+
+const MASKED = { schema: 1, dataVersion: 'fixture-1', sensor: 'viirs', unit: 'fire-cell-days', from: '2012-01', to: '2025-12',
+  fine: { res: 0.1, cells: [[1700, 1300, 12]] }, coarse: { res: 1, cells: [[170, 130, 12]] } };
+const withMasked = (body) => {
+  const masked = { file: 'masked.json', sensor: 'viirs', from: '2012-01', to: '2025-12' };
+  const f = fakeFetch();
+  const g = async (url, init) => {
+    if (url.endsWith('manifest.json')) return { ok: true, json: async () => ({ ...manifest, masked }) };
+    if (url.endsWith('masked.json')) { f.calls.push(url); return body === 404 ? { ok: false, status: 404 } : { ok: true, json: async () => body }; }
+    return f(url, init);
+  };
+  g.calls = f.calls;
+  return g;
+};
+
+test('masked.json (gate V9 rule W): never asked for without a manifest entry; fetched once with one; anything wrong is null', async () => {
+  const plain = fakeFetch();
+  const r0 = await src(plain).load(BOX);
+  assert.equal(r0.staticRemoved, null);
+  assert.ok(!plain.calls.some((u) => u.includes('masked')), 'today\'s production manifest has no masked block: no request, so no 404');
+  assert.equal(maskedUrl(manifest), null);
+
+  const ok = withMasked(MASKED);
+  const ds = src(ok);
+  assert.deepEqual((await ds.load(BOX)).staticRemoved, MASKED);
+  assert.deepEqual((await ds.load(ANTI)).staticRemoved, MASKED);
+  assert.equal(ok.calls.filter((u) => u.endsWith('masked.json')).length, 1, 'cached for the session');
+  assert.equal(ok.calls.find((u) => u.endsWith('masked.json')), '../fixtures/masked.json');
+
+  assert.equal((await src(withMasked(404)).load(BOX)).staticRemoved, null);
+  assert.equal((await src(withMasked({ ...MASKED, sensor: 'modis' })).load(BOX)).staticRemoved, null, 'invalid file');
+  assert.equal((await src(withMasked({ ...MASKED, to: '2024-12' })).load(BOX)).staticRemoved, null, 'window differs from the manifest');
 });

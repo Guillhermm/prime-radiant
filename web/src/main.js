@@ -444,7 +444,7 @@ export const start = async (root = document.getElementById('app')) => {
   syntheticBand.mount(slots.synthetic, {
     manifest, tagSlot: slots.synthTag, below: [...document.querySelectorAll('.topbar, .page')], onMethod: (btn) => drawer.open(btn),
   });
-  caveatStrip.mount(slots.caveat, { onReadMore: (btn) => drawer.open(btn) });
+  const strip = caveatStrip.mount(slots.caveat, { onReadMore: (btn) => drawer.open(btn) });
   themeControl.mount(slots.themeFoot);
   mountInstall(slots.install);
   const exportCtl = exportMenu.mount(slots.export, {
@@ -570,6 +570,7 @@ export const start = async (root = document.getElementById('app')) => {
     detail.update({ aoiCells: result.aoiCells });
     drawer.update({ manifest: result.manifest });
     paintNote(result);
+    strip.update({ staticSources: result.staticSources });
     slots.version.textContent = `Data: ${result.manifest.dataVersion}`;
   });
 
@@ -617,9 +618,9 @@ export const start = async (root = document.getElementById('app')) => {
     if (!hasArea(s)) { source.cancel(); data.set({ status: 'idle', result: null, error: null }); return; }
     data.set({ status: 'loading', error: null });
     try {
-      const { bbox, manifest: m, tiles, domain, global, mask = null } = await loadArea(s);
+      const { bbox, manifest: m, tiles, domain, global, mask = null, staticRemoved } = await loadArea(s);
       if (mine !== seq) return;
-      data.set({ status: 'ready', result: buildResult({ bbox, from, to, manifest: m, tiles, domain, global, mask }), error: null });
+      data.set({ status: 'ready', result: buildResult({ bbox, from, to, manifest: m, tiles, domain, global, mask, staticRemoved }), error: null });
     } catch (err) {
       if (mine !== seq || err?.kind === 'aborted') return;
       data.set({ status: 'error', error: s.region && isMissing(err) ? { kind: 'region-missing', id: s.region } : err });

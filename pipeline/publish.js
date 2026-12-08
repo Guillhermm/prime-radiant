@@ -16,7 +16,7 @@ import path from 'node:path';
 import { createHash, createHmac } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { validateManifest, validateTile, validateDomain, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile } from '../core/schema.js';
+import { validateManifest, validateTile, validateDomain, validateMasked, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile } from '../core/schema.js';
 
 export const IMMUTABLE = 'public, max-age=31536000, immutable';
 export const ROOT_CACHE = 'public, max-age=300';
@@ -146,6 +146,7 @@ export const loadBuild = (dir) => {
     check(manifest.domain.file, validateDomain(read(manifest.domain.file)));
   }
   if (files.includes('overview.json')) check('overview.json', validateOverview(read('overview.json')));
+  if (files.includes('masked.json')) check('masked.json', validateMasked(read('masked.json')));
   if (files.includes('places.json')) check('places.json', validatePlaces(read('places.json')));
   if (files.includes('global.json')) check('global.json', validateGlobalLevel(read('global.json'), { manifest }));
   return { manifest, files };

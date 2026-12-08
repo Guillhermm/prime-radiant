@@ -1,8 +1,12 @@
 name: publish-data
 # Rebuilds the tiles from the public FIRMS yearly country files and publishes them to R2
-# (docs/deploy.md, "Data hosting"). Manual only. `global` reads the 48 all-countries zips
-# (about 9.8 GB) with no clip; `brazil` reads the Brazil CSVs (about 3 GB) clipped to Brazil.
+# (docs/deploy.md, "Data hosting"). Monthly (the 2nd, 03:00 UTC) and by hand. `global` reads the 48
+# all-countries zips (about 9.8 GB) plus 2026 from the FIRMS area API (January through the last complete
+# month, MAP_KEY secret), with no clip; `brazil` reads the Brazil CSVs (about 3 GB) clipped to Brazil
+# and no 2026. The outlook workflow runs after a successful run (workflow_run).
 on:
+  schedule:
+    - cron: '0 3 2 * *'
   workflow_dispatch:
     inputs:
       extent:
@@ -20,20 +24,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 330
     env:
-      EXTENT: ${{ inputs.extent }}
+      EXTENT: ${{ inputs.extent || 'global' }}
     steps:
+      # Before setup-node, which installs into /opt/hostedtoolcache. Sizes are printed so a run shows what each path gave.
+      - name: Free disk space
+        if: env.EXTENT == 'global'
+        run: |
+          df -h /
+          sudo du -sh /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/share/swift /usr/local/share/boost /usr/local/julia* 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/share/swift /usr/local/share/boost /usr/local/julia*
+          df -h /
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-      # The runner has 14 GB of SSD; the global zips alone take 9.8 GB.
-      - name: Free disk space
-        if: env.EXTENT == 'global'
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+      # Before the downloads: no test reads raw/, and a red suite should not cost hours of fetching.
+      - name: Test
+        run: node --test
+        env:
+          REQUIRE_CHROME: '1'
       - name: Download the FIRMS country files
         run: |
           if [ "$EXTENT" = global ]; then
@@ -41,6 +52,17 @@ jobs:
           else
             node tools/fetch-country.mjs --out raw/country --to 2025
           fi
+      # About 200 requests, 36,000 transactions at the 5,000 per 10 minutes the key allows: 70 to 80 minutes.
+      # The tool reads the key's usage before each request and waits when the window would overflow.
+      - name: Download 2026 from the FIRMS area API (world)
+        if: env.EXTENT == 'global'
+        env:
+          MAP_KEY: ${{ secrets.MAP_KEY }}
+        run: |
+          LAST="$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%F)"
+          echo "2026-01-01 to $LAST"
+          node tools/fetch-area.mjs --world --from 2026-01-01 --to "$LAST" --out raw/area-2026
+          du -sh raw/area-2026
       - name: Download the Natural Earth admin-1 file (global hotspot names)
         if: env.EXTENT == 'global'
         run: |
@@ -54,16 +76,12 @@ jobs:
           # A new version name each run: published versions are immutable and never rewritten.
           VERSION="$(date -u +%Y%m%d%H%M)"
           if [ "$EXTENT" = global ]; then
-            node pipeline/build.js --in raw/global --out raw/build --admin1 raw/ne/admin1.geojson --data-version "$VERSION"
-            rm -rf raw/global
+            node pipeline/build.js --in raw/global --in raw/area-2026 --products raw/area-2026/products.json --out raw/build --admin1 raw/ne/admin1.geojson --data-version "$VERSION"
+            rm -rf raw/global raw/area-2026
           else
             node pipeline/build.js --in raw/country --out raw/build --domain pipeline/domain/brazil.geojson --admin1 pipeline/domain/brazil-admin1.geojson --data-version "$VERSION"
           fi
           du -sh raw/build
-      - name: Test
-        run: node --test
-        env:
-          REQUIRE_CHROME: '1'
       - name: Publish to R2
         run: node pipeline/publish.js --in raw/build
         env:

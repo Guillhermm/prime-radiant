@@ -13,12 +13,18 @@
  *     file, in at least `minYears` distinct years.
  * Vegetation fires move: a savanna or deforestation cell rarely burns on 10 days of a year, and
  * almost never in two years, while a flare does every year.
+ * The seed is frozen: only records before `MASK_SEED_BEFORE` feed it (gate V9 C1). Later records
+ * are still masked, but a 2026 type 1/2 row must not mask its cell in the published 2000-2025
+ * counts, and 2026 near-real-time rows (stamped type 0 by tools/fetch-area.mjs) are not evidence.
  */
 const RES = 0.01;
 const COLS = 36000;
 const ROWS = 18000;
 
 export const STATIC_MASK = { res: RES, minDays: 10, minYears: 2, neighbors: 1, types: [1, 2], sensors: ['viirs'] };
+
+/** First month (YYYY-MM) that no longer seeds the mask. */
+export const MASK_SEED_BEFORE = '2026-01';
 
 const col = (lon) => ((Math.floor((lon + 180) / RES) % COLS) + COLS) % COLS;
 const row = (lat) => Math.min(ROWS - 1, Math.floor((lat + 90) / RES));
@@ -28,7 +34,7 @@ export const maskKey = (lat, lon) => row(lat) * COLS + col(lon);
 
 const dayNum = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 864e5;
 
-export const createMaskBuilder = ({ minDays = STATIC_MASK.minDays, minYears = STATIC_MASK.minYears } = {}) => {
+export const createMaskBuilder = ({ minDays = STATIC_MASK.minDays, minYears = STATIC_MASK.minYears, seedBefore = MASK_SEED_BEFORE } = {}) => {
   const typed = new Set();
   const years = new Map();
   // One Map per degree of latitude keeps each under the engine's Map size limit on global files.
@@ -40,6 +46,7 @@ export const createMaskBuilder = ({ minDays = STATIC_MASK.minDays, minYears = ST
     /** A record read with stats.allTypes. Records without a type (NRT) say nothing about sources. */
     add(rec) {
       if (rec.type === undefined || rec.type === 3 || rec.sensor !== 'viirs') return;
+      if (rec.utcDay.slice(0, 7) >= seedBefore) return;
       if (rec.type !== 0) {
         const r = row(rec.lat);
         const c = col(rec.lon);

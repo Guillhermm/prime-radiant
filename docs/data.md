@@ -199,11 +199,18 @@ Day 14: July 0.350, September 0.471, November 0.501 (the mathematician's check: 
 
 Every build runs a first pass over the VIIRS files that builds the mask of `pipeline/static-mask.js` (docs/gates/G2.md),
 then drops type-0 records in masked cells (`static_masked` and `static_mask` in the build stats; `--no-static-mask` turns
-it off). Brazil, full archive 2000-2025 (local build, 2026-11-15): 3,498 typed and 1,237 persistent cells, 267,951 records
+it off). Only records before 2026-01 seed the mask (`MASK_SEED_BEFORE`, gate V9 C1); 2026 records, archive or
+near-real-time, are masked but never seed it, so adding 2026 leaves 2000-2025 tiles and `static-mask.json` byte-identical. Brazil, full archive 2000-2025 (local build, 2026-11-15): 3,498 typed and 1,237 persistent cells, 267,951 records
 masked; fire-cell-days MODIS -0.44%, S-NPP -0.81%, NOAA-20 -0.83%, steady by year (MODIS -0.30% to -0.52%, S-NPP -0.73% to
 -0.92%); Brazil-wide ratio of sums S-NPP/MODIS 2013-2021 2.520 to 2.512.
 The live type-0 share (`core/data/type0-share.json`) was derived without the mask, so live values over Brazil sit about
 0.8% above the masked archive, well inside the live band.
+
+### Masked share for the per-area warning (`masked.json`, gate V9 rule W)
+
+`pipeline/build.js` writes `masked.json` next to `static-mask.json` (`pipeline/masked.js`; listed in the manifest as `masked: {file, sensor: "viirs", from: "2012-01", to: "2025-12"}`, validated by `validateMasked`, uploaded by `publish.js` with the rest of the build). It holds, per 0.1 deg cell and per 1 deg cell, the S-NPP type-0 fire-cell-days the mask removed: `cells: [[x, y, count]]` with `x = floor((lon + 180) / res)`, `y = floor((lat + 90) / res)`, only cells with count above 0 (a few hundred KB at world scale, estimated, not yet measured on a global build). The unit is the tiles' own: one (0.1 deg cell, UTC day) pair, counted once when several masked records fall on it, and counted as removed only when no unmasked record kept that cell-day in the tiles, so removed plus the tiles' count is the cell-days before the mask. The 1 deg level is the sum of the 0.1 deg cells, as the coarse tiles are, so an area above `MAX_FINE_CELLS` uses it with the coarse tiles. Window: S-NPP, 2012-01 to 2025-12.
+
+The app computes `masked = maskedInBbox(masked.json, bbox, {coarse})` and `kept` = the area's S-NPP monthly counts over the same window (the series it already loads), then `maskedShareWarns(masked, kept)` (`core/masked-share.js`): share 5% or more and at least 10 fire-cell-days removed (V9 rule W). The app fetches the file only when the manifest has `masked` (once per session, with the first area; missing, invalid or a window other than the manifest's means no warning). A region or drawn shape sums its own mask cells; a bbox uses the fine or coarse level as core does (`staticSources` in `web/src/view-data.js`). When the area warns, the caveat line gets a second line with the gate wording and the result's caveats gain `static-sources`. Files without a year in their name are not counted. The live job (`pipeline/live.js`) masks NRT rows with the same cells but writes no per-cell tally: planned, not needed while the warning reads the archive window.
 
 ## Global build (M4-K1)
 
@@ -408,6 +415,7 @@ Caveat fields, written so the app never hard-codes a month (`core/schema.js` `va
 answered "Invalid day range. Expects [1..5]" to 10), SP where it exists, else NRT: MODIS SP to 2026-08-31, VIIRS SP (S-NPP and
 NOAA-20) to 2026-07-31 on 2026-11-17. Each run reads the SP end dates from the FIRMS data availability endpoint
 (`/api/data_availability/csv/<key>/ALL`, columns `data_id,min_date,max_date`), so days that become SP replace their NRT files.
+`--world` (or `--bbox w,s,e,n`) replaces the Brazil box; with it a world day of one product costs 36 transactions (measured 2026-12-07), so a 5-day window costs 180. The CLI reads `/mapserver/mapkey_status/?MAP_KEY=` (`transaction_limit`, `current_transactions`) before each request and polls every minute until the window has room; the 1.5 s `--delay` is not enough for the world. January to November at world scale is about 200 requests, 36,000 transactions, 70 to 80 minutes and about 4.6 GB of CSV; `.github/workflows/publish-data.yml` runs it monthly (`docs/deploy.md`). The `mapkey_status` response fields were not re-read from the live endpoint in this change (no network in the suite); the tool does not wait if the answer is not the expected JSON.
 Windows never cross a month end. Files: `raw/area-2026/<source>/<source>_<start>_<end>.csv`; a file the current plan does not
 name (NRT that SP now covers, a window cut short by an earlier `--to`) is deleted before downloading, so a manual run with a later `--from` deletes the earlier months. Plus `products.json` (product per sensor and month, for
 the science gate). `tools/refresh-local.mjs` runs this monthly through the end of the previous month (`docs/deploy.md`). First full run on 2026-11-17

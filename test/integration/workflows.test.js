@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const read = (name) => readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), 'utf8');
+const publish = read('publish-data.yml');
+const outlook = read('outlook.yml');
+const stepIndex = (yml, name) => yml.indexOf(`- name: ${name}`);
+
+test('publish-data runs monthly and on demand, fetching 2026 for the world with the MAP_KEY secret', () => {
+  assert.match(publish, /schedule:\n\s+- cron: '0 3 2 \* \*'/);
+  assert.match(publish, /workflow_dispatch:/);
+  assert.match(publish, /node tools\/fetch-area\.mjs --world --from 2026-01-01/);
+  assert.match(publish, /MAP_KEY: \$\{\{ secrets\.MAP_KEY \}\}/);
+  assert.match(publish, /--products raw\/area-2026\/products\.json/);
+});
+
+test('publish-data tests before any download and publishes last', () => {
+  const order = ['Test', 'Download the FIRMS country files', 'Download 2026 from the FIRMS area API (world)', 'Build tiles', 'Publish to R2'].map((n) => stepIndex(publish, n));
+  assert.ok(order.every((i) => i > 0), 'every step exists');
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'steps in this order');
+});
+
+test('outlook runs after a successful publish-data run and keeps its own monthly fallback', () => {
+  assert.match(outlook, /workflow_run:\n\s+workflows: \[publish-data\]\n\s+types: \[completed\]/);
+  assert.match(outlook, /github\.event\.workflow_run\.conclusion == 'success'/);
+  assert.match(outlook, /- cron: '15 4 3 \* \*'/);
+});
+
+test('outlook publishes only a forecast that has tiles', () => {
+  assert.match(outlook, /if \[ "\$MODE" != "forecast" \]; then/);
+  assert.match(outlook, /if \[ "\$TILES" = "0" \]; then/);
+  assert.ok(stepIndex(outlook, 'Publish to R2 (forecast only)') > stepIndex(outlook, 'Build the outlook'));
+});
+
+test('actions are pinned to commit SHAs', () => {
+  for (const yml of [publish, outlook]) {
+    for (const [, ref] of yml.matchAll(/uses: [\w-]+\/[\w-]+@(\S+)/g)) assert.match(ref, /^[0-9a-f]{40}$/);
+  }
+});

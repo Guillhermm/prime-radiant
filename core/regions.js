@@ -35,20 +35,27 @@ const maskOf = (info, rowsOfCols, res) => {
   return { id: info.id, name: info.name, country: info.country, res, bbox: [deg(w, -180), deg(s, -90), deg(e + 1, -180), deg(n + 1, -90)], rows };
 };
 
+const nameOf = (names) => (names.length <= 2 ? names.join(' / ') : `${names[0]}, ${names[1]} and ${names.length - 2} more`);
+
 /**
- * One mask per feature that has an `iso_3166_2` id (features without one are skipped), in file
- * order. A region with no cell of its own is left out.
+ * One mask per `iso_3166_2` id (features without one are skipped), in order of the id's first
+ * feature. Features that share an id (Natural Earth splits some ISO subdivisions into several
+ * polygons, such as the cantons of BA-BIH) form one region, named by their distinct names.
+ * A region with no cell of its own is left out.
  * @param {object} geojson FeatureCollection, properties {name, country, iso_3166_2}
  * @returns {{id: string, name: string, country: string, res: 0.1, bbox: number[], rows: object}[]}
  */
 export function regionMasks(geojson) {
-  const regions = geojson.features
-    .filter((f) => REGION_ID.test(f.properties?.iso_3166_2 ?? ''))
-    .map((f) => {
-      const polys = polygonsOf(f);
-      const b = bboxOfPolygons(polys);
-      return { id: f.properties.iso_3166_2, name: String(f.properties.name ?? f.properties.iso_3166_2), country: String(f.properties.country ?? f.properties.admin ?? ''), polys, b };
-    });
+  const byId = new Map();
+  for (const f of geojson.features) {
+    const id = f.properties?.iso_3166_2 ?? '';
+    if (!REGION_ID.test(id)) continue;
+    const r = byId.get(id) ?? byId.set(id, { id, names: [], country: String(f.properties.country ?? f.properties.admin ?? ''), polys: [] }).get(id);
+    const name = String(f.properties.name ?? id);
+    if (!r.names.includes(name)) r.names.push(name);
+    r.polys.push(...polygonsOf(f));
+  }
+  const regions = [...byId.values()].map((r) => ({ id: r.id, name: nameOf(r.names), country: r.country, polys: r.polys, b: bboxOfPolygons(r.polys) }));
   const owner = new Uint16Array(NCOL * NROW); // region index + 1
   const own = regions.map(() => new Map()); // region -> row -> Set of columns
   regions.forEach((r, k) => {

@@ -98,11 +98,27 @@ test('no-skill: a cell with median 0 is forecast but labeled, the others are not
   t.cell.forEach((c, i) => { if (c === 0) { t.viirs[i] = 0; if (t.noaa20[i] !== null) t.noaa20[i] = 0; } });
   fs.writeFileSync(f, JSON.stringify(t));
   const out = path.join(dir, 'out');
-  runOutlook({ dataDir: dir, outDir: out, now: '2025-03-05T00:00:00Z', trainTo: '2020-12', testFrom: '2022-01', testTo: '2024-12' });
+  runOutlook({ dataDir: dir, outDir: out, now: '2025-03-05T00:00:00Z', trainTo: '2020-12', testFrom: '2022-01', testTo: '2024-12', tileGate: false });
   const tile = JSON.parse(fs.readFileSync(path.join(out, 'tiles', 'x10y10.json'), 'utf8'));
   assert.equal(tile.no_skill.length, tile.cell.length);
   assert.ok(tile.cell.includes(0));
   tile.cell.forEach((c, i) => assert.equal(tile.no_skill[i], c === 0 ? 1 : 0, `cell ${c}`));
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('tile skill gate: a tile that is not scored gets no_skill on every cell; report and manifest carry the per-tile skill', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'outlook-'));
+  makeBuild(dir);
+  const out = path.join(dir, 'out');
+  const r = runOutlook({ dataDir: dir, outDir: out, now: '2025-03-05T00:00:00Z', trainTo: '2020-12', testFrom: '2022-01', testTo: '2024-12' });
+  const tile = JSON.parse(fs.readFileSync(path.join(out, 'tiles', 'x10y10.json'), 'utf8'));
+  assert.ok(tile.no_skill.length > 0 && tile.no_skill.every((f) => f === 1));
+  const rep = JSON.parse(fs.readFileSync(path.join(out, 'report.json'), 'utf8')).tile_skill;
+  assert.equal(rep.tiles.x10y10.scored, false);
+  assert.equal(rep.tiles.x10y10.reason, 'few_cells');
+  assert.equal(r.manifest.tile_skill.tiles_shown, 0);
+  assert.equal(r.manifest.tile_skill.tiles_tested, 1);
+  assert.equal(r.manifest.no_skill_cells, r.manifest.cells);
   fs.rmSync(dir, { recursive: true });
 });
 

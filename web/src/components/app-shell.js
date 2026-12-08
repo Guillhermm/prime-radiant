@@ -26,7 +26,7 @@ const EYEBROWS = {
   anomalies: 'Anomalies · each month against its own history',
   live: 'Live · this fire season',
   // The outlook comes from real FIRMS data even when the calendar runs on synthetic data.
-  hindcast: 'Outlook · real FIRMS data, Brazil',
+  hindcast: 'Outlook · real FIRMS data',
 };
 const sameBbox = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
 

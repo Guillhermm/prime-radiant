@@ -16,7 +16,7 @@ import { addMonths, monthIndex } from '../core/months.js';
 import { coverageLookup } from '../core/tiles.js';
 import { fitGbt, chooseRounds, predictGbt, logit, fitPlatt, applyPlatt, logLoss } from '../core/outlook-gbt.js';
 import { parseTileId } from '../core/grid.js';
-import { FEATURES_GBT, FEATURES_ENSO, ninoAt, cellLat, bootstrapPairedDiff, brier, neighborAnomaly, FEATURES, OUTLOOK_METHOD, featuresAt, fitLogistic, outcome, predict, scoreSet } from '../core/outlook.js';
+import { FEATURES_GBT, FEATURES_ENSO, ninoAt, cellLat, bootstrapPairedDiff, brier, bootstrapCellBss, neighborAnomaly, FEATURES, OUTLOOK_METHOD, featuresAt, fitLogistic, outcome, predict, scoreSet } from '../core/outlook.js';
 
 // Spreading a global build's samples into Math.min/max overflows the call stack, so these loop.
 export const maxOf = (items, f) => { let m = -Infinity; for (const x of items) { const v = f(x); if (v > m) m = v; } return m; };
@@ -269,6 +269,78 @@ export function fitEnso(train, month0, fixed = null) {
   return { model: m, score: (s) => (tuned.platt ? applyPlatt(tuned.platt, logit(m, s.xe)) : predictGbt(m, s.xe)) };
 }
 
+/** Calibrated persistence of each tile, refit on that tile's own training samples (gate V9, rule S). */
+export function tileCalibrations(train) {
+  const by = new Map();
+  for (const s of train) {
+    const e = by.get(s.tile) ?? by.set(s.tile, { n: [0, 0], y: [0, 0] }).get(s.tile);
+    e.n[s.above]++; e.y[s.above] += s.y;
+  }
+  const out = new Map();
+  for (const [tile, e] of by) out.set(tile, { n: e.n, persistence: [e.n[0] ? e.y[0] / e.n[0] : null, e.n[1] ? e.y[1] / e.n[1] : null] });
+  return out;
+}
+
+/** Calendar years from `from` to `to`, both "YYYY-MM". */
+export const yearsBetween = (from, to) => { const ys = []; for (let y = +from.slice(0, 4); y <= +to.slice(0, 4); y++) ys.push(String(y)); return ys; };
+
+/** Gate V9 rule S thresholds. */
+export const TILE_RULE = { min_cells: 30, min_train_per_state: 30, min_years_positive: 3, draws: 1000, ci: 0.95 };
+
+/**
+ * Skill per 10 deg tile on the headline test samples `{s, p}`, against the tile's own calibrated
+ * persistence. A tile is scored with at least 30 distinct 1 deg cells, all test years present and at
+ * least 30 training samples in each persistence state; it passes when the lower 95% bound of its BSS
+ * (cells and years bootstrapped separately) is above 0 and its BSS is above 0 in at least 3 years.
+ * @returns {Map<string, object>} tile -> {scored, pass, reason?, n, cells, bss, ci, bss_by_year, years_positive}
+ */
+export function tileSkill({ s, p }, tileRefs, testYears, month0, rule = TILE_RULE) {
+  const by = new Map();
+  s.forEach((r, i) => { const a = by.get(r.tile) ?? by.set(r.tile, []).get(r.tile); a.push(i); });
+  const out = new Map();
+  for (const [tile, idx] of by) {
+    const ref = tileRefs.get(tile);
+    const cells = new Set(), years = new Set();
+    for (const i of idx) { cells.add(s[i].cell); years.add(yearOf(month0, s[i].T)); }
+    const base = { n: idx.length, cells: cells.size };
+    let reason = null;
+    if (!ref || ref.n[0] < rule.min_train_per_state || ref.n[1] < rule.min_train_per_state) reason = 'few_training_samples';
+    else if (cells.size < rule.min_cells) reason = 'few_cells';
+    else if (testYears.some((y) => !years.has(y))) reason = 'missing_test_year';
+    if (reason) { out.set(tile, { scored: false, pass: false, reason, ...base }); continue; }
+    const blocks = new Map(), perYear = new Map(testYears.map((y) => [y, { sm: 0, sp: 0 }]));
+    let sm = 0, sp = 0;
+    for (const i of idx) {
+      const r = s[i], y = yearOf(month0, r.T);
+      const em = (p[i] - r.y) ** 2, ep = (ref.persistence[r.above] - r.y) ** 2;
+      const k = `${r.cell}|${y}`;
+      const b = blocks.get(k) ?? blocks.set(k, { cell: r.cell, year: y, sm: 0, sp: 0 }).get(k);
+      b.sm += em; b.sp += ep;
+      const py = perYear.get(y);
+      if (py) { py.sm += em; py.sp += ep; }
+      sm += em; sp += ep;
+    }
+    const bss = sp > 0 ? 1 - sm / sp : null;
+    const ci = bootstrapCellBss([...blocks.values()], { draws: rule.draws });
+    const byYear = {};
+    let positive = 0;
+    for (const [y, v] of perYear) { byYear[y] = v.sp > 0 ? 1 - v.sm / v.sp : null; if (byYear[y] !== null && byYear[y] > 0) positive++; }
+    const pass = ci !== null && ci[0] > 0 && positive >= rule.min_years_positive;
+    out.set(tile, { scored: true, pass, ...base, bss, ci, bss_by_year: byYear, years_positive: positive });
+  }
+  return out;
+}
+
+/** Report and manifest blocks of tileSkill(): the rule, the counts and the expected chance passes. */
+export function tileSkillSummary(skills, tilesWithForecast = null) {
+  const list = [...skills.entries()].sort(([a], [b]) => (a < b ? -1 : 1));
+  const scored = list.filter(([, v]) => v.scored).length;
+  const passed = list.filter(([, v]) => v.pass).map(([id]) => id);
+  const summary = { rule: TILE_RULE, tiles_tested: list.length, tiles_scored: scored, tiles_shown: passed.length, expected_chance_passes: round(list.length * 0.025, 3), shown: passed,
+    ...(tilesWithForecast ? { forecast_tiles_hidden: tilesWithForecast.filter((id) => !skills.get(id)?.pass).length } : {}) };
+  return { summary, tiles: Object.fromEntries(list.map(([id, v]) => [id, roundDeep(v)])) };
+}
+
 function evaluate(fit, ref, test, month0) {
   return scoreSet({
     p: test.map(fit.score), constant: test.map(() => ref.constant),
@@ -291,6 +363,7 @@ export function trainAndValidate(allSamples, zeroT, month0, { trainTo = '2020-12
   const fit = fitKind(kind, train, month0);
   const model = fit.model;
   const ref = calibrate(train);
+  const tileRefs = tileCalibrations(train);
   const head = test.filter((s) => s.med > NO_SKILL_MEDIAN);
   const low = test.filter((s) => s.med <= NO_SKILL_MEDIAN);
   const tiles = [...new Set(samples.map((s) => s.tile))].sort();
@@ -318,7 +391,7 @@ export function trainAndValidate(allSamples, zeroT, month0, { trainTo = '2020-12
   const raws = (set) => ({ s: set, p: set.map(fit.score) });
   const spatial = blocked(head), spatialAll = blocked(test);
   return {
-    kind, model, score: fit.score, ref,
+    kind, model, score: fit.score, ref, tileRefs, testYears: yearsBetween(testFrom, testTo),
     raw: { head: raws(head), all: raws(test), low: raws(low), spatial: spatial?.raw ?? null, spatial_all: spatialAll?.raw ?? null }, counts: { train: train.length, test: head.length, test_all: test.length, test_median_le_1: low.length, train_from: addMonths(month0, minOf(train, (s) => s.T)), train_to: trainTo },
     no_skill_share_of_test: (zero + low.length) / (zero + test.length),
     no_skill_test: { median_0: zero, median_le_1: low.length, skill_cells_months: head.length },
@@ -333,7 +406,7 @@ export function trainAndValidate(allSamples, zeroT, month0, { trainTo = '2020-12
  * Out-of-sample predictions of the latest test target month, next to what happened. `fitted` is a
  * trainAndValidate() result. Cells with a baseline median of 0 have no outcome and are not in it.
  */
-export function hindcastOf(fitted, month0, { issuedAt = null, cells = null } = {}) {
+export function hindcastOf(fitted, month0, { issuedAt = null, cells = null, tileOk = null } = {}) {
   const { s, p } = fitted.raw.all;
   if (!s.length) return null;
   const T = maxOf(s, (r) => r.T);
@@ -346,7 +419,7 @@ export function hindcastOf(fitted, month0, { issuedAt = null, cells = null } = {
     if (r.T !== T) return;
     if (!byTile.has(r.tile)) byTile.set(r.tile, { target_month: target, based_on_data_to: through, trained_to: fitted.counts.train_to, cell: [], p: [], no_skill: [], observed: [], median: [], value: [] });
     const t = byTile.get(r.tile);
-    const ns = r.med > NO_SKILL_MEDIAN ? 0 : 1;
+    const ns = r.med > NO_SKILL_MEDIAN && (!tileOk || tileOk(r.tile)) ? 0 : 1;
     const q = round(p[i], 3);
     t.cell.push(r.cell); t.p.push(q); t.no_skill.push(ns); t.observed.push(r.y); t.median.push(round(r.med, 2)); t.value.push(round(r.value, 2));
     n.cells++; n.no_skill += ns; n.above += r.y; sq += (q - r.y) ** 2;
@@ -441,7 +514,7 @@ const skill = (s) => s && { n: s.n, brier: s.brier, brier_constant: s.brier_cons
  * `now` (default: the live fetch time, else the current time) decides forecast vs hindcast: the
  * output is a forecast only when the last observed month is the month before `now`'s month.
  */
-export function runOutlook({ dataDir, liveDir = null, outDir, modelOut, now = null, issuedAt = null, command = 'node pipeline/outlook.js', model: choice = 'default', nino = loadNino(), ...split }) {
+export function runOutlook({ dataDir, liveDir = null, outDir, modelOut, now = null, issuedAt = null, command = 'node pipeline/outlook.js', model: choice = 'default', nino = loadNino(), tileGate = true, ...split }) {
   const { manifest, K, cells, live, nrtMonths } = loadCells(dataDir, { liveDir });
   const { samples, forecast, zeroT, lastMonth, ninoUsed } = buildSamples(cells, manifest.month0, nino);
   const lg = trainAndValidate(samples, zeroT, manifest.month0, { ...split, kind: 'logistic' });
@@ -458,6 +531,8 @@ export function runOutlook({ dataDir, liveDir = null, outDir, modelOut, now = nu
   const ref = new Date(now ?? live?.fetchedAt ?? Date.now());
   const complete = addMonths(ref.toISOString().slice(0, 7), -1);
   const mode = lastMonth === complete ? 'forecast' : 'hindcast';
+  const tileSk = tileSkill(v.raw.head, v.tileRefs, v.testYears, manifest.month0);
+  const tileOk = (id) => !tileGate || tileSk.get(id)?.pass === true;
   const rounded = (x) => x.map((r) => round(r, 6));
   const refs = { constant: round(v.ref.constant, 4), persistence_given_above: round(v.ref.persistence[1], 4), persistence_given_not_above: round(v.ref.persistence[0], 4) };
   const side = (r) => ({ temporal: skill(roundDeep(r.temporal)), spatial: skill(roundDeep(r.spatial)) });
@@ -478,6 +553,8 @@ export function runOutlook({ dataDir, liveDir = null, outDir, modelOut, now = nu
     nino34: ninoUsed, enso: en && roundDeep({ tuned: en.model.tuned, grid: en.model.grid, platt: en.model.platt, rounds: en.model.rounds, temporal: en.temporal, spatial: en.spatial, temporal_all: en.temporal_all, spatial_all: en.spatial_all, temporal_median_le_1: en.temporal_median_le_1 }),
     live_months: live?.list ?? null, temporal: roundDeep(v.temporal), spatial: roundDeep(v.spatial),
     temporal_all: roundDeep(v.temporal_all), spatial_all: roundDeep(v.spatial_all), temporal_median_le_1: roundDeep(v.temporal_median_le_1) };
+  const tileSummary = tileSkillSummary(tileSk, [...new Set(forecast.map((f) => f.tile))]);
+  report.tile_skill = { ...tileSummary.summary, tiles: tileSummary.tiles };
   const issued = issuedAt ?? ref.toISOString();
   const through = dayStr(dayNum(`${addMonths(lastMonth, 1)}-01`) - 1);
   const stamp = { target_month: target, last_observed_month: lastMonth, issued_at: issued, based_on_data_to: through };
@@ -487,18 +564,18 @@ export function runOutlook({ dataDir, liveDir = null, outDir, modelOut, now = nu
     if (!byTile.has(f.tile)) byTile.set(f.tile, { ...stamp, cell: [], p: [], no_skill: [], median: [] });
     const t = byTile.get(f.tile);
     const p = round(v.score(f), 3);
-    const ns = f.med > NO_SKILL_MEDIAN ? 0 : 1;
+    const ns = f.med > NO_SKILL_MEDIAN && tileOk(f.tile) ? 0 : 1;
     t.cell.push(f.cell); t.p.push(p); t.no_skill.push(ns); t.median.push(round(f.med, 2));
     sumP += p; noSkill += ns;
   }
-  const hind = hindcastOf(v, manifest.month0, { issuedAt: issued, cells });
+  const hind = hindcastOf(v, manifest.month0, { issuedAt: issued, cells, tileOk });
   const outManifest = { schema: 1, status: 'experimental', mode, ...stamp,
     ...(mode === 'hindcast' ? { hindcast_note: `latest complete month is ${complete}; the newest data this output has is ${lastMonth}` } : {}),
     median_years: medianYearsOf(cells, monthIndex(target) - monthIndex(manifest.month0)),
     nrt_months: nrtMonths.length ? [nrtMonths[0], nrtMonths.at(-1)] : null,
     dataVersion: manifest.dataVersion, grid: { res: 1, tile_deg: 10 },
     tiles: [...byTile.keys()].sort(), cells: forecast.length, no_skill_cells: noSkill, no_skill_share: round(forecast.length ? noSkill / forecast.length : 0),
-    nino34: ninoUsed, model: decision.model, mean_p: round(forecast.length ? sumP / forecast.length : null), skill: model.metrics, no_skill_share_of_test: round(v.no_skill_share_of_test), method: model.method };
+    tile_skill: tileSummary.summary, nino34: ninoUsed, model: decision.model, mean_p: round(forecast.length ? sumP / forecast.length : null), skill: model.metrics, no_skill_share_of_test: round(v.no_skill_share_of_test), method: model.method };
   if (outDir) {
     fs.mkdirSync(path.join(outDir, 'tiles'), { recursive: true });
     for (const [id, t] of byTile) fs.writeFileSync(path.join(outDir, 'tiles', `${id}.json`), `${JSON.stringify(t)}\n`);

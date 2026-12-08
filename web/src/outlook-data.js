@@ -31,7 +31,7 @@ export const parseTile = (id, tile, { checked = false } = {}) => {
     const w = lon - 0.5;
     const s = lat - 0.5;
     out.push({
-      key: `${w},${s}`, w, s, p, noSkill: tile.no_skill[i] === 1, median: tile.median[i],
+      key: `${w},${s}`, w, s, tile: id, p, noSkill: tile.no_skill[i] === 1, median: tile.median[i],
       ...(checked ? { observed: tile.observed[i] === 1, value: tile.value[i] } : {}),
     });
   }
@@ -76,10 +76,24 @@ export const trackRecord = (manifest, report) => {
 };
 
 /**
+ * The 10 deg tiles that passed the per-tile skill gate (gate V9 rule S), from the unchecked
+ * manifest's tile_skill or the report's; null when neither has one (an outlook built before the gate).
+ */
+export const shownTiles = (manifest, report) => {
+  const shown = (manifest?.tile_skill ?? report?.tile_skill)?.shown;
+  return Array.isArray(shown) && shown.every((id) => typeof id === 'string') ? new Set(shown) : null;
+};
+
+/** [from, to] years of the test window the skill was measured on (report.json), or null. */
+export const testYears = (report) => (isYm(report?.test?.from) && isYm(report?.test?.to) ? [report.test.from.slice(0, 4), report.test.to.slice(0, 4)] : null);
+
+/**
  * Loads both months. Each month fails on its own: a missing or invalid file leaves that month out.
  * Resolves to {months, track, liveFailed}: the current outlook first (it is what people open the tab
  * for), then the checked hindcast; months is empty when nothing loaded. liveFailed is true when the
- * unchecked slot did not load.
+ * unchecked slot did not load. A no-skill square whose tile failed the skill gate has `tileHidden`, a
+ * square whose tile passed `tilePassed`;
+ * each month carries `testYears`.
  */
 export const loadOutlook = async ({ fetchFn = (...a) => fetch(...a), urls = OUTLOOK_URLS } = {}) => {
   const json = async (url) => {
@@ -107,9 +121,16 @@ export const loadOutlook = async ({ fetchFn = (...a) => fetch(...a), urls = OUTL
     .sort((a, b) => Number(b.live) - Number(a.live));
   const trainedTo = rep?.counts?.train_to ?? months.find((m) => m.trainedTo)?.trainedTo ?? null;
   const baseRate = isNum(rep?.references?.constant) ? rep.references.constant : null;
+  const shown = shownTiles(unchecked.status === 'fulfilled' ? unchecked.value.manifest : null, rep);
+  const years = testYears(rep);
   for (const m of months) {
     m.trainedTo ??= trainedTo;
     m.baseRate = m.checked ? baseRate : null;
+    m.testYears = years;
+    for (const q of m.squares.values()) {
+      q.tileHidden = Boolean(shown && q.noSkill && !shown.has(q.tile));
+      q.tilePassed = Boolean(shown && shown.has(q.tile));
+    }
   }
   // The unchecked month's archive end is the last observed month; the checked one has its outcome.
   const archiveEnd = months.find((m) => !m.checked)?.archiveEnd ?? months.find((m) => m.checked)?.target ?? null;

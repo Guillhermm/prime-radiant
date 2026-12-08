@@ -1,6 +1,10 @@
 // Fills the archive gap after the yearly country files with the FIRMS area API (needs MAP_KEY in the
 // environment or in .env; the key is never logged, written or left in an error message).
 //   node tools/fetch-area.mjs --from 2026-01-01 --to 2026-10-31 [--out raw/area-2026] [--delay 1500]
+//       [--world | --bbox w,s,e,n]   (default: the Brazil domain box)
+// Pacing: before each request the key's transaction count is read from /mapserver/mapkey_status; when the
+// request (estimated at TX_PER_DAY_WORLD per day and product for the whole world, 1 per day otherwise)
+// would push the 10-minute window over its limit, the run polls until it fits.
 // Per sensor family and day the standard-processing (SP) product is used where FIRMS has it (asked of
 // the data availability endpoint each run), else near-real-time (NRT). Windows are at most 5 days,
 // never cross the SP/NRT boundary or a month end, and are written to
@@ -15,6 +19,10 @@ import { parseArgs } from 'node:util';
 import { polygonsOf, bboxOfPolygons } from '../core/domain.js';
 
 const BASE = 'https://firms.modaps.eosdis.nasa.gov/api/area/csv';
+const STATUS = 'https://firms.modaps.eosdis.nasa.gov/mapserver/mapkey_status/';
+/** Measured on 2026-12-07: one world day of one product costs 36 transactions. */
+export const TX_PER_DAY_WORLD = 36;
+export const WORLD_BBOX = [-180, -90, 180, 90];
 const AVAILABILITY = 'https://firms.modaps.eosdis.nasa.gov/api/data_availability/csv';
 /** Last day each SP product covered on 2026-11-17; a run replaces spTo with what the availability endpoint says. */
 export const FAMILIES = [
@@ -86,6 +94,36 @@ export const loadKey = async (env = process.env, envFile = '.env') => {
 const present = async (p) => (await stat(p).catch(() => null))?.size > 0;
 const sleepFor = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** {limit, used} of the key's current window; null when the endpoint does not answer as expected. */
+export const keyStatus = async ({ key, fetchFn }) => {
+  try {
+    const res = await fetchFn(`${STATUS}?MAP_KEY=${key}`);
+    if (!res.ok) return null;
+    const j = JSON.parse(await res.text());
+    const limit = Number(j.transaction_limit), used = Number(j.current_transactions);
+    return Number.isFinite(limit) && Number.isFinite(used) ? { limit, used } : null;
+  } catch { return null; }
+};
+
+/**
+ * Resolves when `cost` more transactions fit in the window; polls every `poll` ms. Without a status
+ * answer it waits the time `cost` takes at the default rate, so a silent status endpoint never lets
+ * the requests burst past the cap.
+ */
+// FIRMS: 5,000 transactions per 10 minutes per key (/mapserver/mapkey_status, checked 2026-12-07).
+export const DEFAULT_TX_LIMIT = 5000;
+export const TX_WINDOW_MS = 600000;
+
+export const waitForBudget = async ({ cost, key, fetchFn, sleep, poll = 60000, log = () => {} }) => {
+  for (;;) {
+    const st = await keyStatus({ key, fetchFn });
+    if (!st) { await sleep(Math.ceil((cost / DEFAULT_TX_LIMIT) * TX_WINDOW_MS)); return; }
+    if (st.used + cost <= st.limit) return;
+    log(`fetch-area: ${st.used}/${st.limit} transactions used, waiting for the window`);
+    await sleep(poll);
+  }
+};
+
 const getWindow = async ({ w, bbox, key, fetchFn, sleep, retries }) => {
   const url = `${BASE}/${key}/${w.source}/${bbox.join(',')}/${w.days}/${w.start}`;
   for (let attempt = 0; ; attempt++) {
@@ -129,7 +167,7 @@ export const prune = async (out, windows, families = FAMILIES) => {
   return removed;
 };
 
-export const fetchArea = async ({ from, to, out, bbox, key, families = null, fetchFn = fetch, delay = 1500, sleep = sleepFor, retries = 2, log = console.log }) => {
+export const fetchArea = async ({ from, to, out, bbox, key, families = null, fetchFn = fetch, delay = 1500, sleep = sleepFor, retries = 2, log = console.log, perDay = 1, poll = 60000, pace = false }) => {
   if (!key) throw new Error('fetch-area: MAP_KEY is not set (environment or .env)');
   // The key becomes a URL path segment, so anything but letters and digits could reroute the request.
   if (!/^[A-Za-z0-9]+$/.test(key)) throw new Error('fetch-area: MAP_KEY must be letters and digits only');
@@ -141,6 +179,7 @@ export const fetchArea = async ({ from, to, out, bbox, key, families = null, fet
     const dest = join(out, fileOf(w));
     if (await present(dest)) continue;
     await mkdir(join(out, w.source), { recursive: true });
+    if (pace) await waitForBudget({ cost: perDay * w.days, key, fetchFn, sleep, poll, log });
     const body = await getWindow({ w, bbox, key, fetchFn, sleep, retries });
     await writeFile(`${dest}.part`, w.product === 'NRT' ? withType(body) : body);
     await rename(`${dest}.part`, dest);
@@ -162,14 +201,20 @@ export const domainBbox = async (file = 'pipeline/domain/brazil.geojson') => {
 };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { values } = parseArgs({ options: { from: { type: 'string' }, to: { type: 'string' }, out: { type: 'string', default: 'raw/area-2026' }, delay: { type: 'string', default: '1500' } } });
+  const { values } = parseArgs({ options: { from: { type: 'string' }, to: { type: 'string' }, out: { type: 'string', default: 'raw/area-2026' }, delay: { type: 'string', default: '1500' }, world: { type: 'boolean', default: false }, bbox: { type: 'string' } } });
   const delay = Number(values.delay);
   if (!validDate(values.from) || !validDate(values.to) || values.from > values.to || !(delay >= 0)) {
     console.error('fetch-area: --from and --to are required, as real YYYY-MM-DD dates, from <= to; --delay is milliseconds >= 0');
     process.exit(2);
   }
+  const custom = values.bbox?.split(',').map(Number);
+  if (values.world && values.bbox || (custom && !(custom.length === 4 && custom.every(Number.isFinite)))) {
+    console.error('fetch-area: use either --world or --bbox w,s,e,n (four numbers)');
+    process.exit(2);
+  }
   const key = await loadKey();
-  fetchArea({ from: values.from, to: values.to, out: values.out, bbox: await domainBbox(), key, delay })
+  const bbox = values.world ? WORLD_BBOX : custom ?? await domainBbox();
+  fetchArea({ from: values.from, to: values.to, out: values.out, bbox, key, delay, perDay: values.world ? TX_PER_DAY_WORLD : 1, pace: true, retries: 5 })
     .then((r) => console.log(`fetch-area: ${r.windows} windows, ${r.fetched} fetched`))
     .catch((e) => { console.error(redact(e.message, key)); process.exit(1); });
 }

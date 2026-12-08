@@ -49,3 +49,18 @@ test('cells in no polygon belong to no region, and none is counted twice', () =>
   assert.equal(count(masks[0]) + count(masks[1]), 15 + 12);
   assert.equal(createMask(masks[0]).has(1105 + 0, 1100) || createMask(masks[1]).has(1105, 1100), false);
 });
+
+test('features that share an ISO id form one region, named by their distinct names, so ids stay unique', () => {
+  const masks = regionMasks(fc(
+    feature('FX-A', box(10, 20, 10.5, 20.3), { name: 'North' }),
+    feature('FX-B', box(12, 20, 12.5, 20.3)),
+    feature('FX-A', box(11, 20, 11.5, 20.3), { name: 'South' }),
+    feature('FX-C', box(13, 20, 13.2, 20.3), { name: 'One' }),
+    feature('FX-C', box(13.5, 20, 13.7, 20.3), { name: 'One' }),
+    ...['a', 'b', 'c', 'd'].map((n, i) => feature('FX-D', box(14 + i, 20, 14.2 + i, 20.3), { name: n })),
+  ));
+  assert.deepEqual(masks.map((m) => [m.id, m.name]), [['FX-A', 'North / South'], ['FX-B', 'FX-B'], ['FX-C', 'One'], ['FX-D', 'a, b and 2 more']]);
+  const [a] = masks;
+  assert.deepEqual([a.bbox, count(a)], [[10, 20, 11.5, 20.3], 30]);
+  for (const m of masks) assert.deepEqual(validateRegionMask(m), []);
+});

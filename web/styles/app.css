@@ -405,6 +405,7 @@ html.query-open:has(.query-form.is-centered) { overflow: hidden; }
   display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.625rem 1rem; border-radius: var(--radius-ctl);
   background: var(--color-caveat-bg); border: 1px solid color-mix(in srgb, var(--color-caveat-border) 35%, transparent); color: var(--color-caveat-text); font-size: 0.875rem;
 }
+.caveat-static { margin-block-start: 0.5rem; }
 .caveat-line .icon { inline-size: 1.125rem; block-size: 1.125rem; color: var(--color-fire); }
 .caveat-more { margin-inline-start: auto; min-block-size: 2.25rem; padding: 0 0.25rem; border: 0; background: none; color: var(--color-text); font-weight: 600; text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; }
 
