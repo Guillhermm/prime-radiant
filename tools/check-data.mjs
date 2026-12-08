@@ -55,7 +55,7 @@ export const pool = async (items, limit, fn) => {
  * @returns {Promise<{checked: number, problems: {url: string, problem: string}[]}>}
  * A network failure is a problem of that URL, not a crash.
  */
-export const probe = async ({ site = DEFAULT_SITE, concurrency = 4, fetchFn = (...a) => fetch(...a), log = () => {} } = {}) => {
+export const probe = async ({ site = DEFAULT_SITE, concurrency = 4, fetchFn = (url) => fetch(url, { signal: AbortSignal.timeout(30000) }), log = () => {} } = {}) => {
   const root = `${site.replace(/\/+$/, '')}/`;
   const problems = [];
   let checked = 0;
