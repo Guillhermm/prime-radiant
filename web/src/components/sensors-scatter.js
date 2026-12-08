@@ -140,6 +140,8 @@ export const mount = (container, deps) => {
   const hide = () => { focusRing.setAttribute('visibility', 'hidden'); };
 
   const paint = () => {
+    // A repaint swaps the svg; a keyboard user on the old one keeps focus on the new one.
+    const hadFocus = Boolean(svg) && document.activeElement === svg;
     const { summary, sensors } = d;
     if (typeof summary.R?.value !== 'number') { container.replaceChildren(); return; }
     if (!card.isConnected) container.replaceChildren(card);
@@ -198,6 +200,7 @@ export const mount = (container, deps) => {
       if (ev.key === 'Escape') hide();
     });
     plotHost.replaceChildren(svg);
+    if (hadFocus) svg.focus();
   };
   paint();
   return {
