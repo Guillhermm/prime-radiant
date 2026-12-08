@@ -44,7 +44,7 @@ prime-radiant/
                      states, export-menu, sensor-chart (K), anomaly-layer, anomaly-summary, live-view
   fixtures/        tiny manifest, 3 tiles, 50-row FIRMS CSV per sensor, NRT CSV, live response (owner K)
   test/            unit tests sit next to the module (*.test.js); test/integration, test/e2e
-  docs/            method.md (K), ux.md (G), data.md (K), deploy.md (K), README links
+  docs/            method.md (K), ux.md (G), data.md (K), deploy.md (K), architecture.md, README links
   .github/workflows/ci.yml (G), live.yml (K, M3)
   vercel.json      headers, CSP (K in M0, G edits from M1)
 ```
