@@ -17,7 +17,6 @@ The plan is `docs/roadmap.md`. Task IDs: `K` = Kaue (data and science), `G` = Gu
 - `pipeline/` FIRMS archive CSV to tiles and manifest (Kaue)
 - `fixtures/` hand-built test data with known answers (Kaue)
 - `web/` the static app (Guilherme)
-- `api/` Vercel function for the keyed FIRMS live proxy (Guilherme)
 - `tools/` local server, synthetic data generator, icon and contrast scripts (Guilherme)
 - `docs/` roadmap, method, data, deploy, ux, demo
 - `raw/` (archive downloads), `data/` (generated tiles) and `.env*` are never committed.

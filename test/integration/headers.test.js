@@ -87,10 +87,10 @@ test('the service worker is served at /sw.js, scope /, so it needs no Service-Wo
   assert.match(readFileSync(new URL('../../web/sw.js', import.meta.url), 'utf8'), /unregister\(\)/);
 });
 
-test('.vercelignore deploys only web/, core/ and api/: a data/ folder would shadow the /data/ rewrite', () => {
+test('.vercelignore deploys only web/ and core/: a data/ folder would shadow the /data/ rewrite', () => {
   const lines = readFileSync(new URL('../../.vercelignore', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#'));
   assert.equal(lines[0], '/*', 'ignore everything first');
-  assert.deepEqual(lines.filter((l) => l.startsWith('!')).sort(), ['!/api', '!/core', '!/vercel.json', '!/web']);
+  assert.deepEqual(lines.filter((l) => l.startsWith('!')).sort(), ['!/core', '!/vercel.json', '!/web']);
   assert.ok(lines.includes('*.test.js'), 'test files are not deployed');
 });
 

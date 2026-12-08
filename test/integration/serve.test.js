@@ -25,7 +25,7 @@ test('serves web/ and core/ with the security headers', async () => {
 });
 
 test('does not serve what the deploy leaves out', async () => {
-  for (const path of ['/raw/x', '/pipeline/', '/api/live.js', '/docs/deploy.md', '/test/smoke.test.js', '/package.json', '/.git/config', '/core/grid.test.js', '/src/state.test.js', '/../package.json', '/web/%2e%2e/package.json']) {
+  for (const path of ['/raw/x', '/pipeline/', '/docs/deploy.md', '/test/smoke.test.js', '/package.json', '/.git/config', '/core/grid.test.js', '/src/state.test.js', '/../package.json', '/web/%2e%2e/package.json']) {
     assert.equal((await get(path)).status, 404, path);
   }
 });

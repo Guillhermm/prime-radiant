@@ -41,7 +41,7 @@ test('shellUrls resolves against the scope, so localhost and production share on
   assert.ok(shellUrls('https://primeradiant.zenus.systems/').includes('https://primeradiant.zenus.systems/src/main.js'));
 });
 
-test('routing: shell, data, api, tiles and non-GET', () => {
+test('routing: shell, data, tiles and non-GET', () => {
   assert.equal(routeFor(req('http://localhost:8433/src/main.js'), SCOPE), 'shell');
   assert.equal(routeFor(req('http://localhost:8433/?fixtures=1'), SCOPE), 'shell');
   assert.equal(routeFor(req('http://localhost:8433/core/grid.js'), SCOPE), 'shell');
@@ -51,7 +51,6 @@ test('routing: shell, data, api, tiles and non-GET', () => {
   assert.equal(routeFor(req('http://localhost:8433/data/hotspots/x17y13.json'), SCOPE), 'bypass');
   assert.equal(routeFor(req('http://localhost:8433/data/v/20261115/tiles/1/hotspots.json'), SCOPE), 'network-first', 'only the folder is bypassed');
   assert.equal(routeFor(req('http://localhost:8433/fixtures/manifest.json'), SCOPE), 'network-first');
-  assert.equal(routeFor(req('http://localhost:8433/api/live?bbox=1,2,3,4'), SCOPE), 'network-only');
   assert.equal(routeFor(req('https://tile.openstreetmap.org/3/1/2.png'), SCOPE), 'bypass');
   assert.equal(routeFor(req('http://localhost:8433/src/main.js', 'POST'), SCOPE), 'bypass');
   assert.equal(routeFor(req('http://localhost:8433/unknown.js'), SCOPE), 'bypass');
