@@ -1,4 +1,5 @@
 import { tilesForBbox } from '../../core/tiles.js';
+import { HOTSPOT_FIELDS } from '../../core/schema.js';
 import { createMask } from '../../core/domain.js';
 import { monthLabel as yearMonthLabel } from './format.js';
 
@@ -6,7 +7,7 @@ import { monthLabel as yearMonthLabel } from './format.js';
 export const FIRMS_ARCHIVE_URL = 'https://firms.modaps.eosdis.nasa.gov/download/';
 export const FIRMS_ARCHIVE_LABEL = 'Full hotspot archive at NASA FIRMS';
 
-export const HOTSPOT_FIELDS = ['latitude', 'longitude', 'acq_date', 'acq_time', 'sensor', 'satellite', 'confidence', 'frp', 'daynight', 'type', 'product'];
+export { HOTSPOT_FIELDS };
 
 /** "2026-11" to "November 2026". */
 export const monthLabel = (ym) => yearMonthLabel(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)));
@@ -16,18 +17,6 @@ export const hotspotLabel = (info) => (info?.month ? `Hotspots, ${monthLabel(inf
 
 /** The hotspot tiles an area touches: those of its bbox (a mask's own bbox) that the manifest lists. */
 export const hotspotTileIds = (info, { bbox, mask = null }) => tilesForBbox(mask?.bbox ?? bbox, { tiles: info.tiles });
-
-/** Problems with a hotspot tile, [] when it is usable: the month and fields must be the manifest's. */
-export const hotspotTileErrors = (doc, info) => {
-  if (!doc || typeof doc !== 'object') return ['not an object'];
-  const e = [];
-  if (doc.schema !== 1) e.push('schema must be 1');
-  if (doc.month !== info.month) e.push(`month ${doc.month} is not the manifest's ${info.month}`);
-  if (!Array.isArray(doc.fields) || doc.fields.join() !== info.fields?.join()) e.push('fields differ from the manifest');
-  else if (!['latitude', 'longitude'].every((f) => doc.fields.includes(f))) e.push('fields lack latitude or longitude');
-  if (!Array.isArray(doc.rows) || doc.rows.some((r) => !Array.isArray(r) || r.length !== doc.fields.length)) e.push('rows must be arrays as long as fields');
-  return e;
-};
 
 const STEP = 1e5; // microdegrees per 0.1 deg cell, as core/grid.js
 const fineCell = (lon, lat) => {

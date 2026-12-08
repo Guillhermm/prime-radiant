@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FIRMS_ARCHIVE_URL, HOTSPOT_FIELDS, areaTest, hotspotCsv, hotspotLabel, hotspotNotes, hotspotTileErrors, hotspotTileIds, metaLine, monthLabel, provenanceLines } from './hotspots.js';
+import { FIRMS_ARCHIVE_URL, HOTSPOT_FIELDS, areaTest, hotspotCsv, hotspotLabel, hotspotNotes, hotspotTileIds, metaLine, monthLabel, provenanceLines } from './hotspots.js';
 
 const INFO = { month: '2026-11', tiles: ['x17y13', 'x18y13', 'x0y15', 'x35y15'], fields: HOTSPOT_FIELDS, count: 5 };
 const row = (lat, lon, extra = {}) => {
@@ -24,15 +24,6 @@ test('hotspotTileIds: only the listed tiles the area touches, a mask by its own 
   assert.deepEqual(hotspotTileIds(INFO, { bbox: [60, 0, 61, 1] }), [], 'no listed tile');
   assert.deepEqual(hotspotTileIds(INFO, { bbox: [-90, 0, -89, 1], mask: { bbox: [-9, 41, -8, 42] } }), ['x17y13']);
   assert.deepEqual(hotspotTileIds(INFO, { bbox: [179, 60, -179, 61] }).sort(), ['x0y15', 'x35y15']);
-});
-
-test('hotspotTileErrors: schema, month and fields must match the manifest, rows as long as fields', () => {
-  assert.deepEqual(hotspotTileErrors(doc([row(45, -5)]), INFO), []);
-  assert.match(hotspotTileErrors({ ...doc([]), month: '2026-10' }, INFO)[0], /month/);
-  assert.match(hotspotTileErrors({ ...doc([]), fields: ['a'] }, INFO)[0], /fields/);
-  assert.match(hotspotTileErrors(doc([[1, 2]]), INFO)[0], /rows/);
-  assert.match(hotspotTileErrors({ ...doc([]), schema: 2 }, INFO)[0], /schema/);
-  assert.deepEqual(hotspotTileErrors(null, INFO), ['not an object']);
 });
 
 test('areaTest: a bbox takes the detections whose 0.1 degree cell center is inside, like core; a mask its cells', () => {

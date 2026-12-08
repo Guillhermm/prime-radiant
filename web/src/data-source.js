@@ -1,9 +1,8 @@
-import { validateManifest, validateTile, validateDomain, validateRegionMask, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile, validateMasked, validatePersistent } from '../../core/schema.js';
+import { validateManifest, validateTile, validateDomain, validateRegionMask, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile, validateMasked, validatePersistent, validateHotspots } from '../../core/schema.js';
 import { tilesForBbox, cellCount, fallbackLevels, MAX_FINE_CELLS } from '../../core/index.js';
 import { createDomain } from '../../core/domain.js';
 import { parseTileId } from '../../core/grid.js';
 import { REGION_ID_RE } from './state.js';
-import { hotspotTileErrors } from './hotspots.js';
 
 // kind: 'network' | 'http' | 'parse' | 'invalid' | 'aborted' | 'bbox'; status is set on 'http'.
 export class DataSourceError extends Error {
@@ -248,8 +247,8 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     return Promise.all(ids.filter((t) => listed.has(t)).map(async (id) => {
       const url = hotspotUrl(m, id, root);
       const doc = await getJson(url);
-      const errors = hotspotTileErrors(doc, info);
-      if (errors.length) throw new DataSourceError('invalid', `hotspots ${id}: ${errors[0]}`, { url, errors });
+      const errors = validateHotspots(doc, { tile: id, manifest: m });
+      if (errors.length) throw new DataSourceError('invalid', `hotspots ${id}: ${errors[0].message}`, { url, errors });
       return doc;
     }));
   };

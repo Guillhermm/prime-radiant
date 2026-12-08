@@ -356,7 +356,7 @@ test('persistent.json (gate V10 rule P): only with a manifest entry, fetched onc
 test('hotspots: the listed tiles asked for, validated against the manifest; a bad tile or no block rejects', async () => {
   assert.equal(hotspotUrl(manifest, 'x17y13', '../'), '../fixtures/hotspots/x17y13.json');
   assert.throws(() => hotspotUrl(manifest, '../x'));
-  const tile = { schema: 1, month: '2026-11', fields: HS_FIELDS, rows: [[45, -5, '2026-11-03', '0412', 'VIIRS', 'N', 'n', 3.1, 'N', null, 'SP']] };
+  const tile = { schema: 1, month: '2026-11', fields: HS_FIELDS, rows: [[45, -5, '2026-11-03', '0412', 'viirs', 'SNPP', 'n', 3.1, 'N', null, 'SP']] };
   const f = withExtra({ hotspots: HS }, { 'hotspots/x17y13.json': tile, 'hotspots/x18y13.json': tile });
   assert.deepEqual(await src(f).hotspots(['x17y13', 'x18y13']), [tile], 'x18y13 is not listed: not asked for');
   assert.deepEqual(f.calls.filter((u) => u.includes('hotspots/')), ['../fixtures/hotspots/x17y13.json']);
