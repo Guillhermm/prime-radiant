@@ -50,7 +50,7 @@ test('caveats: only those the build implies without an area, the area\'s own whe
   const area = [caveat('unit-fire-cell-days'), caveat('regional-ratio'), caveat('anomaly-rule')];
   const m = methodModel(manifest, { caveats: area });
   assert.deepEqual(m.caveats.map((c) => c.id), ['unit-fire-cell-days', 'regional-ratio'], 'kind caveat only');
-  assert.equal(m.caveatsTitle, 'Caveats for this area');
+  assert.equal(m.caveatsTitle, 'More caveats for this area');
   assert.equal(methodModel(manifest).caveatsTitle, 'Caveats');
 });
 

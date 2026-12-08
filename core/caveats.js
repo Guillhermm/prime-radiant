@@ -27,13 +27,13 @@ export const NRT_CITATION =
   'VIIRS NOAA-20 VJ114IMGT NRT (doi:10.5067/FIRMS/VIIRS/VJ114IMGT_NRT.002).';
 
 const DEFS = [
-  ['unit-fire-cell-days', 'caveat', 'Counts are fire-cell-days.',
+  ['unit-fire-cell-days', 'caveat', 'Counts are fire-cell-days, not burned area.',
     'Counts are fire-cell-days (a 0.1 degree cell with at least one detection on a day), not fires, fire size or burned area.'],
   ['estimated-before-viirs', 'caveat', 'Values before VIIRS are estimates.',
     'Values before the VIIRS era (and after S-NPP ends) are estimates scaled to VIIRS-equivalent: MODIS x R or NOAA-20 x K, not observations. R is fit on 2012-2021; applied to the larger fire years of 2002-2007 it likely overestimates them.'],
   ['no-confidence-filter', 'caveat', 'No confidence filter applied.',
     'Detections of every confidence level are counted, so some may be false alarms. Only presumed vegetation fires (FIRMS type 0) are kept.'],
-  ['detection-limits', 'caveat', 'Zero means none detected.',
+  ['detection-limits', 'caveat', 'Zero means none detected, not none burning.',
     'Clouds, smoke and overpass timing hide fires. Zero means none detected, not none burning.'],
   ['archive-lag', 'caveat', 'The latest month may lag.',
     'The latest archived month may lag the calendar month, and a partial month is not comparable to a full one.'],
@@ -170,3 +170,97 @@ export function caveatsFor(result, { gates = DEFAULT_GATES, live = false, flags 
   for (const f of have) on.add(f);
   return CAVEAT_IDS.filter((id) => on.has(id)).map((id) => caveat(id, gates));
 }
+
+/** "21", "less than 1" when a nonzero share rounds to 0, and never 100 below a whole. */
+const pctText = (share) => {
+  const pct = Math.min(Math.round(share * 100), share < 1 ? 99 : 100);
+  return pct === 0 && share > 0 ? 'less than 1' : String(pct);
+};
+
+/** Gate V10 rule P, the wording of docs/gates/V10.md; the share sentence is left out when the share is null. */
+export const persistentWarning = (cells, share) => `${cells} grid ${cells === 1 ? 'cell' : 'cells'} here showed heat on at least a quarter of days in 10 of the last 12 months, in every season. That fits an industrial source (gas flare, mine, plant) or a long-smoldering peat fire, not a passing vegetation fire.${share === null ? '' : ` ${cells === 1 ? 'It holds' : 'They hold'} ${pctText(share)}% of this area's detections over the last 12 months, so recent highs here, especially outside the fire season, may come from ${cells === 1 ? 'it' : 'them'}.`}`;
+
+/** Gate V12 C3: what the anomalies and records leave out; the calendar and the export keep it. */
+export const exclusionText = ({ cells, fireCellDays = null }) =>
+  `${cells.toLocaleString('en-US')} ${cells === 1 ? 'cell' : 'cells'} excluded from anomalies and records${fireCellDays === null ? '' : `, ${fireCellDays.toLocaleString('en-US')} fire-cell-days`}; the calendar and the export still count them.`;
+
+// Gate V12 A caveats, in the gate's numbers.
+export const R_YEAR_ERROR = 'In a single year the estimate can be off by up to 16% in boreal regions, California and northern Australia.';
+export const R_DRIFT = 'After the 2012-2021 fit window the ratio drifts: tested on 2022-2025, estimates were off by up to 15% (California, Canada).';
+
+/** Gate V12 D: always shown, in this order. */
+export const FIXED_IDS = Object.freeze(['unit-fire-cell-days', 'detection-limits']);
+/** Gate V12 D: at most this many triggered caveats sit next to the fixed ones. */
+export const MAX_TRIGGERED = 2;
+
+/**
+ * @typedef {{
+ *   staticSources?: {share: number, warn: boolean}|null,
+ *   persistent?: {cells: number, share: number|null, warn: boolean}|null,
+ *   exclusion?: {cells: number, fireCellDays: number|null, applied?: boolean}|null,
+ *   estimate?: {months: number, fallback?: boolean, lowConfidence?: boolean, afterFit?: boolean}|null,
+ *   nrt?: {provisional?: boolean, outageFilled?: boolean}|null,
+ *   sparse?: {noMedian?: boolean, zeroMedian?: boolean}|null,
+ * }} AreaSignals What the shown months of one area carry. `estimate.months` counts the shown
+ * MODIS x R months; `afterFit` is true when one of them is after 2021.
+ * @typedef {{id: string, label: string, short: string, texts: string[], covers: string[]}} Triggered `label` names it in the phone summary
+ */
+
+/**
+ * Every triggered caveat for an area, ranked by how much it can change the number shown
+ * (gate V12 D): static or persistent sources, then MODIS x R estimates, then NRT or outage
+ * fill, then a sparse baseline. `covers` names the catalog items each one stands for.
+ * @param {AreaSignals} s
+ * @returns {Triggered[]}
+ */
+export const triggeredCaveats = (s = {}) => {
+  const out = [];
+  const w = s.staticSources?.warn ? staticSourcesWarning(s.staticSources.share) : null;
+  const p = s.persistent?.warn ? persistentWarning(s.persistent.cells, s.persistent.share) : null;
+  if (w || p) {
+    const texts = [w, p, s.exclusion?.cells && s.exclusion.applied !== false ? exclusionText(s.exclusion) : null].filter(Boolean);
+    out.push({ id: 'sources', label: 'Static heat sources', short: 'Static heat sources may be counted in this area.', texts, covers: ['static-sources'] });
+  }
+  const e = s.estimate;
+  if (e?.months > 0) {
+    const texts = [caveat('estimated-before-viirs').long, R_YEAR_ERROR];
+    const covers = ['estimated-before-viirs', 'estimated'];
+    if (e.fallback) { texts.push(caveat('regional-ratio').long); covers.push('regional-ratio'); }
+    if (e.lowConfidence) { texts.push(caveat('low-confidence').long); covers.push('low-confidence'); }
+    if (e.afterFit) texts.push(R_DRIFT);
+    out.push({ id: 'estimate', label: 'Estimates', short: e.fallback || e.lowConfidence ? 'Estimates with a borrowed or uncertain ratio.' : 'Estimates, not observations.', texts, covers });
+  }
+  if (s.nrt?.provisional || s.nrt?.outageFilled) {
+    const texts = [];
+    const covers = [];
+    if (s.nrt.provisional) { texts.push(caveat('nrt-provisional').long); covers.push('nrt-provisional'); }
+    if (s.nrt.outageFilled) { texts.push(caveat('viirs-outage-filled').long); covers.push('viirs-outage-filled'); }
+    out.push({ id: 'nrt', label: s.nrt.provisional ? 'Provisional months' : 'Outage fill', short: s.nrt.provisional ? 'Some months shown are provisional.' : 'An S-NPP outage month was filled.', texts, covers });
+  }
+  if (s.sparse?.noMedian || s.sparse?.zeroMedian) {
+    const texts = [];
+    if (s.sparse.zeroMedian) texts.push(caveat('sparse-baseline').long);
+    if (s.sparse.noMedian) texts.push('The latest month has fewer than 5 complete earlier years, so it has no median to compare with.');
+    out.push({ id: 'sparse', label: 'Sparse baseline', short: 'Sparse baseline.', texts, covers: ['sparse-baseline'] });
+  }
+  return out;
+};
+
+/**
+ * Gate V12 D: the caveat strip shows the two fixed caveats and the first MAX_TRIGGERED
+ * triggered ones; `rest` is everything else for the About drawer, the triggered ones that did
+ * not fit first, then the area's other `caveat` items from caveatsFor (`all`).
+ * @param {AreaSignals} signals
+ * @param {{all?: Caveat[], gates?: Record<string, string>}} [opts]
+ * @returns {{fixed: Caveat[], triggered: Triggered[], rest: Caveat[]}}
+ */
+export const selectCaveats = (signals, { all = [], gates = DEFAULT_GATES } = {}) => {
+  const ranked = triggeredCaveats(signals);
+  const covered = new Set([...FIXED_IDS, ...ranked.flatMap((t) => t.covers)]);
+  const overflow = ranked.slice(MAX_TRIGGERED).map((t) => ({ id: t.id, kind: 'caveat', short: t.short, long: t.texts.join(' '), preliminary: false }));
+  return {
+    fixed: FIXED_IDS.map((id) => caveat(id, gates)),
+    triggered: ranked.slice(0, MAX_TRIGGERED),
+    rest: [...overflow, ...all.filter((c) => c.kind === 'caveat' && !covered.has(c.id))],
+  };
+};

@@ -1,5 +1,5 @@
 import { areaKm2, seriesForAoi, seriesForLevels, harmonize, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount, MAX_FINE_CELLS, maskedShare, maskedShareWarns, maskedInBbox, persistentInBbox, persistentShare, persistentWarns, persistentExclusion, exclusionSummary } from '../../core/index.js';
-import { caveatsFor, NRT_CITATION } from '../../core/caveats.js';
+import { caveatsFor, selectCaveats, NRT_CITATION } from '../../core/caveats.js';
 import { FIRMS_ACKNOWLEDGMENT, METHOD_URL, NATURAL_EARTH_CREDIT, currentCitation } from '../../core/citation.js';
 
 // The acknowledgment has its own header line, so the citation line does not repeat it.
@@ -45,6 +45,30 @@ export const isProvisional = (manifest, sourceId, ym) => Boolean(sourceId) && (m
 
 /** The factor core applied in month `ym` (per-month when core used per-month ratios). */
 export const factorFor = (ratio, ym) => (ratio?.perMonth ? ratio.perMonth[Number(ym.slice(5)) - 1].value : ratio?.value ?? null);
+
+/**
+ * Gate V12 D: what the shown months of an area carry, for core's selectCaveats. The sparse
+ * baseline is read on the latest month, the one the verdict compares; `exclusion` is the rule-P
+ * exclusion summary (gate V12 C3), {cells, fireCellDays}, once the build provides it.
+ */
+export const areaSignals = ({ cells, harmonized, anomaly: an = null, staticSources: statics = null, persistentSources: persistent = null, exclusion = null }) => {
+  const modis = cells.filter((c) => c.source?.id === 'modis');
+  const months = new Set(cells.map(cellMonth));
+  const last = cells[cells.length - 1] ?? null;
+  const zeroFlagged = (an?.labels ?? []).some((l, i) => l.includes('sparse-baseline') && months.has(monthAt(an.start, i)));
+  const R = harmonized?.R ?? null;
+  return {
+    staticSources: statics,
+    persistent,
+    exclusion,
+    estimate: { months: modis.length, fallback: Boolean(R && R.level !== 'aoi'), lowConfidence: Boolean(R && !R.usable), afterFit: modis.some((c) => c.year > 2021) },
+    nrt: { provisional: cells.some((c) => c.provisional), outageFilled: cells.some((c) => c.flags?.includes('viirs-outage-filled')) },
+    sparse: {
+      noMedian: Boolean(last && last.value !== null && last.median === null),
+      zeroMedian: zeroFlagged || Boolean(last && last.value !== null && last.median === 0),
+    },
+  };
+};
 
 /**
  * What supplied each month of core's harmonized series: 'viirs' (S-NPP, observed), 'noaa20'
@@ -199,6 +223,8 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
   const cells = sliceCells(allCells, from, to);
   const provisional = cells.some((c) => c.provisional);
   const statics = staticSources(staticRemoved, { bbox, mask, viirs: aoi.viirs });
+  const persistentAt = persistentSources(persistent, { bbox, mask, sensors });
+  const caveats = caveatsFor({ ...harmonized, anomaly: anomalySeries }, { domain: manifest.domain ?? null, global: !manifest.domain, provisional, staticSources: Boolean(statics?.warn) });
   // Density is per km2 of the 0.1 deg cells holding data (gate V11): inside the domain only, whatever
   // level core summed; a region counts its mask's cells.
   const aoiKm2 = areaKm2(bbox, { ...(domain ? { domain } : {}), ...(mask ? { mask } : {}) });
@@ -218,8 +244,12 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
       : { ...kpis(harmonized, base, manifest, { from, to, sensors }), anomaly: kpis(rankSide.harmonized, baseline(rankSide.harmonized.series, { partialMonths: partialMonthsFor(rankSide.harmonized, manifest) }), manifest, { from, to, sensors: rankSide.sensors }).anomaly },
     exclusion: ex?.excluded.cells ? { ...exclusionSummary({ cells: ex.excluded.cells, all: ex.excluded.all, full: harmonized.series, kept: rankSide.harmonized.series, from, to }), applied: ex.excluded.applied } : null,
     staticSources: statics,
-    persistentSources: persistentSources(persistent, { bbox, mask, sensors }),
-    caveats: caveatsFor({ ...harmonized, anomaly: anomalySeries }, { domain: manifest.domain ?? null, global: !manifest.domain, provisional, staticSources: Boolean(statics?.warn) }),
+    persistentSources: persistentAt,
+    caveats,
+    // Gate V12 D: the strip's fixed and triggered caveats, the rest for the About drawer.
+    caveatView: selectCaveats(areaSignals({ cells, harmonized, anomaly: anomalySeries, staticSources: statics, persistentSources: persistentAt,
+      // Hook for the rule-P exclusion summary (gate V12 C3): pass this result's `exclusion` once it lands.
+      exclusion: null }), { all: caveats }),
     aoiKm2,
   };
 };

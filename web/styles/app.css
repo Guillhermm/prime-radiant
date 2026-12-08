@@ -432,7 +432,9 @@ html.query-open:has(.query-form.is-centered) { overflow: hidden; }
 .caveat-area[open] .caveat-area-chevron { transform: rotate(180deg); }
 .caveat-area-body { display: flex; align-items: flex-start; gap: 0.625rem; padding: 0.625rem 0.875rem; }
 .caveat-area-summary + .caveat-area-body .caveat-area-icon { display: none; }
-.caveat-area-texts { display: grid; gap: 0.5rem; }
+.caveat-area-texts { display: grid; gap: 0.75rem; }
+.caveat-item { display: grid; gap: 0.375rem; }
+.caveat-item + .caveat-item { padding-block-start: 0.75rem; border-block-start: 1px solid var(--color-border); }
 .caveat-area-texts p { margin: 0; }
 .caveat-area-texts p[hidden] { display: none; }
 @media (width > 40rem) {

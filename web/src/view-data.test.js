@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildResult, sliceCells, sliceSeries, csvMeta, isSyntheticManifest, partialMonthsOf, factorFor, sourcesOf } from './view-data.js';
+import { buildResult, sliceCells, sliceSeries, csvMeta, isSyntheticManifest, partialMonthsOf, factorFor, sourcesOf, areaSignals } from './view-data.js';
 import { validateCalendarCell, validateSeries } from '../../core/schema.js';
 import { buildGlobalLevel } from '../../pipeline/levels.js';
 import { cellAreaKm2 } from '../../core/grid.js';
@@ -286,4 +286,38 @@ test('persistent sources: a mask counts its own cells, a bbox across the antimer
   const tiny = { viirs: { start: '2022-07', values: Array(12).fill(0) }, noaa20: { start: '2022-07', values: Array(12).fill(1) } };
   const over = persistentSources(PERSIST, { bbox: BOX, mask, sensors: tiny });
   assert.deepEqual([over.warn, over.share], [true, null], 'flagged count above the total: the line stays, no wrong share');
+});
+
+const cell = (year, month, o = {}) => ({ year, month, value: 5, median: 4, flags: [], provisional: false, source: { id: 'viirs' }, ...o });
+
+test('area signals (gate V12 D): estimates are the shown MODIS x R months; drift only for one after 2021', () => {
+  const R = { level: 'aoi', usable: true };
+  const s = areaSignals({ cells: [cell(2015, 1), cell(2015, 2)], harmonized: { R } });
+  assert.deepEqual(s.estimate, { months: 0, fallback: false, lowConfidence: false, afterFit: false });
+  assert.deepEqual(s.nrt, { provisional: false, outageFilled: false });
+  assert.deepEqual(s.sparse, { noMedian: false, zeroMedian: false });
+  const old = areaSignals({ cells: [cell(2005, 1, { source: { id: 'modis' } }), cell(2015, 1)], harmonized: { R: { level: 'tiles', usable: false } } });
+  assert.deepEqual(old.estimate, { months: 1, fallback: true, lowConfidence: true, afterFit: false });
+  assert.equal(areaSignals({ cells: [cell(2026, 8, { source: { id: 'modis' } })], harmonized: { R } }).estimate.afterFit, true);
+  assert.equal(areaSignals({ cells: [cell(2022, 7, { source: { id: 'noaa20' }, flags: ['estimated', 'viirs-outage-filled'] })], harmonized: { R } }).estimate.months, 0, 'K fill is not R');
+});
+
+test('area signals: NRT and outage fill on shown months, sparse baseline on the latest month or a shown flag', () => {
+  const R = { level: 'aoi', usable: true };
+  assert.equal(areaSignals({ cells: [cell(2026, 9, { provisional: true })], harmonized: { R } }).nrt.provisional, true);
+  assert.equal(areaSignals({ cells: [cell(2022, 7, { flags: ['viirs-outage-filled'] })], harmonized: { R } }).nrt.outageFilled, true);
+  assert.equal(areaSignals({ cells: [cell(2015, 1, { median: 0 })], harmonized: { R } }).sparse.zeroMedian, true);
+  assert.equal(areaSignals({ cells: [cell(2015, 1, { median: null })], harmonized: { R } }).sparse.noMedian, true);
+  assert.equal(areaSignals({ cells: [cell(2015, 1, { value: null, median: null })], harmonized: { R } }).sparse.noMedian, false, 'no value, nothing to compare');
+  const an = { start: '2015-01', labels: [['sparse-baseline'], []] };
+  assert.equal(areaSignals({ cells: [cell(2015, 1), cell(2015, 2)], harmonized: { R }, anomaly: an }).sparse.zeroMedian, true);
+  assert.equal(areaSignals({ cells: [cell(2015, 2)], harmonized: { R }, anomaly: an }).sparse.zeroMedian, false, 'flag outside the shown months');
+});
+
+test('the result carries the strip selection: fixed, triggered and the rest for the drawer', () => {
+  const r = result({ staticRemoved: REMOVED });
+  assert.deepEqual(r.caveatView.fixed.map((c) => c.id), ['unit-fire-cell-days', 'detection-limits']);
+  assert.equal(r.caveatView.triggered[0].id, 'sources');
+  assert.ok(r.caveatView.triggered.length <= 2);
+  assert.ok(!r.caveatView.rest.some((c) => c.id === 'unit-fire-cell-days'));
 });

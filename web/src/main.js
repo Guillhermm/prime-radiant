@@ -445,7 +445,7 @@ export const start = async (root = document.getElementById('app')) => {
   syntheticBand.mount(slots.synthetic, {
     manifest, tagSlot: slots.synthTag, below: [...document.querySelectorAll('.topbar, .page')], onMethod: (btn) => drawer.open(btn),
   });
-  const strip = caveatStrip.mount(slots.caveat, { onReadMore: (btn) => drawer.open(btn) });
+  const strip = caveatStrip.mount(slots.caveat, { onReadMore: (btn) => drawer.open(btn, { at: 'caveats' }) });
   themeControl.mount(slots.themeFoot);
   mountInstall(slots.install);
   const exportCtl = exportMenu.mount(slots.export, {
@@ -579,9 +579,9 @@ export const start = async (root = document.getElementById('app')) => {
     if (st !== 'ready') return;
     detail.close({ restore: false });
     detail.update({ aoiKm2: result.aoiKm2 });
-    drawer.update({ manifest: result.manifest, caveats: result.caveats });
+    drawer.update({ manifest: result.manifest, caveats: result.caveatView.rest });
     paintNote(result);
-    strip.update({ staticSources: result.staticSources, persistentSources: result.persistentSources });
+    strip.update({ caveatView: result.caveatView });
     slots.version.textContent = `Data: ${result.manifest.dataVersion}`;
   });
 

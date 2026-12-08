@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CAVEAT_IDS, DEFAULT_GATES, NO_GATES, caveat, catalog, caveatsFor, staticSourcesWarning } from './caveats.js';
+import { CAVEAT_IDS, DEFAULT_GATES, NO_GATES, FIXED_IDS, MAX_TRIGGERED, R_DRIFT, caveat, catalog, caveatsFor, persistentWarning, selectCaveats, staticSourcesWarning, triggeredCaveats } from './caveats.js';
 
 test('catalog: nine caveats plus anomaly caveats and flags, short and long text, unique ids', () => {
   const all = catalog();
@@ -73,4 +73,87 @@ test('static sources (gate V9 rule W): the item only when asked, the warning in 
     'Persistent industrial heat sources are common here (6% of past detections were removed). Sources that appeared after 2025 may be counted as fire, in standard as well as near-real-time months.');
   assert.match(staticSourcesWarning(0.998), /\(99% of past/);
   assert.match(staticSourcesWarning(1), /\(100% of past/);
+});
+
+test('persistence wording (gate V10 rule P): singular, no share, less than 1, never 100 below a whole', () => {
+  assert.equal(persistentWarning(3, 0.214),
+    '3 grid cells here showed heat on at least a quarter of days in 10 of the last 12 months, in every season. That fits an industrial source (gas flare, mine, plant) or a long-smoldering peat fire, not a passing vegetation fire. They hold 21% of this area\'s detections over the last 12 months, so recent highs here, especially outside the fire season, may come from them.');
+  assert.match(persistentWarning(2, null), /^2 grid cells here showed .+ not a passing vegetation fire\.$/);
+  assert.match(persistentWarning(1, 0.5), /^1 grid cell here showed .+ It holds 50% of .+ may come from it\.$/);
+  assert.match(persistentWarning(2, 0.001), /They hold less than 1% of/);
+  assert.match(persistentWarning(2, 0.999), /They hold 99% of/);
+  assert.match(persistentWarning(2, 1), /They hold 100% of/);
+});
+
+// Gate V12 D scenarios. `plain`: an area whose shown months are all observed S-NPP with medians.
+const plain = { staticSources: null, persistent: null, exclusion: null, estimate: { months: 0 }, nrt: { provisional: false, outageFilled: false }, sparse: { noMedian: false, zeroMedian: false } };
+const tids = (s) => selectCaveats(s).triggered.map((t) => t.id);
+
+test('V12 D: a plain area shows only the two fixed caveats', () => {
+  const v = selectCaveats(plain);
+  assert.deepEqual(v.fixed.map((c) => c.id), ['unit-fire-cell-days', 'detection-limits']);
+  assert.deepEqual(FIXED_IDS, ['unit-fire-cell-days', 'detection-limits']);
+  assert.deepEqual(v.triggered, []);
+  assert.deepEqual(selectCaveats({}).triggered, [], 'no signals, nothing triggered');
+  assert.equal(v.fixed[0].short, 'Counts are fire-cell-days, not burned area.');
+  assert.equal(v.fixed[1].short, 'Zero means none detected, not none burning.');
+});
+
+test('V12 D: Yakutia with flares and estimates: sources first, then the estimate with its fallback and drift', () => {
+  const s = { ...plain, staticSources: { share: 0.12, warn: true }, persistent: { cells: 4, share: 0.3, warn: true },
+    estimate: { months: 120, fallback: true, lowConfidence: true, afterFit: true }, sparse: { noMedian: false, zeroMedian: true } };
+  const v = selectCaveats(s);
+  assert.deepEqual(v.triggered.map((t) => t.id), ['sources', 'estimate']);
+  assert.equal(v.triggered.length, MAX_TRIGGERED);
+  const [src, est] = v.triggered;
+  assert.deepEqual(src.texts, [staticSourcesWarning(0.12), persistentWarning(4, 0.3)]);
+  assert.ok(est.texts.includes(caveat('regional-ratio').long) && est.texts.includes(caveat('low-confidence').long));
+  assert.equal(est.texts.at(-1), R_DRIFT);
+  assert.equal(est.short, 'Estimates with a borrowed or uncertain ratio.');
+  assert.deepEqual(v.rest.map((c) => c.id), ['sparse'], 'the sparse baseline moves to the drawer');
+  assert.match(v.rest[0].long, /median of the earlier years for this month is 0/);
+});
+
+test('V12 D: the rule-P exclusion summary joins the sources caveat when the build gives it', () => {
+  const s = { ...plain, persistent: { cells: 2, share: 0.1, warn: true }, exclusion: { cells: 18, fireCellDays: 4210 } };
+  const [src] = triggeredCaveats(s);
+  assert.equal(src.texts.at(-1), '18 cells excluded from anomalies and records, 4,210 fire-cell-days; the calendar and the export still count them.');
+  assert.equal(triggeredCaveats({ ...s, exclusion: null })[0].texts.length, 1);
+  assert.equal(triggeredCaveats({ ...s, exclusion: { cells: 1, fireCellDays: null } })[0].texts.at(-1), '1 cell excluded from anomalies and records; the calendar and the export still count them.');
+  assert.equal(triggeredCaveats({ ...s, exclusion: { cells: 9, fireCellDays: 40, applied: false } })[0].texts.length, 1, 'not applied at 1 deg, not stated');
+  assert.deepEqual(triggeredCaveats({ ...plain, exclusion: { cells: 18, fireCellDays: 4210 } }), [], 'no warning, no sources caveat');
+});
+
+test('V12 D: Cerrado before 2012: the estimate alone, no drift inside the fit years', () => {
+  const v = selectCaveats({ ...plain, estimate: { months: 60, fallback: false, lowConfidence: false, afterFit: false } });
+  assert.deepEqual(v.triggered.map((t) => t.id), ['estimate']);
+  assert.equal(v.triggered[0].short, 'Estimates, not observations.');
+  assert.ok(!v.triggered[0].texts.includes(R_DRIFT));
+  assert.match(v.triggered[0].texts.join(' '), /up to 16% in boreal regions, California and northern Australia/);
+});
+
+test('V12 D: an NRT month shown, and an outage fill', () => {
+  assert.deepEqual(tids({ ...plain, nrt: { provisional: true } }), ['nrt']);
+  const both = triggeredCaveats({ ...plain, nrt: { provisional: true, outageFilled: true } })[0];
+  assert.deepEqual(both.covers, ['nrt-provisional', 'viirs-outage-filled']);
+  assert.equal(triggeredCaveats({ ...plain, nrt: { outageFilled: true } })[0].label, 'Outage fill');
+});
+
+test('V12 D: boreal sparse baseline: no median or a median of 0 on the latest month', () => {
+  assert.deepEqual(tids({ ...plain, sparse: { noMedian: true } }), ['sparse']);
+  assert.match(triggeredCaveats({ ...plain, sparse: { noMedian: true } })[0].texts[0], /fewer than 5 complete earlier years/);
+  assert.deepEqual(tids({ ...plain, sparse: { zeroMedian: true } }), ['sparse']);
+});
+
+test('V12 D: ranking keeps the first two by effect, the rest go to the drawer in rank order, then the catalog items not covered', () => {
+  const all = { ...plain, estimate: { months: 3 }, nrt: { provisional: true }, sparse: { zeroMedian: true } };
+  const catalogItems = caveatsFor({ series: { flags: [{ month: '2010-01', flag: 'estimated' }] }, R: { level: 'aoi' } }, { provisional: true, global: true });
+  const v = selectCaveats(all, { all: catalogItems });
+  assert.deepEqual(v.triggered.map((t) => t.id), ['estimate', 'nrt']);
+  const rest = v.rest.map((c) => c.id);
+  assert.equal(rest[0], 'sparse');
+  assert.ok(!rest.includes('unit-fire-cell-days') && !rest.includes('detection-limits'), 'fixed ones are on the strip');
+  assert.ok(!rest.includes('estimated-before-viirs'), 'covered by the shown estimate caveat');
+  for (const id of ['no-confidence-filter', 'archive-lag', 'global-extent']) assert.ok(rest.includes(id), id);
+  assert.ok(v.rest.every((c) => c.kind === 'caveat' && c.short && c.long));
 });
