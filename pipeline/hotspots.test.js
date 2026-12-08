@@ -69,3 +69,24 @@ test('collector: a month with no rows exports nothing, and the temporary folder 
   assert.deepEqual(fs.readdirSync(scratch), [path.basename(dir)]);
   fs.rmSync(dir, { recursive: true });
 });
+
+test('collector with a month hint spills only that month and exports it once the input reaches its last day', () => {
+  const h = createHotspots({ month: '2026-02' });
+  for (const day of ['2025-12-31', '2026-01-10', '2026-02-05', '2026-02-28', '2026-03-02']) h.add(rec({ utcDay: day }), 'SP');
+  const dir = outDir();
+  const block = h.finish(march, dir);
+  assert.equal(block.month, '2026-02');
+  assert.equal(block.count, 2);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('collector with a month hint exports nothing, and says why, when the input ends before its last day', () => {
+  const lines = [];
+  const h = createHotspots({ month: '2026-02', log: (m) => lines.push(m) });
+  h.add(rec({ utcDay: '2026-02-27' }), 'SP');
+  const dir = outDir();
+  assert.equal(h.finish(march, dir), null);
+  assert.equal(fs.existsSync(path.join(dir, 'hotspots')), false);
+  assert.match(lines[0], /2026-02-27.*2026-02/);
+  fs.rmSync(dir, { recursive: true });
+});

@@ -4,7 +4,9 @@
  * applied (the `type` column stays, so a researcher can filter), but the bbox and domain clips of
  * the build do. Rows are spilled to a temporary folder, one file per month and tile, for the newest
  * months seen only; the month to export is known once the whole input has been read, and only one
- * tile of it is ever held in memory.
+ * tile of it is ever held in memory. With a `month` hint (build.js `--hotspots-month`) only that
+ * month is spilled, which bounds the temporary folder in a global build; the month is then exported
+ * only when the input reaches its last day.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -38,6 +40,11 @@ export const hotspotMonth = (manifest, lastDay) => {
   return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
 };
 
+const lastDayOf = (month) => {
+  const [y, m] = month.split('-').map(Number);
+  return `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+};
+
 const num = (s) => (s === undefined || s === '' || !Number.isFinite(Number(s)) ? null : Number(s));
 
 /** One row, fields in HOTSPOT_FIELDS order. `rec` comes from readFirms with `stats.detail` and `allTypes`. */
@@ -52,7 +59,7 @@ export function hotspotRow(rec, product) {
   ];
 }
 
-export function createHotspots() {
+export function createHotspots({ month: hint, log = console.error } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-hotspots-'));
   const months = new Map(); // YYYY-MM -> Map tile -> {file}
   const buffers = new Map(); // file -> lines waiting to be appended
@@ -70,6 +77,7 @@ export function createHotspots() {
       if (!SENSOR_OF[rec.satellite]) return;
       if (rec.utcDay > lastDay) lastDay = rec.utcDay;
       const month = rec.utcDay.slice(0, 7);
+      if (hint && month !== hint) return;
       let kept = months.get(month);
       if (!kept) {
         if (month < floor) return; // older than the newest months kept
@@ -104,7 +112,12 @@ export function createHotspots() {
      */
     finish(manifest, outDir) {
       flush();
-      const month = hotspotMonth(manifest, lastDay);
+      const month = hint ?? hotspotMonth(manifest, lastDay);
+      if (hint && lastDay < lastDayOf(hint)) {
+        log(`hotspots: no export, the input ends ${lastDay || 'empty'}, before the last day of ${hint}`);
+        fs.rmSync(dir, { recursive: true, force: true });
+        return null;
+      }
       const from = path.join(dir, month);
       const ids = (fs.existsSync(from) ? fs.readdirSync(from) : []).map((n) => n.replace(/\.tsv$/, '')).sort(compareTileIds);
       let count = 0;

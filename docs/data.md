@@ -260,7 +260,7 @@ an area instead of all of them (`core/schema.js` `validateGlobalLevel`).
 
 ### Hotspot export of the last complete month (`hotspots/`)
 
-`pipeline/build.js` writes the individual FIRMS detections of one month, for researchers who want rows rather than counts (`pipeline/hotspots.js`). The month is the last complete calendar month of the input: `manifest.last_month` when the newest row is on its last day, else the month before (a build in mid-April exports March). A sensor partial that month, such as S-NPP in 2026-11, just has fewer rows. One file per 10 deg tile with the archive's tile ids, `hotspots/x{tx}y{ty}.json`:
+`pipeline/build.js` writes the individual FIRMS detections of one month, for researchers who want rows rather than counts (`pipeline/hotspots.js`). The month is the last complete calendar month of the input: `manifest.last_month` when the newest row is on its last day, else the month before (a build in mid-April exports March). A sensor partial that month, such as S-NPP in 2026-11, just has fewer rows. `build.js --hotspots-month YYYY-MM` names the month up front (the publish workflow passes the last complete month): only that month's rows are spilled to the temporary folder, which keeps a global build from writing every year's newest months, and the month is exported only when the input reaches its last day, else nothing is exported and the reason is logged. One file per 10 deg tile with the archive's tile ids, `hotspots/x{tx}y{ty}.json`:
 
 ```json
 {"schema":1,"month":"2026-10","fields":["latitude","longitude","acq_date","acq_time","sensor","satellite","confidence","frp","daynight","type","product"],"rows":[

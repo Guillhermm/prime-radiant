@@ -86,13 +86,15 @@ jobs:
         run: |
           # A new version name each run: published versions are immutable and never rewritten.
           VERSION="$(date -u +%Y%m%d%H%M)"
+          # The hotspot export covers the last complete month; naming it keeps the temp rows to that month.
+          HOT="$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%Y-%m)"
           if [ "$EXTENT" = global ]; then
             AREA_ARGS=()
             if [ "$AREA" = 1 ]; then AREA_ARGS=(--in raw/area --products raw/area/products.json); fi
-            node pipeline/build.js --in raw/global "${AREA_ARGS[@]}" --out raw/build --admin1 raw/ne/admin1.geojson --data-version "$VERSION"
+            node pipeline/build.js --in raw/global "${AREA_ARGS[@]}" --out raw/build --admin1 raw/ne/admin1.geojson --data-version "$VERSION" --hotspots-month "$HOT"
             rm -rf raw/global raw/area
           else
-            node pipeline/build.js --in raw/country --out raw/build --domain pipeline/domain/brazil.geojson --admin1 pipeline/domain/brazil-admin1.geojson --data-version "$VERSION"
+            node pipeline/build.js --in raw/country --out raw/build --domain pipeline/domain/brazil.geojson --admin1 pipeline/domain/brazil-admin1.geojson --data-version "$VERSION" --hotspots-month "$HOT"
           fi
           du -sh raw/build
       - name: Publish to R2

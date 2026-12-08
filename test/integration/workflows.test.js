@@ -24,6 +24,11 @@ test('publish-data hardcodes no year: the zip year is probed and the area window
   assert.match(code, /AREA_ARGS=\(--in raw\/area --products raw\/area\/products\.json\)/);
 });
 
+test('publish-data names the last complete month for the hotspot export in both builds', () => {
+  assert.match(publish, /HOT="\$\(date -u -d "\$\(date -u \+%Y-%m-01\) -1 day" \+%Y-%m\)"/);
+  assert.equal(publish.match(/pipeline\/build\.js [^\n]*--hotspots-month "\$HOT"/g).length, 2);
+});
+
 test('publish-data tests before any download and publishes last', () => {
   const order = ['Test', 'Download the FIRMS country files', 'Download the rest from the FIRMS area API (world)', 'Build tiles', 'Publish to R2'].map((n) => stepIndex(publish, n));
   assert.ok(order.every((i) => i > 0), 'every step exists');

@@ -3,6 +3,7 @@
  *   node pipeline/build.js --in raw/country --in raw/firms-2026 --out data/ [--bbox w,s,e,n]
  *     [--domain pipeline/domain/brazil.geojson] [--admin1 pipeline/domain/brazil-admin1.geojson]
  *     [--products raw/area-2026/products.json]  (writes nrt_months to the manifest)
+ *     [--hotspots-month YYYY-MM]  (spill only that month's hotspot rows; nothing is exported when the input ends before its last day)
  * With --domain, records outside the polygon are dropped (clipped_by_domain) after the bbox
  * prefilter and domain.json is written next to the manifest. Coverage still counts them.
  * Archive files only: NRT records (no `type` field) are skipped and counted. One year at a
@@ -55,9 +56,9 @@ export function inBbox([w, s, e, n], lon, lat) {
 
 /**
  * @param {{inputs: string[], outDir: string, bbox?: number[], month0?: string, dataVersion?: string,
- *   generatedAt?: string, baseUrl?: string, domainFile?: string, admin1File?: string, staticMask?: boolean, productsFile?: string}} o
+ *   generatedAt?: string, baseUrl?: string, domainFile?: string, admin1File?: string, staticMask?: boolean, productsFile?: string, hotspotsMonth?: string}} o
  */
-export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVersion, generatedAt = new Date().toISOString(), baseUrl = 'data/', domainFile, admin1File, staticMask = true, productsFile }) {
+export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVersion, generatedAt = new Date().toISOString(), baseUrl = 'data/', domainFile, admin1File, staticMask = true, productsFile, hotspotsMonth }) {
   const t0 = performance.now();
   if (bbox) checkBbox(bbox);
   let clipper, domainBox, domainInfo, region = null;
@@ -103,7 +104,7 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
   const maskedTally = createMaskedTally(into.dedupe);
   const store = createStore();
   const coverage = createCoverage();
-  const hotspots = createHotspots();
+  const hotspots = createHotspots({ month: hotspotsMonth });
   const reader = { read: 0, accepted: 0, rejected: {} };
   let clipped = 0;
   let clippedByDomain = 0;
@@ -210,7 +211,7 @@ function joinBbox(argv) {
 async function main() {
   const { values } = parseArgs({ args: joinBbox(process.argv.slice(2)), options: {
     in: { type: 'string', multiple: true }, out: { type: 'string' }, bbox: { type: 'string' },
-    domain: { type: 'string' }, admin1: { type: 'string' }, 'no-static-mask': { type: 'boolean', default: false }, month0: { type: 'string' }, 'data-version': { type: 'string' }, 'base-url': { type: 'string' }, products: { type: 'string' },
+    domain: { type: 'string' }, admin1: { type: 'string' }, 'no-static-mask': { type: 'boolean', default: false }, month0: { type: 'string' }, 'data-version': { type: 'string' }, 'base-url': { type: 'string' }, products: { type: 'string' }, 'hotspots-month': { type: 'string' },
   } });
   if (!values.in?.length || !values.out) {
     console.error('usage: node pipeline/build.js --in <dir|file> [--in ...] --out <dir> [--bbox w,s,e,n] [--domain file.geojson] [--month0 YYYY-MM]');
@@ -219,7 +220,7 @@ async function main() {
   const bbox = values.bbox ? values.bbox.split(',').map(Number) : undefined;
   const { stats } = await build({
     inputs: values.in, outDir: values.out, bbox, month0: values.month0,
-    domainFile: values.domain, admin1File: values.admin1, staticMask: !values['no-static-mask'], dataVersion: values['data-version'], baseUrl: values['base-url'], productsFile: values.products,
+    domainFile: values.domain, admin1File: values.admin1, staticMask: !values['no-static-mask'], dataVersion: values['data-version'], baseUrl: values['base-url'], productsFile: values.products, hotspotsMonth: values['hotspots-month'],
   });
   console.log(JSON.stringify(stats, null, 2));
 }
