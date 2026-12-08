@@ -13,7 +13,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'pr-build-'));
 const read = (...p) => fs.readFileSync(path.join(...p), 'utf8');
 const rels = ['manifest.json', 'domain.json', 'tiles/0.1/x17y13.json', 'tiles/1/x17y13.json'];
 const chunkRels = ['0', '12', '54', '99'].map((k) => `tiles/0.1/x17y13/${k}.json`);
-const goldenRels = [...rels, ...chunkRels, 'hotspots/x17y13.json'];
+const goldenRels = [...rels, ...chunkRels, 'hotspots/x17y13.json', 'persistent.json', 'excluded.json', 'daily-share.json'];
 
 test('fixture CSVs build to the golden files, byte for byte', async () => {
   const out = tmp();
