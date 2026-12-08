@@ -1960,38 +1960,53 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
   } finally { await missing.close(); }
 });
 
-test('Outlook tiles never hold up the page: the calendar comes first, the tab opens on a placeholder that fills as tiles arrive', { skip }, async () => {
+test('Outlook tiles never hold up the page: the calendar comes first, the tab opens on its real frame that fills as tiles arrive, and nothing moves when they are in', { skip }, async () => {
   const added = outlookFiles();
   for (const [k, v] of added) synthFiles.set(k, v);
-  let release;
-  const gate = new Promise((r) => { release = r; });
-  // The current outlook's first tile (100 squares) comes in, its other 24 wait. The checked month
-  // is served, though it may queue behind them: the page's HTTP/1.1 has six connections.
-  const asked = new Set();
-  synthOpts.outlookHold = (path) => {
-    asked.add(path);
-    return path.startsWith('/data/outlook/tiles/') && !path.endsWith('/x10y5.json') ? gate : null;
-  };
-  // Opened on an area: the tiles are asked for once it is in, and held, so nothing before could wait on them.
-  const page = await open(1280, `#${bboxHash([-48, -10, -47, -9])}&view=calendar`, synthBase);
+  // Where the blocks sit on screen: the loaded view must keep the placeholder's positions.
+  const TOPS = `(() => { const top = (s) => Math.round(document.querySelector(s).getBoundingClientRect().top + scrollY); const box = document.querySelector('.ol-plate .hm-map').getBoundingClientRect();
+    return { title: top('.ol-title'), month: top('.ol-month'), caveat: top('.ol-caveat'), card: top('.ol-card'), plate: top('.ol-plate'), map: top('.ol-plate .hm-map'), mapW: Math.round(box.width), mapH: Math.round(box.height), legend: top('.ol-legend-host'), table: top('.ol-table-box') }; })()`;
   try {
-    await page.until(CALENDAR_READY, 'the calendar while the outlook tiles are held');
-    for (let t = 0; asked.size < 2 && t < 200; t++) await wait(50);
-    assert.ok(asked.size >= 2, 'the idle prefetch asked for the tiles');
-    assert.ok(await page.evaluate(`document.getElementById('tab-hindcast')`), 'the tab is there before its tiles');
-    await page.click('#tab-hindcast');
-    await page.until(`document.querySelector('.view-hindcast .ol-sk-plate.has-preview path.hm-sq')`, 'the squares in so far');
-    assert.equal(await page.evaluate(`document.querySelector('.ol-view').getAttribute('aria-busy') === 'true' && !!document.querySelector('.ol-card.ol-sk') && !document.querySelector('.view-hindcast .hm-map')`), true, 'still the placeholder');
-    assert.equal(await page.evaluate(`[...document.querySelectorAll('.ol-preview path')].reduce((n, p) => n + p.getAttribute('d').split('M').length - 1, 0)`), 100, 'the current outlook\'s one tile, nothing of the checked month');
-    assert.equal(await page.evaluate(`document.querySelector('.ol-view [role=status]').textContent`), 'Loading the outlook');
-    release();
-    await page.until(HINDCAST_READY, 'the outlook once every tile is in');
-    assert.equal(await page.evaluate(`!document.querySelector('.ol-sk-plate') && !document.querySelector('.ol-view').hasAttribute('aria-busy')`), true, 'placeholder gone');
-    assert.deepEqual(page.problems, []);
+    for (const width of [1280, 390]) {
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      // The current outlook's first tile (100 squares) comes in, its other 24 wait. The checked month
+      // is served, though it may queue behind them: the page's HTTP/1.1 has six connections.
+      const asked = new Set();
+      synthOpts.outlookHold = (path) => {
+        asked.add(path);
+        return path.startsWith('/data/outlook/tiles/') && !path.endsWith('/x10y5.json') ? gate : null;
+      };
+      // Opened on an area: the tiles are asked for once it is in, and held, so nothing before could wait on them.
+      const page = await open(width, `#${bboxHash([-48, -10, -47, -9])}&view=calendar`, synthBase);
+      try {
+        await page.until(CALENDAR_READY, 'the calendar while the outlook tiles are held');
+        for (let t = 0; asked.size < 2 && t < 200; t++) await wait(50);
+        assert.ok(asked.size >= 2, 'the idle prefetch asked for the tiles');
+        assert.ok(await page.evaluate(`document.getElementById('tab-hindcast')`), 'the tab is there before its tiles');
+        await page.evaluate(`document.getElementById('tab-hindcast').click()`);
+        await page.until(`document.querySelector('.view-hindcast .ol-map-wait path.hm-sq') && !document.querySelector('.view-hindcast').hidden`, 'the squares in so far');
+        await settle(page);
+        assert.equal(await page.evaluate(`document.querySelector('.ol-view').getAttribute('aria-busy') === 'true' && !!document.querySelector('.ol-card.ol-sk') && !document.querySelector('.view-hindcast .hm-map[role=application]')`), true, 'still the placeholder');
+        assert.match(await page.evaluate(`document.querySelector('.ol-title').textContent`), /^November 2026 outlook/, 'the real title while tiles load');
+        assert.equal(await page.evaluate(`[...document.querySelectorAll('.ol-map-wait path')].reduce((n, p) => n + p.getAttribute('d').split('M').length - 1, 0)`), 100, 'the current outlook\'s one tile, nothing of the checked month');
+        assert.equal(await page.evaluate(`document.querySelector('.ol-wait').textContent`), 'Loading the outlook…');
+        assert.equal(await page.evaluate(`document.querySelector('.ol-view [role=status]').textContent`), 'Loading the outlook');
+        const before = await page.evaluate(TOPS);
+        release();
+        await page.until(`${HINDCAST_READY} && !document.querySelector('.ol-view').hasAttribute('aria-busy')`, 'the outlook once every tile is in');
+        await settle(page);
+        const afterTops = await page.evaluate(TOPS);
+        for (const k of Object.keys(before)) assert.ok(Math.abs(afterTops[k] - before[k]) <= 4, `${k} moved at ${width}: ${before[k]} -> ${afterTops[k]}`);
+        assert.equal(await page.evaluate(`!document.querySelector('.ol-map-wait, .ol-card.ol-sk, .ol-wait')`), true, 'placeholder gone');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        synthOpts.outlookHold = null;
+        release();
+        await page.close();
+      }
+    }
   } finally {
-    synthOpts.outlookHold = null;
-    release();
-    await page.close();
     for (const k of added.keys()) synthFiles.delete(k);
   }
 });

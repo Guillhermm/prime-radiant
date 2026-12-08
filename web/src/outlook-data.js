@@ -92,63 +92,75 @@ export const testYears = (report) => (isYm(report?.test?.from) && isYm(report?.t
  * Resolves to {months, track, liveFailed}: the current outlook first (it is what people open the tab
  * for), then the checked hindcast; months is empty when nothing loaded. liveFailed is true when the
  * unchecked slot did not load. A no-skill square whose tile failed the skill gate has `tileHidden`, a
- * square whose tile passed `tilePassed`;
- * each month carries `testYears`. `onTile({checked, live, tiles, squares})` hears each tile as it
- * arrives (tiles: the month's tile ids), for a preview while the rest load.
+ * square whose tile passed `tilePassed`; each month carries `testYears`.
+ * The manifests and report.json come first: `onHead(data)` gets the same shape with every month's
+ * squares still empty, and those Maps fill in place as tiles arrive, each one told to
+ * `onTile({checked, live, tiles, squares})` (tiles: the month's tile ids).
  */
-export const loadOutlook = async ({ fetchFn = (...a) => fetch(...a), urls = OUTLOOK_URLS, onTile = null } = {}) => {
+export const loadOutlook = async ({ fetchFn = (...a) => fetch(...a), urls = OUTLOOK_URLS, onHead = null, onTile = null } = {}) => {
   const json = async (url) => {
     const res = await fetchFn(url);
     if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
     return res.json();
   };
   const tileUrl = (manifestUrl, id) => `${manifestUrl.slice(0, manifestUrl.lastIndexOf('/') + 1)}tiles/${id}.json`;
-  const month = async (url, checked) => {
+  const head = async (url, checked) => {
     const m = parseManifest(await json(url), checked);
-    const live = !checked && m.mode === 'forecast';
-    const tiles = await Promise.all(m.tiles.map(async (id) => {
-      const squares = parseTile(id, await json(tileUrl(url, id)), { checked });
-      onTile?.({ checked, live, tiles: m.tiles, squares });
-      return squares;
-    }));
-    const squares = new Map(tiles.flat().map((q) => [q.key, q]));
     return {
       // `live`: the model's current outlook (mode "forecast"); the mode's own word never reaches the screen.
-      target: m.target_month, checked, live, basedOn: m.based_on_data_to, trainedTo: m.trained_to ?? null,
+      target: m.target_month, checked, live: !checked && m.mode === 'forecast', basedOn: m.based_on_data_to, trainedTo: m.trained_to ?? null,
       medianYears: parseMedianYears(m.median_years), nrtMonths: checked ? null : parseNrtMonths(m.nrt_months),
       builtOn: typeof m.issued_at === 'string' && isDay(m.issued_at.slice(0, 10)) ? m.issued_at.slice(0, 10) : null,
-      archiveEnd: m.last_observed_month ?? null, squares, manifest: m,
+      archiveEnd: m.last_observed_month ?? null, squares: new Map(), manifest: m, url,
       summary: checked ? { brier: m.brier, shareAbove: m.share_above_median, half: m.p_ge_half_cells, halfAbove: m.p_ge_half_above_median } : null,
     };
   };
-  const [checked, unchecked, report] = await Promise.allSettled([month(urls.checked, true), month(urls.unchecked, false), json(urls.report)]);
+  const [checked, unchecked, report] = await Promise.allSettled([head(urls.checked, true), head(urls.unchecked, false), json(urls.report)]);
   const rep = report.status === 'fulfilled' ? report.value : null;
-  const months = [checked, unchecked].filter((r) => r.status === 'fulfilled').map((r) => r.value)
+  const heads = [checked, unchecked].filter((r) => r.status === 'fulfilled').map((r) => r.value)
     .sort((a, b) => Number(b.live) - Number(a.live));
-  const trainedTo = rep?.counts?.train_to ?? months.find((m) => m.trainedTo)?.trainedTo ?? null;
+  const trainedTo = rep?.counts?.train_to ?? heads.find((m) => m.trainedTo)?.trainedTo ?? null;
   const baseRate = isNum(rep?.references?.constant) ? rep.references.constant : null;
-  const shown = shownTiles(unchecked.status === 'fulfilled' ? unchecked.value.manifest : null, rep);
+  const liveManifest = unchecked.status === 'fulfilled' ? unchecked.value.manifest : null;
+  const shown = shownTiles(liveManifest, rep);
   const years = testYears(rep);
-  for (const m of months) {
+  // The unchecked month's archive end is the last observed month; the checked one has its outcome.
+  const archiveEnd = heads.find((m) => !m.checked)?.archiveEnd ?? heads.find((m) => m.checked)?.target ?? null;
+  for (const m of heads) {
     m.trainedTo ??= trainedTo;
     m.baseRate = m.checked ? baseRate : null;
     m.testYears = years;
-    for (const q of m.squares.values()) {
-      q.tileHidden = Boolean(shown && q.noSkill && !shown.has(q.tile));
-      q.tilePassed = Boolean(shown && shown.has(q.tile));
-    }
+    m.archiveEnd ??= archiveEnd;
+    // pipeline/outlook.js marks every square of a tile that failed the gate no-skill, so a listed
+    // tile outside `shown` means the month has tileHidden squares, before any tile is read.
+    m.gateHides = Boolean(shown && m.manifest.tiles.some((id) => !shown.has(id)));
   }
-  // The unchecked month's archive end is the last observed month; the checked one has its outcome.
-  const archiveEnd = months.find((m) => !m.checked)?.archiveEnd ?? months.find((m) => m.checked)?.target ?? null;
-  for (const m of months) m.archiveEnd ??= archiveEnd;
-  const usable = months.filter((m) => m.trainedTo);
-  return { months: usable, track: trackRecord(unchecked.status === 'fulfilled' ? unchecked.value.manifest : null, rep), liveFailed: unchecked.status !== 'fulfilled' };
+  const usable = heads.filter((m) => m.trainedTo);
+  const track = trackRecord(liveManifest, rep);
+  if (usable.length) onHead?.({ months: usable, track, liveFailed: unchecked.status !== 'fulfilled' });
+
+  const fill = async (m) => {
+    await Promise.all(m.manifest.tiles.map(async (id) => {
+      const squares = parseTile(id, await json(tileUrl(m.url, id)), { checked: m.checked });
+      for (const q of squares) {
+        q.tileHidden = Boolean(shown && q.noSkill && !shown.has(q.tile));
+        q.tilePassed = Boolean(shown && shown.has(q.tile));
+        m.squares.set(q.key, q);
+      }
+      onTile?.({ checked: m.checked, live: m.live, tiles: m.manifest.tiles, squares });
+    }));
+    return m;
+  };
+  const filled = await Promise.allSettled(usable.map(fill));
+  const months = filled.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+  const liveTilesFailed = filled.some((r, i) => r.status === 'rejected' && !usable[i].checked);
+  return { months, track, liveFailed: unchecked.status !== 'fulfilled' || liveTilesFailed };
 };
 
 /**
- * The Outlook view's load({onTile}): one loadOutlook run shared until it settles, so a prefetch and
- * the tab share it; a caller that joins late first hears the tiles already in. A run that failed,
- * found nothing, or lost the current outlook is dropped, so the view's Try again fetches anew.
+ * The Outlook view's load({onHead, onTile}): one loadOutlook run shared until it settles, so a
+ * prefetch and the tab share it; a caller that joins late first hears what came in so far. A run that
+ * failed, found nothing, or lost the current outlook is dropped, so the view's Try again fetches anew.
  */
 export const outlookLoader = (loadFn = loadOutlook) => {
   let run = null;
@@ -156,10 +168,11 @@ export const outlookLoader = (loadFn = loadOutlook) => {
   let heard = [];
   const listeners = new Set();
   const settle = () => { pending = false; heard = []; listeners.clear(); };
-  return ({ onTile = null } = {}) => {
+  const tell = (kind) => (x) => { heard.push([kind, x]); listeners.forEach((l) => l[kind]?.(x)); };
+  return ({ onHead = null, onTile = null } = {}) => {
     if (!run) {
       pending = true;
-      run = loadFn({ onTile: (t) => { heard.push(t); listeners.forEach((fn) => fn(t)); } }).then((d) => {
+      run = loadFn({ onHead: tell('onHead'), onTile: tell('onTile') }).then((d) => {
         settle();
         if (!d.months.length || d.liveFailed) run = null;
         return d;
@@ -169,9 +182,10 @@ export const outlookLoader = (loadFn = loadOutlook) => {
         throw e;
       });
     }
-    if (onTile && pending) {
-      heard.forEach(onTile);
-      listeners.add(onTile);
+    if ((onHead || onTile) && pending) {
+      const l = { onHead, onTile };
+      for (const [kind, x] of heard) l[kind]?.(x);
+      listeners.add(l);
     }
     return run;
   };
