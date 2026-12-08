@@ -35,3 +35,8 @@ test('persistence line (gate V10 rule P): the gate wording, only when the area h
   assert.match(persistentLine({ cells: 2, share: 0.999, warn: true }), /They hold 99% of/, 'never 100 below a whole');
   assert.match(persistentLine({ cells: 2, share: 1, warn: true }), /They hold 100% of/);
 });
+
+test('the area box summary on phone (designer gate, wording pending the physicist)', async () => {
+  const { AREA_SUMMARY } = await import('./caveat-strip.js');
+  assert.equal(AREA_SUMMARY, 'Static heat sources may be counted in this area');
+});

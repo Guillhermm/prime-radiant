@@ -92,7 +92,7 @@ export const hotspotExport = async (what, { fetchDocs, yieldFn } = {}) => {
 };
 
 export const EXPORT_ITEMS = [
-  { id: 'csv', label: 'CSV', icon: 'table' },
+  { id: 'csv', label: 'This view (CSV)', icon: 'table' },
   { id: 'png', label: 'Image (PNG)', icon: 'image' },
 ];
 
@@ -200,7 +200,7 @@ export const mount = (container, deps) => {
     try {
       notify(`Preparing the hotspot rows for ${monthLabel(what.info.month)}…`, { kind: 'info', ms: 60000 });
       const file = await hotspotExport({ ...what, synthetic: deps.isSynthetic?.() ?? false }, { fetchDocs: deps.fetchHotspots });
-      if (!file.rows) return notify(noHotspotsMessage(what.info.month));
+      if (!file.rows) return notify(noHotspotsMessage(what.info.month), { kind: 'info' });
       download(file);
       return notify(hotspotSavedMessage(file.filename, file.rows));
     } finally {
