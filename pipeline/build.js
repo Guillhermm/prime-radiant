@@ -12,6 +12,7 @@
  * a year is dropped once its files are binned. Files with no year in either come last.
  * A first pass over the same files builds the static-source mask (pipeline/static-mask.js); type-0
  * records in a masked cell are dropped and counted as static_masked. `staticMask: false` skips it.
+ * The S-NPP fire-cell-days of the same pass also feed daily-share.json (pipeline/tile-share.js; `dailyShare: false` skips it).
  * The same pass keeps the individual records (any type, no mask) of the last complete month for
  * the hotspot export (pipeline/hotspots.js): hotspots/x{tx}y{ty}.json and manifest.hotspots.
  */
@@ -35,6 +36,8 @@ import { buildPersistent, persistentInfo, fetchPersistentPrev, checkPrev, SITE }
 import { buildExcluded, excludedInfo } from './excluded.js';
 import { createHotspots, productOf } from './hotspots.js';
 import { createMaskedTally, MASKED_WINDOW } from './masked.js';
+import { buildDailyShare, createTileShare, dailyShareInfo } from './tile-share.js';
+import { locate } from '../core/grid.js';
 import { createMaskBuilder, maskKey, serializeMask, STATIC_MASK } from './static-mask.js';
 
 const EXT = /\.(csv|csv\.gz|zip|dbf)$/i;
@@ -58,10 +61,10 @@ export function inBbox([w, s, e, n], lon, lat) {
 
 /**
  * @param {{inputs: string[], outDir: string, bbox?: number[], month0?: string, dataVersion?: string,
- *   generatedAt?: string, baseUrl?: string, domainFile?: string, admin1File?: string, staticMask?: boolean, productsFile?: string, hotspotsMonth?: string, persistentPrev?: object|null}} o
+ *   generatedAt?: string, baseUrl?: string, domainFile?: string, admin1File?: string, staticMask?: boolean, productsFile?: string, hotspotsMonth?: string, dailyShare?: boolean, persistentPrev?: object|null}} o
  * `persistentPrev` is the previously published persistent.json (sticky set, gate V12 claim C); null or omitted: none.
  */
-export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVersion, generatedAt = new Date().toISOString(), baseUrl = 'data/', domainFile, admin1File, staticMask = true, productsFile, hotspotsMonth, persistentPrev = null }) {
+export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVersion, generatedAt = new Date().toISOString(), baseUrl = 'data/', domainFile, admin1File, staticMask = true, productsFile, hotspotsMonth, dailyShare = true, persistentPrev = null }) {
   const t0 = performance.now();
   if (bbox) checkBbox(bbox);
   let clipper, domainBox, domainInfo, region = null;
@@ -106,6 +109,7 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
   const into = createBinResult();
   const maskedTally = createMaskedTally(into.dedupe);
   const store = createStore();
+  const share = dailyShare ? createTileShare() : null;
   const coverage = createCoverage();
   const hotspots = createHotspots({ month: hotspotsMonth });
   const reader = { read: 0, accepted: 0, rejected: {} };
@@ -131,6 +135,13 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
           if (clipper && !(inBbox(domainBox, rec.lon, rec.lat) && clipper.contains(rec.lon, rec.lat))) { clippedByDomain++; continue; }
           hotspots.add(rec, product);
           if (mask && rec.hasType && mask.has(maskKey(rec.lat, rec.lon))) { staticMasked++; maskedTally.add(rec); continue; }
+          if (share && rec.hasType && rec.satellite === 'SNPP') {
+            // The fire-cell-day is unique when the dedupe has not seen it yet: binRecords adds it right after this yield.
+            try {
+              const l = locate(rec.lon, rec.lat);
+              if (!into.dedupe.has('viirs', l.tile, l.cell, rec.utcDay)) share.add(l.tile, rec.utcDay);
+            } catch { /* a bad coordinate is rejected by binRecords and counted there */ }
+          }
           yield rec;
         }
       };
@@ -169,6 +180,7 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
   });
   manifest.persistent = persistentInfo(manifest);
   manifest.excluded = excludedInfo();
+  if (share) manifest.daily_share = dailyShareInfo();
   const written = writeTileSet(tileIds, countsFor, coverageIndexes(manifest), outDir);
   fs.mkdirSync(outDir, { recursive: true });
   const exported = hotspots.finish(manifest, outDir);
@@ -183,6 +195,7 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
   fs.writeFileSync(path.join(outDir, 'persistent.json'), `${JSON.stringify(persistentDoc)}\n`);
   fs.writeFileSync(path.join(outDir, 'excluded.json'), `${JSON.stringify(buildExcluded(manifest, persistentDoc, tileIds.map((id) => [id, countsFor(id)])))}\n`);
   fs.writeFileSync(path.join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  if (share) fs.writeFileSync(path.join(outDir, 'daily-share.json'), `${JSON.stringify(buildDailyShare(share, manifest))}\n`);
   const admin1 = admin1File ? JSON.parse(fs.readFileSync(admin1File, 'utf8')) : null;
   const places = admin1 ? createPlaces(admin1) : null;
   writeGlobalLevel(outDir);
@@ -217,7 +230,7 @@ function joinBbox(argv) {
 async function main() {
   const { values } = parseArgs({ args: joinBbox(process.argv.slice(2)), options: {
     in: { type: 'string', multiple: true }, out: { type: 'string' }, bbox: { type: 'string' },
-    domain: { type: 'string' }, admin1: { type: 'string' }, 'no-static-mask': { type: 'boolean', default: false }, month0: { type: 'string' }, 'data-version': { type: 'string' }, 'base-url': { type: 'string' }, products: { type: 'string' }, 'hotspots-month': { type: 'string' }, 'persistent-prev': { type: 'string' }, site: { type: 'string' },
+    domain: { type: 'string' }, admin1: { type: 'string' }, 'no-static-mask': { type: 'boolean', default: false }, month0: { type: 'string' }, 'data-version': { type: 'string' }, 'base-url': { type: 'string' }, products: { type: 'string' }, 'hotspots-month': { type: 'string' }, 'no-daily-share': { type: 'boolean', default: false }, 'persistent-prev': { type: 'string' }, site: { type: 'string' },
   } });
   if (!values.in?.length || !values.out) {
     console.error('usage: node pipeline/build.js --in <dir|file> [--in ...] --out <dir> [--bbox w,s,e,n] [--domain file.geojson] [--month0 YYYY-MM]');
@@ -231,7 +244,7 @@ async function main() {
       : await fetchPersistentPrev({ site: values.site ?? SITE });
   const { stats } = await build({
     inputs: values.in, outDir: values.out, bbox, month0: values.month0,
-    domainFile: values.domain, admin1File: values.admin1, staticMask: !values['no-static-mask'], dataVersion: values['data-version'], baseUrl: values['base-url'], productsFile: values.products, hotspotsMonth: values['hotspots-month'], persistentPrev,
+    domainFile: values.domain, admin1File: values.admin1, staticMask: !values['no-static-mask'], dataVersion: values['data-version'], baseUrl: values['base-url'], productsFile: values.products, hotspotsMonth: values['hotspots-month'], dailyShare: !values['no-daily-share'], persistentPrev,
   });
   console.log(JSON.stringify(stats, null, 2));
 }

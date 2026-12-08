@@ -109,6 +109,12 @@ export function validateManifest(m) {
   if (m.excluded !== undefined && !(isObj(m.excluded) && m.excluded.file === 'excluded.json')) {
     e.push(err('BAD_EXCLUDED', 'excluded', 'excluded must be {file: "excluded.json"}'));
   }
+  if (m.daily_share !== undefined) {
+    const k = m.daily_share;
+    if (!isObj(k) || k.file !== 'daily-share.json' || !Number.isInteger(k.min_years) || k.min_years < 2 || !Array.isArray(k.error_days) || k.expected !== 'median') {
+      e.push(err('BAD_DAILY_SHARE', 'daily_share', 'daily_share must be {file: "daily-share.json", min_years >= 2, error_days, expected: "median"}'));
+    }
+  }
   if (m.hotspots !== undefined) {
     const k = m.hotspots;
     if (!isObj(k) || Number.isNaN(monthNum(k.month)) || !Array.isArray(k.tiles) || k.tiles.some((t) => !isTileId(t)) || new Set(k.tiles).size !== k.tiles.length ||
@@ -608,6 +614,41 @@ export function validateExcluded(o, { manifest } = {}) {
     else if (seen.has(c[1] * 360 + c[0])) e.push(err('DUPLICATE_CELL', `cells[${i}]`, 'each cell appears once'));
     else seen.add(c[1] * 360 + c[0]);
   });
+  return e;
+}
+
+/**
+ * daily-share.json (pipeline/tile-share.js, gate V12 claim B): per tile id, 12 calendar months (January first),
+ * each null or {n years >= min_years, exp expected fire-cell-days, s: 31 cumulative shares in 0..1 that never
+ * fall, e: one median |error| (>= 0, or null) per error_days entry}.
+ * @param {unknown} o
+ */
+export function validateDailyShare(o) {
+  if (!isObj(o)) return [err('NOT_OBJECT', '', 'daily share must be an object')];
+  const e = [];
+  if (o.schema !== 1) e.push(err('BAD_SCHEMA', 'schema', 'schema must be 1'));
+  if (typeof o.dataVersion !== 'string' || !o.dataVersion) e.push(err('BAD_FIELD', 'dataVersion', 'dataVersion must be a non-empty string'));
+  if (o.unit !== 'fire-cell-days') e.push(err('BAD_FIELD', 'unit', 'unit must be fire-cell-days'));
+  if (o.sensor !== 'viirs') e.push(err('BAD_FIELD', 'sensor', 'sensor must be viirs'));
+  if (o.expected !== 'median') e.push(err('BAD_FIELD', 'expected', 'expected must be median'));
+  if (!Number.isInteger(o.min_years) || o.min_years < 2) e.push(err('BAD_FIELD', 'min_years', 'min_years must be an integer >= 2'));
+  const days = o.error_days;
+  if (!Array.isArray(days) || !days.length || days.some((d) => !Number.isInteger(d) || d < 1 || d > 31)) {
+    return [...e, err('BAD_FIELD', 'error_days', 'error_days must be a non-empty array of days of the month')];
+  }
+  if (!isObj(o.tiles)) return [...e, err('BAD_FIELD', 'tiles', 'tiles must be an object')];
+  const frac = (v) => typeof v === 'number' && v >= 0 && v <= 1;
+  for (const [id, rows] of Object.entries(o.tiles)) {
+    if (!isTileId(id) || !Array.isArray(rows) || rows.length !== 12) { e.push(err('BAD_TILE', `tiles.${id}`, 'a tile is a tile id with 12 months')); continue; }
+    rows.forEach((r, m) => {
+      if (r === null) return;
+      const at = `tiles.${id}[${m}]`;
+      const ok = isObj(r) && Number.isInteger(r.n) && r.n >= o.min_years && typeof r.exp === 'number' && r.exp >= 0 &&
+        Array.isArray(r.s) && r.s.length === 31 && r.s.every((v, i) => frac(v) && (i === 0 || v >= r.s[i - 1])) && r.s[30] === 1 &&
+        Array.isArray(r.e) && r.e.length === days.length && r.e.every((v) => v === null || (typeof v === 'number' && v >= 0));
+      if (!ok) e.push(err('BAD_MONTH', at, 'a month is null or {n >= min_years, exp, s: 31 rising shares ending at 1, e: one error per error_days}'));
+    });
+  }
   return e;
 }
 

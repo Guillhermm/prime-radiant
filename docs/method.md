@@ -344,6 +344,20 @@ The `hotspots/` files (docs/data.md) are the FIRMS detections themselves for the
 - **Wording**: approximate; NOAA-20 scaled to S-NPP; near-real-time; unfiltered by type; last complete
   day; S-NPP NRT ended 2026-11-02; FIRMS documentation says an Earthdata Login is required; the
   archive follows after a 2-3 month lag (FIRMS FAQ). Caveat items `live-*` in `core/caveats.js`.
+- **Per-tile shares (built, not measured worldwide, gate V12 claim B)**: the Brazil table above does not hold elsewhere
+  (fire seasons ramp by regime), so the build also writes `daily-share.json` (`pipeline/tile-share.js`, format in
+  `docs/data.md`): per 10 deg tile and calendar month, the mean cumulative share by day over at least 5 complete
+  S-NPP years, the expected monthly fire-cell-days (median over complete years, empty ones as 0) and the
+  leave-one-year-out error: for each usable year j, the month-end projection is cum_j(d) / s_-j(d), with s_-j the mean
+  share of the other years, and the error is projection / total_j - 1; the table keeps the median |error| at day 10,
+  15 and 20. `areaShare` (`core/tile-share.js`) combines an area's tiles weighted by its baseline fire-cell-days of
+  that month: share = weighted mean of the tile shares, error band = weighted mean of the tile errors at the latest
+  error day not after the day (conservative between error days). It is usable from day 10, when the area expects
+  at least 300 fire-cell-days, every tile with weight has a table and an error, and none is flagged unusable. The
+  flag comes from the worldwide measurement of the error by tile, still to be done; the app does not use the
+  function yet. Thresholds (5 years, 300, day 10, error days) are V12's. Check on the Brazil S-NPP files (17 tiles, 41 KB):
+  pooled over tile-months, the day-15 median |error| is 10.8% for tile-months expecting 3000+ fire-cell-days, 19.6% for
+  300-3000, 27.7% for 30-300 and 55% under 30 (V12, from the mathematician's own computation: 11%, 20%, 28%, 46%).
 - Implementation: `core/live.js`.
 
 ## 7. Fire outlook (experimental)

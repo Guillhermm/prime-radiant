@@ -264,6 +264,19 @@ an area instead of all of them (`core/schema.js` `validateGlobalLevel`).
 
 `fcd` and the area total use one series, given per window month in `series`: S-NPP where it has 20 or more acquisition days, else NOAA-20, else `null` (the month adds nothing). So `fcd` is the cell's sum of that series over the window, and the app sums the same series over the area's tiles for the denominator. The app calls `persistentInBbox(doc, bbox)` (`{cells, fcd}`, cell centers inside the bbox; areas above the fine cap use it too, the list is short), then `persistentShare(fcd, total)` and `persistentWarns(cells)` (`core/persistent.js`). The web app loads it like `masked.json` and shows the line (`web/src/view-data.js` `persistentSources`, `docs/ux.md`).
 
+### Within-month share per tile (`daily-share.json`, gate V12 claim B)
+
+`pipeline/build.js` writes `daily-share.json` on every build (`--no-daily-share` skips it) and lists it in the manifest as `daily_share: {file, min_years: 5, error_days: [10, 15, 20], expected: "median"}`; `validateDailyShare` checks it and `publish.js` uploads and validates it. It is not read by the app yet (planned: V12 requires the error to be measured by tile first). It must not be confused with the committed Brazil constant `core/data/daily-share.json`, which the app uses today.
+
+Source: the S-NPP type-0 records the build already streams, after the domain clip and the static-source mask, one per unique 0.1 deg cell per UTC day (the build's own dedupe decides). The accumulator holds one 31-day counter per tile and month, so memory grows with tiles x months, not with records. Document: `{schema: 1, dataVersion, unit: "fire-cell-days", sensor: "viirs", min_years, error_days, expected: "median", tiles: {"x17y13": [month x 12]}}`, January first, each month `null` or `{n, exp, s, e}`:
+
+- `n`: complete years used, at least `min_years` (5). A year counts when its month is not in `partial_months.viirs` or `nrt_months.viirs` and the tile has fire-cell-days in it; a month with none has no share.
+- `exp`: expected fire-cell-days of the tile in that calendar month, the median over every complete year of the S-NPP coverage, empty years counted as 0.
+- `s`: 31 numbers, the mean over the `n` years of the cumulative share of the month's fire-cell-days by the end of day d (3 decimals; days past the end of a month are 1).
+- `e`: median absolute leave-one-year-out month-end projection error at each `error_days` day (3 decimals, `null` when no year can be projected), see `docs/method.md` 6b.
+
+Tiles with no month of 5 years are omitted.
+
 Sticky set (gate V12 claim C): the build also reads the previously published `persistent.json`, from the live site (`https://primeradiant.zenus.systems/data/manifest.json`, then the file its `base_url` names), or from `--persistent-prev <file>` (tests, local builds), or `--persistent-prev none` for the first publish. A live manifest without `persistent` means none; an unreachable or invalid previous set stops the build, never shrinks it. Its cells stay in the new file whether or not the rule still holds in this window: `cells` entries are `[x, y, fcd, since]` with `since` the last month of the window of the build that first flagged the cell (a cell of an older file without `since` gets that file's `to`), `fcd` is the cell's count in this window (0 when it had no tile row), and `carried` counts the cells kept only for being flagged before. `since` is optional for `validatePersistent`. The app excludes the 3x3 block around each cell from anomalies and records (`docs/method.md` 6a).
 
 ### Excluded cells at 1 deg (`excluded.json`, gate V12 claim C)
