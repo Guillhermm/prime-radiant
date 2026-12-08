@@ -59,7 +59,8 @@ test('collector: a month with no rows exports nothing, and the temporary folder 
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-hot-tmp-'));
   const old = process.env.TMPDIR;
   process.env.TMPDIR = scratch;
-  t.after(() => { process.env.TMPDIR = old; fs.rmSync(scratch, { recursive: true }); });
+  // An unset TMPDIR must stay unset: assigning undefined stores the string 'undefined'.
+  t.after(() => { if (old === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = old; fs.rmSync(scratch, { recursive: true }); });
   const h = createHotspots();
   h.add(rec(), 'SP');
   assert.equal(fs.readdirSync(scratch).length, 1);
