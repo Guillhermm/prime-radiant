@@ -106,7 +106,8 @@ reported.
 
 1. **Extent:** the validated history covers Brazil. The global extent passed gate G1 with
    caveats; keep "Brazil" in the text if the deployed site is not yet global.
-2. **Tools disclosure:** if the submission form asks which tools were used, answer it
-   there; every scientific claim was validated independently (`docs/gates/`).
+2. **AI disclosure:** Space Apps asks teams to disclose generative AI use. Suggested
+   sentence: "Development was assisted by AI coding agents (Claude Code); all scientific
+   claims were independently validated and reviewed by the team."
 3. **Links:** add the live demo URL and the repository link
    (`github.com/Guillhermm/prime-radiant`) if the form has fields for them.
