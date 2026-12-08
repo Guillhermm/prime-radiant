@@ -107,6 +107,30 @@ export function validateManifest(m) {
   return e;
 }
 
+/**
+ * Archive version index (root versions.json): an array, newest first, of
+ * {dataVersion, generated_at, last_month, nrt_months}; nrt_months is the manifest's per-sensor object or null.
+ * @param {unknown} v @returns {{code:string,path:string,message:string}[]}
+ */
+export function validateVersions(v) {
+  if (!Array.isArray(v)) return [err('NOT_ARRAY', '', 'versions must be an array')];
+  const e = [];
+  const seen = new Set();
+  v.forEach((x, i) => {
+    const at = `[${i}]`;
+    if (!isObj(x)) { e.push(err('NOT_OBJECT', at, 'entry must be an object')); return; }
+    if (typeof x.dataVersion !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(x.dataVersion)) e.push(err('BAD_DATA_VERSION', `${at}.dataVersion`, 'dataVersion must be a safe version id'));
+    else if (seen.has(x.dataVersion)) e.push(err('DUPLICATE_VERSION', `${at}.dataVersion`, `${x.dataVersion} is listed twice`));
+    else seen.add(x.dataVersion);
+    if (typeof x.generated_at !== 'string' || Number.isNaN(Date.parse(x.generated_at))) e.push(err('BAD_GENERATED_AT', `${at}.generated_at`, 'generated_at must be an ISO timestamp'));
+    if (Number.isNaN(monthNum(x.last_month))) e.push(err('BAD_LAST_MONTH', `${at}.last_month`, 'last_month must be YYYY-MM'));
+    if (x.nrt_months !== null && (!isObj(x.nrt_months) || SENSORS.some((s) => !Array.isArray(x.nrt_months[s]) || x.nrt_months[s].some((m) => Number.isNaN(monthNum(m)))))) {
+      e.push(err('BAD_NRT_MONTHS', `${at}.nrt_months`, 'nrt_months must be null or an object of YYYY-MM arrays per sensor'));
+    }
+  });
+  return e;
+}
+
 const isMonthPair = (v) => Array.isArray(v) && v.length === 2 && !Number.isNaN(monthNum(v[0])) && !Number.isNaN(monthNum(v[1])) && monthNum(v[0]) <= monthNum(v[1]);
 
 /**

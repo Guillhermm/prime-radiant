@@ -8,15 +8,16 @@
  *
  * Bucket layout: v/{dataVersion}/... holds one build, immutable; manifest.json at the root
  * names the live one. The root manifest is written last, after every versioned key is listed
- * back, so the switch is atomic for readers. Only the current and the previous version are
- * kept. Logs carry keys and counts, never credentials or request URLs.
+ * back, so the switch is atomic for readers. Archive versions are never pruned (a cited version
+ * stays reachable); versions.json at the root indexes them. live/v/ keeps the current and the
+ * previous version. Logs carry keys and counts, never credentials or request URLs.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, createHmac } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { validateManifest, validateTile, validateDomain, validateMasked, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile } from '../core/schema.js';
+import { validateManifest, validateTile, validateDomain, validateMasked, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile, validateVersions } from '../core/schema.js';
 
 export const IMMUTABLE = 'public, max-age=31536000, immutable';
 export const ROOT_CACHE = 'public, max-age=300';
@@ -162,14 +163,39 @@ const pool = async (items, n, fn) => {
   }));
 };
 
-/** Versions to keep: the new one and the previous live one (or, re-publishing it, the newest other). */
+const versionEntry = (m) => ({ dataVersion: m.dataVersion, generated_at: m.generated_at, last_month: m.last_month, nrt_months: m.nrt_months ?? null });
+
+/**
+ * The new versions.json: the previous one (or, when it is missing or invalid, one rebuilt from the
+ * v/ manifests in the bucket) plus this build, deduplicated, newest first. Never drops an entry.
+ */
+export const updateVersions = async (r2, manifest) => {
+  const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
+  const old = parse(await r2.get('versions.json'));
+  let entries = old && !validateVersions(old).length ? old : null;
+  if (!entries) {
+    entries = [];
+    for (const p of (await r2.list('v/', { delimiter: '/' })).prefixes) {
+      const m = parse(await r2.get(`${p}manifest.json`));
+      if (m && !validateManifest(m).length) entries.push(versionEntry(m));
+    }
+  }
+  const byVersion = new Map(entries.map((x) => [x.dataVersion, x]));
+  byVersion.set(manifest.dataVersion, versionEntry(manifest));
+  const out = [...byVersion.values()].sort((a, b) => (a.generated_at === b.generated_at ? (a.dataVersion < b.dataVersion ? 1 : -1) : a.generated_at < b.generated_at ? 1 : -1));
+  const errors = validateVersions(out);
+  if (errors.length) throw new Error(`publish: versions.json fails validation: ${errors[0].code} ${errors[0].path}`);
+  return out;
+};
+
+/** Live versions to keep: the new one and the previous live one (or, re-publishing it, the newest other). */
 export const keepVersions = (current, previous, present) => {
   const prev = previous && previous !== current ? previous : present.filter((v) => v !== current).sort().at(-1);
   return new Set([current, prev].filter(Boolean));
 };
 
 /**
- * Upload, verify, switch, prune. Returns a summary; with `dryRun` nothing is sent.
+ * Upload, verify, index, switch. Archive versions are never deleted. Returns a summary; with `dryRun` nothing is sent.
  * @param {{dir: string, env: object, fetchFn?: typeof fetch, dryRun?: boolean, log?: (s: string) => void}} o
  */
 export const publish = async ({ dir, env, fetchFn = fetch, dryRun = false, log = console.log }) => {
@@ -198,18 +224,14 @@ export const publish = async ({ dir, env, fetchFn = fetch, dryRun = false, log =
   if (missing.length) throw new Error(`publish: ${missing.length} keys missing after upload (first: ${missing[0]}); the live manifest was not changed`);
   log(`publish: ${expected.length} keys verified`);
 
+  const index = await updateVersions(r2, manifest);
+  await r2.put('versions.json', JSON.stringify(index), { contentType: TYPES['.json'], cacheControl: ROOT_CACHE });
+  log(`publish: versions.json lists ${index.length} versions`);
+
   await r2.put('manifest.json', root, { contentType: TYPES['.json'], cacheControl: ROOT_CACHE });
   log(`publish: manifest.json now points at ${prefix}`);
 
-  const present = (await r2.list('v/', { delimiter: '/' })).prefixes.map((p) => p.slice(2, -1));
-  const keep = keepVersions(version, previous, present);
-  const drop = present.filter((v) => !keep.has(v));
-  for (const v of drop) {
-    const { keys } = await r2.list(`v/${v}/`);
-    await pool(keys, CONCURRENCY, (k) => r2.del(k));
-    log(`publish: removed v/${v}/ (${keys.length} keys)`);
-  }
-  return { version, previous, kept: [...keep], removed: drop, sent: true };
+  return { version, previous, versions: index.map((x) => x.dataVersion), sent: true };
 };
 
 /**

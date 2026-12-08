@@ -235,6 +235,16 @@ The build also writes `global.json`, the whole-world fallback level (method 4.3)
 `core/aggregate.js` from the 1 deg tiles, so the app loads only the coarse tiles of the ring around
 an area instead of all of them (`core/schema.js` `validateGlobalLevel`).
 
+## Version index (`versions.json`)
+
+`pipeline/publish.js` writes `versions.json` at the bucket root (`max-age=300`) on every archive publish, before the root manifest switch. It lists every archive version in `v/`, newest first (by `generated_at`):
+
+```json
+[{ "dataVersion": "202611151751", "generated_at": "2026-11-15T17:51:00Z", "last_month": "2026-10", "nrt_months": { "modis": [], "viirs": [], "noaa20": ["2026-10"] } }]
+```
+
+`nrt_months` is the manifest's per-sensor object, or `null` when the manifest has none. `core/schema.js` `validateVersions` checks the shape. Each publish merges the new manifest into the previous file; if the file is missing or invalid it is rebuilt from the `v/*/manifest.json` files in the bucket (invalid manifests skipped). Archive versions are never pruned, so every entry stays fetchable at `data/v/{dataVersion}/`. The app does not read it yet (planned: citation links).
+
 ## Overview for the place picker (overview.json)
 
 `pipeline/build.js` ends by writing `overview.json` (`pipeline/overview.js`; also runnable alone as
