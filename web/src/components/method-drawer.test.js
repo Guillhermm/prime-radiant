@@ -14,6 +14,11 @@ const manifest = {
 test('model carries unit, grid assumption, sensor dates, domain, citation and acknowledgment', () => {
   const m = methodModel(manifest);
   assert.match(m.unit, /fire-cell-day/);
+  assert.match(m.unit, /fire-cell-days per 1,000 km² \(density\)/);
+  assert.doesNotMatch(m.unit, /grid cells \(density\)|not per km²/);
+  assert.match(m.unit, /The km² are those of the 0\.1° grid squares inside the area, the same density the regions use\.$/);
+  assert.equal(m.densityCaveat.short, 'Colors across latitudes.');
+  assert.match(m.densityCaveat.long, /^Satellites pass more often near the poles, .+ Lakes and sea inside an area count toward its km², so coastal areas read lower\.$/);
   assert.match(m.grid, /0\.1 degree/);
   assert.deepEqual(m.sensors.map((s) => s.label), ['MODIS', 'VIIRS S-NPP', 'VIIRS NOAA-20']);
   assert.deepEqual(m.sensors[0], { label: 'MODIS', text: '2000-11 to 2025-12 (Terra from 2000-11, Aqua from 2002-07)' });
@@ -86,6 +91,7 @@ test('regions note and credit follow gate V6: Natural Earth credit, states do no
   assert.match(note, /per 1,000 km²/);
   assert.match(note, /our own measure: INPE publishes state totals only/);
   assert.match(note, /fewer than 100 squares/);
+  assert.doesNotMatch(note, /grid cells/, 'the calendar uses the same unit since gate V11');
   assert.doesNotMatch(note, /add up to the country/);
 });
 

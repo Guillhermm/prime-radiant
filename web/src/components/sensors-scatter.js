@@ -28,6 +28,9 @@ export const pointText = (p) => `${monthText(p.month)}: MODIS ${formatCount(p.mo
 export const scatterPoints = (scatter, fit) => (fit ? scatter.points.filter((p) => p.fitted) : scatter.points)
   .slice().sort((a, b) => a.modis - b.modis || a.month.localeCompare(b.month));
 
+/** True when two scatterPoints lists hold the same months and counts, so a keyboard position stays valid. */
+export const samePoints = (a, b) => a.length === b.length && a.every((p, i) => p.month === b[i].month && p.modis === b[i].modis && p.viirs === b[i].viirs);
+
 /**
  * "Each dot is one month used for R, Jan 2012–Dec 2025. Log scales. 7 months with a zero not shown."
  * With no plot (`empty`) only the zeros sentence is left, '' without zeros.
@@ -145,7 +148,10 @@ export const mount = (container, deps) => {
     const { summary, sensors } = d;
     if (typeof summary.R?.value !== 'number') { container.replaceChildren(); return; }
     if (!card.isConnected) container.replaceChildren(card);
+    const prev = points;
     points = scatterPoints(summary.scatter, summary.fit);
+    // The parent repaints on resize and toggles with the same months: keep the keyboard's month then.
+    if (!samePoints(prev, points)) at = null;
     const few = points.length < MIN_POINTS;
     sub.textContent = scatterSubtitle(summary.fit, summary.fit ? summary.scatter.fittedZeros : summary.scatter.zeros, { empty: few });
     sub.hidden = !sub.textContent;
@@ -200,12 +206,12 @@ export const mount = (container, deps) => {
       if (ev.key === 'Escape') hide();
     });
     plotHost.replaceChildren(svg);
-    if (hadFocus) svg.focus();
+    if (hadFocus) { svg.focus(); if (at !== null) show(at); }
   };
   paint();
   return {
     el: () => (card.isConnected ? card : null),
-    update: (next) => { d = { ...d, ...next }; at = null; paint(); },
+    update: (next) => { d = { ...d, ...next }; paint(); },
     destroy: () => container.replaceChildren(),
   };
 };

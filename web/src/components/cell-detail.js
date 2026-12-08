@@ -173,7 +173,7 @@ const stripLabel = (cell, strip, rank) => {
 // The sheet covers the top bar on phone, so the panel carries the synthetic label itself.
 export const panelEyebrow = (manifest) => (isSyntheticManifest(manifest) ? 'Selected month · Synthetic data' : 'Selected month');
 
-export const detailModel = (cell, { aoiCells, layer = 'counts', cells = [cell], manifest = null, caveats = [], ratios = {}, allCells = cells }) => {
+export const detailModel = (cell, { aoiKm2, layer = 'counts', cells = [cell], manifest = null, caveats = [], ratios = {}, allCells = cells }) => {
   const title = monthLabel(cell.year, cell.month);
   const list = cellCaveats(cell, caveats);
   const satellites = satellitesInOrbit(manifest, ymOf(cell.year, cell.month));
@@ -181,7 +181,7 @@ export const detailModel = (cell, { aoiCells, layer = 'counts', cells = [cell], 
   if (cell.value === null) {
     return { title, eyebrow, noData: true, value: 'No data', note: noDataNote(cell, { manifest, ratios }), bin: NODATA, provenance: 'No data', compare: null, strip: null, rank: null, satellites, estimation: null, partial: null, extra: [], caveats: list };
   }
-  const d = density(cell.value, aoiCells);
+  const d = density(cell.value, aoiKm2);
   const same = sameMonth(cells, cell, allCells);
   const rank = rankSentence(same, cell.month);
   const name = MONTH_NAMES[cell.month - 1];
@@ -214,8 +214,8 @@ export const detailModel = (cell, { aoiCells, layer = 'counts', cells = [cell], 
     noData: false,
     value: formatCount(cell.value),
     unit: 'fire-cell-days',
-    bin: binClass(cell.value, aoiCells),
-    density: d === null ? null : `${formatDensity(d)} per 1,000 grid cells`,
+    bin: binClass(cell.value, aoiKm2),
+    density: d === null ? null : `${formatDensity(d)} per 1,000 km²`,
     provenance: provenanceText(cell),
     compare,
     noMedian: compare ? null : NO_MEDIAN,
@@ -324,13 +324,13 @@ const content = (m, { onClose, onCopy, onTable, sheet }) => {
 };
 
 /**
- * mount(container, {aoiCells, context(), onClose(), onStep(key), onShowTable(cell), isSheet()}).
+ * mount(container, {aoiKm2, context(), onClose(), onStep(key), onShowTable(cell), isSheet()}).
  * Desktop: a docked, non-modal region; focus stays where it is (the grid) and arrow keys there
  * move the selection. Phone and tablet (`isSheet()`): a modal bottom sheet with a scrim, focus on
  * its title, Tab trapped, Escape and Back close it. `open` while open updates in place.
  */
 export const mount = (container, deps) => {
-  let aoiCells = deps.aoiCells;
+  let aoiKm2 = deps.aoiKm2;
   let opener = null;
   let isOpen = false;
   let sheet = false;
@@ -386,7 +386,7 @@ export const mount = (container, deps) => {
 
   const render = (cell, layer, { fresh }) => {
     const ctx = deps.context?.() ?? {};
-    const m = detailModel(cell, { aoiCells, layer, ...ctx });
+    const m = detailModel(cell, { aoiKm2, layer, ...ctx });
     const { nodes, heading } = content(m, { onClose: () => close(), onCopy: copy, onTable: () => deps.onShowTable?.(cell), sheet });
     const panel = h('div', {
       class: `panel${fresh ? ' is-entering' : ' is-swapping'}`,
@@ -424,7 +424,7 @@ export const mount = (container, deps) => {
     open,
     close,
     update: (next) => {
-      aoiCells = next.aoiCells ?? aoiCells;
+      aoiKm2 = next.aoiKm2 ?? aoiKm2;
       if (isOpen && current) render(current.cell, current.layer, { fresh: false });
     },
     isOpen: () => isOpen,

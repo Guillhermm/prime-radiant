@@ -38,7 +38,7 @@ export const methodModel = (manifest, { gates, caveats = null } = {}) => {
     preliminary: caveat('not-validated', gates).preliminary,
     status: statusText(gates),
     method: `${HARMONIZE_METHOD.id}, version ${HARMONIZE_METHOD.version}`,
-    unit: `Unit: fire-cell-day, one grid cell with at least one detection on one UTC day. ${UNIT_SENTENCE} A grid cell covers less ground toward the poles, so this density is not per km².`,
+    unit: `Unit: fire-cell-day, one grid cell with at least one detection on one UTC day. ${UNIT_SENTENCE} The km² are those of the 0.1° grid squares inside the area, the same density the regions use.`,
     summary: 'The harmonized series is VIIRS S-NPP where it operates and MODIS scaled to VIIRS-equivalent by a ratio R elsewhere, marked estimated. After S-NPP, NOAA-20 scaled by a ratio K continues it.',
     grid: 'Assumption: detections are binned into a 0.1 degree grid (about 11 km at the equator), coarser than either sensor pixel at nadir.',
     sensors,
@@ -49,6 +49,7 @@ export const methodModel = (manifest, { gates, caveats = null } = {}) => {
     acknowledgment: citation?.includes('We acknowledge') ? null : (manifest.acknowledgment ?? FIRMS_ACKNOWLEDGMENT),
     caveatsTitle: caveats ? 'Caveats for this area' : 'Caveats',
     caveats: (caveats ?? general).filter((c) => c.kind === 'caveat'),
+    densityCaveat: DENSITY_CAVEAT,
     methodUrl: METHOD_URL,
     lead: 'MODIS has watched for fires since 2000. VIIRS took over with finer pixels in 2012. They count fires differently, so the app scales MODIS to VIIRS-equivalent before drawing the calendar.',
     steps: STEPS,
@@ -64,13 +65,16 @@ export const STEPS = [
   { title: 'Compare with the median', text: 'Each month is compared with the median of the same month in at least 5 earlier complete years. Anomalies show only once their science review has passed.' },
 ];
 
+// Gate V11: per km2 is fair across cell sizes, not across overpass rates or water.
+export const DENSITY_CAVEAT = { short: 'Colors across latitudes.', long: 'Satellites pass more often near the poles, so short fires there are more likely to be seen: compare colors across latitudes with care. Lakes and sea inside an area count toward its km², so coastal areas read lower.' };
+
 // docs/method.md 2c and gate V6; the boundary source is pipeline/domain/README.md.
 export const REGIONS_CREDIT = 'Region boundaries: Natural Earth admin-1 (public domain).';
 
 export const REGIONS_NOTE = [
   "A region is a state or province from Natural Earth's admin-1 boundaries. We do not count fires inside the exact border: we count the 0.1° grid squares (about 11 km) that make up the region, and a square belongs to the region that holds its center.",
   'Near a border, a few fires on one side may be counted on the other. Some coastal and border squares belong to no state, so the states do not add up to Brazil.',
-  `Density is fire-cell-days per 1,000 km² of the region's area inside the data domain. It is our own measure: INPE publishes state totals only. It is not the calendar's color density, which is per 1,000 grid cells of the area. Regions with fewer than ${MIN_DENSITY_CELLS} squares show a density but are not ranked by it.`,
+  `Density is fire-cell-days per 1,000 km² of the region's area inside the data domain. It is our own measure: INPE publishes state totals only. Regions with fewer than ${MIN_DENSITY_CELLS} squares show a density but are not ranked by it.`,
 ];
 
 /** One line on drawn areas (circle, triangle, polygon, lasso): the states' rule (gate V6). */
@@ -162,7 +166,8 @@ export const mount = (container, deps) => {
       h('p', { class: 'note', text: `${m.status} Method: ${m.method}.` }),
       section('Unit', h('p', { text: m.unit }), h('p', { text: m.grid })),
       m.sensors.length > 0 && section('Sensor dates', h('ul', {}, m.sensors.map((s) => h('li', {}, h('strong', { text: `${s.label} ` }), s.text)))),
-      section(m.caveatsTitle, h('ul', {}, m.caveats.map((c) => h('li', {}, h('strong', { text: `${c.short} ` }), c.long, c.preliminary ? h('span', { class: 'tag', text: 'Preliminary' }) : null)))),
+      section(m.caveatsTitle, h('ul', {}, m.caveats.map((c) => h('li', {}, h('strong', { text: `${c.short} ` }), c.long, c.preliminary ? h('span', { class: 'tag', text: 'Preliminary' }) : null)),
+        h('li', {}, h('strong', { text: `${m.densityCaveat.short} ` }), m.densityCaveat.long))),
       // The mark's key sits apart from the data sections so its colors are not read as a scale.
       h('section', { class: 'drawer-section logo-section' }, h('h3', { text: 'The logo' }),
         h('div', { class: 'flame-key' }, mark('mark mark-key'), h('div', {},

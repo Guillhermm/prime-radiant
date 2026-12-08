@@ -17,7 +17,7 @@
  * @typedef {{series: Series, R: Ratio, K: Ratio|null, reasons: string[]}} Harmonized
  * @typedef {{series: Series, yearsUsed: number[][], reasons: (string|null)[], method: Method}} Baseline
  */
-export { seriesForAoi, cellCount, MAX_FINE_CELLS, fallbackLevels, seriesForLevels } from './aggregate.js';
+export { areaKm2, seriesForAoi, cellCount, MAX_FINE_CELLS, fallbackLevels, seriesForLevels } from './aggregate.js';
 export { annualTotals } from './series.js';
 export { decodeTile, coverageLookup, tilesForBbox } from './tiles.js';
 export { baseline } from './baseline.js';

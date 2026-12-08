@@ -1,4 +1,4 @@
-import { seriesForAoi, seriesForLevels, harmonize, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount, MAX_FINE_CELLS, maskedShare, maskedShareWarns, maskedInBbox, persistentInBbox, persistentShare, persistentWarns } from '../../core/index.js';
+import { areaKm2, seriesForAoi, seriesForLevels, harmonize, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount, MAX_FINE_CELLS, maskedShare, maskedShareWarns, maskedInBbox, persistentInBbox, persistentShare, persistentWarns } from '../../core/index.js';
 import { caveatsFor, NRT_CITATION } from '../../core/caveats.js';
 import { FIRMS_ACKNOWLEDGMENT, METHOD_URL, NATURAL_EARTH_CREDIT, currentCitation } from '../../core/citation.js';
 
@@ -186,10 +186,9 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
   const cells = sliceCells(allCells, from, to);
   const provisional = cells.some((c) => c.provisional);
   const statics = staticSources(staticRemoved, { bbox, mask, viirs: aoi.viirs });
-  // Density is per 0.1 degree cell holding data: inside the domain only, whatever level core summed.
-  // A region's masked sum is already at 0.1 deg: its in-domain cells are the mask's.
-  const aoiCells = mask ? aoi.domain.inside
-    : domain ? seriesForAoi(bbox, {}, manifest, { res: 0.1, domain }).domain.inside : cellCount(bbox, 0.1);
+  // Density is per km2 of the 0.1 deg cells holding data (gate V11): inside the domain only, whatever
+  // level core summed; a region counts its mask's cells.
+  const aoiKm2 = areaKm2(bbox, { ...(domain ? { domain } : {}), ...(mask ? { mask } : {}) });
   return {
     bbox, from, to, manifest, sensors, region: mask?.id ? { id: mask.id } : null, masked: Boolean(mask), harmonized, partialMonths,
     domain: { ...aoi.domain, outside: aoi.domain.inside === 0, info: manifest.domain ?? null },
@@ -206,7 +205,7 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
     staticSources: statics,
     persistentSources: persistentSources(persistent, { bbox, mask, sensors }),
     caveats: caveatsFor({ ...harmonized, anomaly: anomalySeries }, { domain: manifest.domain ?? null, global: !manifest.domain, provisional, staticSources: Boolean(statics?.warn) }),
-    aoiCells,
+    aoiKm2,
   };
 };
 

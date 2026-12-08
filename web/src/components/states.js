@@ -107,7 +107,7 @@ const hemi = (v, pos, neg) => `${Number(Math.abs(v).toFixed(2))}°${v < 0 ? neg 
 export const bboxText = ([w, s, e, n]) => `${hemi(s, 'N', 'S')}–${hemi(n, 'N', 'S')} · ${hemi(w, 'E', 'W')}–${hemi(e, 'E', 'W')}`;
 
 /** Twelve density classes of the typical year (median per month), for an example card. */
-export const ribbonModel = (typical, aoiCells) => (typical ?? []).map((t) => ({ month: t.month, bin: t.median === null ? NODATA : binClass(Math.round(t.median), aoiCells) }));
+export const ribbonModel = (typical, aoiKm2) => (typical ?? []).map((t) => ({ month: t.month, bin: t.median === null ? NODATA : binClass(Math.round(t.median), aoiKm2) }));
 
 const typicalSpan = (typical) => {
   const withMedian = (typical ?? []).filter((t) => t.median !== null);
@@ -141,7 +141,7 @@ const examplesSection = (deps, isLive) => {
   cards.forEach(({ p, ribbon, foot }) => {
     deps.loadExample?.(p).then((r) => {
       if (!r || !isLive()) return;
-      ribbon.replaceChildren(...ribbonModel(r.typical, r.aoiCells).map((x) => h('i', { class: `bin-${x.bin}` })));
+      ribbon.replaceChildren(...ribbonModel(r.typical, r.aoiKm2).map((x) => h('i', { class: `bin-${x.bin}` })));
       const span = typicalSpan(r.typical);
       foot.textContent = span ? `Typical year, median ${span} · Preview` : 'Not enough history for a typical year';
     }).catch(() => {});

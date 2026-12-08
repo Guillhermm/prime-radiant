@@ -4,12 +4,15 @@ import { readFileSync } from 'node:fs';
 import { buildResult, sliceCells, sliceSeries, csvMeta, isSyntheticManifest, partialMonthsOf, factorFor, sourcesOf } from './view-data.js';
 import { validateCalendarCell, validateSeries } from '../../core/schema.js';
 import { buildGlobalLevel } from '../../pipeline/levels.js';
+import { cellAreaKm2 } from '../../core/grid.js';
 
 const fx = (p) => JSON.parse(readFileSync(new URL(`../../fixtures/${p}`, import.meta.url), 'utf8'));
 const manifest = fx('manifest.json');
 const domain = fx('domain.json');
 const tiles = { fine: { x17y13: fx('tiles/0.1/x17y13.json'), x0y15: fx('tiles/0.1/x0y15.json') }, coarse: { x17y13: fx('tiles/1/x17y13.json') } };
 const BOX = [-10, 40, 0, 50];
+// 100 x 100 cells, rows 1300..1399 (40N to 50N), each cos(latitude) weighted.
+const TILE_KM2 = Array.from({ length: 100 }, (_, i) => 100 * cellAreaKm2(1300 + i)).reduce((a, b) => a + b, 0);
 const result = (o = {}) => buildResult({ bbox: BOX, from: null, to: null, manifest, tiles, domain, ...o });
 
 test('slices cells to the inclusive range', () => {
@@ -34,7 +37,7 @@ test('fixture box: core sensor totals match fixtures/README.md and the harmonize
   assert.deepEqual(r.sensors.viirs.values, [null, null, 15, 0, 10, 10]);
   assert.deepEqual(r.cells.map((c) => c.value), [null, null, 15, 0, 10, 10]);
   assert.equal(r.kpis.total, 35);
-  assert.equal(r.aoiCells, 10000);
+  assert.ok(Math.abs(r.aoiKm2 - TILE_KM2) < 1e-6, 'the in-domain 0.1 deg cells, cos(latitude) weighted');
   for (const c of r.allCells) assert.deepEqual(validateCalendarCell(c, { manifest }), []);
   assert.deepEqual(validateSeries(r.series, { manifest }), []);
 });
@@ -61,12 +64,12 @@ test('domain: inside, partly inside and wholly outside', () => {
   assert.deepEqual(result().domain, { cells: 10000, inside: 10000, partial: false, outside: false, info: manifest.domain });
   const half = result({ bbox: [-15, 40, 0, 50] });
   assert.equal(half.domain.partial, true);
-  assert.equal(half.aoiCells, 10000, 'density counts in-domain cells only');
+  assert.ok(Math.abs(half.aoiKm2 - TILE_KM2) < 1e-6, 'density counts in-domain cells only');
   assert.ok(half.harmonized.series.flags.some((f) => f.flag === 'partial-domain'));
   const out = result({ bbox: [-180, 60, -175, 65] });
   assert.equal(out.domain.outside, true);
   assert.ok(out.cells.every((c) => c.value === null && c.flags.includes('outside-domain')), 'outside the domain is null, never 0');
-  assert.equal(out.aoiCells, 0);
+  assert.equal(out.aoiKm2, 0);
   const noDomain = buildResult({ bbox: BOX, from: null, to: null, manifest: { ...manifest, domain: undefined }, tiles });
   assert.deepEqual([noDomain.domain.inside, noDomain.domain.info], [10000, null]);
 });
@@ -153,9 +156,14 @@ test('a region mask: the two halves of the fixture box add up to the box, each c
   const whole = result();
   const parts = masks.map((mask) => buildResult({ bbox: mask.bbox, from: null, to: null, manifest, tiles, domain, mask }));
   for (const id of ['modis', 'viirs', 'noaa20']) assert.equal(parts.reduce((a, r) => a + sum(r.sensors[id]), 0), sum(whole.sensors[id]), id);
-  assert.deepEqual(parts.map((r) => r.aoiCells), [5000, 5000]);
+  assert.ok(Math.abs(parts[0].aoiKm2 + parts[1].aoiKm2 - TILE_KM2) < 1e-6, 'the halves add up to the box');
+  assert.ok(parts.every((r) => r.aoiKm2 > 0));
   assert.deepEqual(parts.map((r) => r.region), masks.map((m) => ({ id: m.id })));
   assert.equal(whole.region, null);
+  const { regionsOf } = await import('../../pipeline/overview.js');
+  const ranked = regionsOf(manifest, { sensor: 'viirs', year: 2023 }, masks, () => tiles.fine, domain);
+  assert.ok(ranked.length > 0);
+  for (const r of ranked) assert.equal(r.area_km2, Math.round(parts[masks.findIndex((m) => m.id === r.id)].aoiKm2), `${r.id}: calendar area is the V6 area_km2`);
 });
 
 test('sourcesOf: an S-NPP outage month filled from NOAA-20 names NOAA-20 x K, not MODIS x R', () => {

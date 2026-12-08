@@ -10,7 +10,7 @@ test('legend lists seven bins, no data, marks and the unit', () => {
   assert.match(m.nodata, /No data/);
   assert.deepEqual(m.marks.map((k) => k.id), ['estimated', 'partial', 'terra-only']);
   assert.equal(m.unit, UNIT_SENTENCE);
-  assert.match(m.unit, /per 1,000 grid cells/);
+  assert.match(m.unit, /per 1,000 km²/);
 });
 
 test('anomaly legend has 11 ramp bins centered on the median and a flag entry', async () => {
@@ -26,7 +26,7 @@ test('anomaly legend has 11 ramp bins centered on the median and a flag entry', 
 
 test('stepped bar ticks are the lower class edges, one per density class', async () => {
   const { RAMP_TICKS } = await import('./legend.js');
-  assert.deepEqual(RAMP_TICKS, ['0', '1', '4', '16', '64', '256', '1024+']);
+  assert.deepEqual(RAMP_TICKS, ['0', '>0', '0.03', '0.13', '0.5', '2', '8+']);
   assert.equal(RAMP_TICKS.length, legendModel().bins.length);
 });
 

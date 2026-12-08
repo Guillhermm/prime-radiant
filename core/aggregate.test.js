@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { seriesForAoi, cellCount, MAX_FINE_CELLS, fallbackLevels, seriesForLevels } from './aggregate.js';
+import { areaKm2, seriesForAoi, cellCount, MAX_FINE_CELLS, fallbackLevels, seriesForLevels } from './aggregate.js';
 import { validateSeries } from './schema.js';
 import { regionMasks } from './regions.js';
+import { cellAreaKm2 } from './grid.js';
 
 const fx = (p) => JSON.parse(readFileSync(new URL(`../fixtures/${p}`, import.meta.url), 'utf8'));
 const manifest = fx('manifest.json');
@@ -98,6 +99,23 @@ test('domain: antimeridian AOI and coarse level count domain cells', () => {
   assert.deepEqual(c.domain, { cells: 100, inside: 100, partial: false });
   const half = seriesForAoi([-10, 40, 10, 50], { fine, coarse }, manifest, { res: 1, domain });
   assert.deepEqual(half.domain, { cells: 200, inside: 100, partial: true });
+});
+
+test('areaKm2 sums cellAreaKm2 over the cells seriesForAoi counts as inside', () => {
+  const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} vs ${b}`);
+  const rowsOf = (lat0, lat1) => Array.from({ length: Math.round((lat1 - lat0) * 10) }, (_, i) => Math.round((lat0 + 90) * 10) + i);
+  const strip = (j0, j1, cols) => rowsOf(j0, j1).reduce((a, j) => a + cols * cellAreaKm2(j), 0);
+  close(areaKm2([0, 0, 0.1, 0.1]), cellAreaKm2(900));
+  close(areaKm2(tile), strip(40, 50, 100));
+  close(areaKm2(tile, { domain }), strip(40, 50, 100));
+  close(areaKm2([-10, 40, 10, 50], { domain }), strip(40, 50, 100), 'only the in-domain half');
+  assert.equal(areaKm2([0, 0, 1, 1], { domain }), 0);
+  close(areaKm2([179, 60, -179, 70]), strip(60, 70, 20), 'antimeridian');
+  const mask = { res: 0.1, rows: { 1300: [[1700, 1701]], 1301: [[1700, 1700]] } };
+  close(areaKm2(tile, { mask }), 2 * cellAreaKm2(1300) + cellAreaKm2(1301));
+  close(areaKm2(tile, { mask, domain }), areaKm2(tile, { mask }));
+  // A high-latitude cell has about half the area of an equatorial one.
+  assert.ok(Math.abs(areaKm2([110, 61.4, 110.1, 61.5]) / areaKm2([110, 0, 110.1, 0.1]) - Math.cos(61.45 * Math.PI / 180)) < 1e-3);
 });
 
 test('no domain given: inside equals cells', () => {

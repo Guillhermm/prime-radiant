@@ -1,4 +1,4 @@
-import { cellCenter, parseTileId } from './grid.js';
+import { cellAreaKm2, cellCenter, parseTileId } from './grid.js';
 import { monthIndex } from './months.js';
 import { createDomain, createMask } from './domain.js';
 import { coverageLookup, checkBbox } from './tiles.js';
@@ -26,6 +26,32 @@ export function cellCount(bbox, res = 0.1) {
   const [w, s, e, n] = bbox;
   const lons = w <= e ? centersIn(w, e, -180, res) : centersIn(w, 180, -180, res) + centersIn(-180, e, -180, res);
   return lons * centersIn(s, n, -90, res);
+}
+
+/**
+ * Ground area in km2 of the cells seriesForAoi counts as the AOI's in-domain cells (`domain.inside`):
+ * 0.1 deg cells whose centers fall in the bbox, or the mask's cells at `mask.res`, kept only where
+ * the domain has them when one is given. Each cell weighs cellAreaKm2 (gate V11).
+ * @param {[number, number, number, number]} bbox [west, south, east, north] degrees
+ * @param {{domain?: {rows: object}, mask?: {res: number, rows: object}}} [opts]
+ * @returns {number}
+ */
+export function areaKm2(bbox, { domain, mask } = {}) {
+  checkBbox(bbox);
+  const res = mask ? mask.res : 0.1;
+  const [w, s, e, n] = bbox;
+  const xr = w <= e ? [centerRange(w, e, -180, res)] : [centerRange(w, 180, -180, res), centerRange(-180, e, -180, res)];
+  const [y0, y1] = centerRange(s, n, -90, res);
+  const lookup = domain ? createDomain(domain) : null;
+  const count = (j, a, b) => (b < a ? 0 : lookup ? lookup.count(a, b, j, j, res) : b - a + 1);
+  let area = 0;
+  if (mask) {
+    const masked = createMask(mask);
+    for (const [x0, x1] of xr) for (const [j, a, b] of masked.runs(x0, x1, y0, y1)) area += count(j, a, b) * cellAreaKm2(j, res);
+  } else {
+    for (let j = y0; j <= y1; j++) for (const [x0, x1] of xr) area += count(j, x0, x1) * cellAreaKm2(j, res);
+  }
+  return area;
 }
 
 /**

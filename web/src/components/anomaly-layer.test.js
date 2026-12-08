@@ -69,7 +69,7 @@ test('withAnomaly matches series values and flags by month and nulls outside it'
 });
 
 test('grid model newest year first, 12 slots, cells colored', () => {
-  const m = anomalyGridModel([cell(2023, 12, 1, { rank: 0.2 }), cell(2024, 1, 1, { rank: 0.8, flagged: true })], { aoiCells: 100 });
+  const m = anomalyGridModel([cell(2023, 12, 1, { rank: 0.2 }), cell(2024, 1, 1, { rank: 0.8, flagged: true })], { aoiKm2: 100 });
   assert.deepEqual(m.rows.map((r) => r.year), [2024, 2023]);
   assert.equal(m.rows[0].cells.length, 12);
   assert.equal(m.rows[0].cells[0].cls, 'div-8');

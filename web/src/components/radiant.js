@@ -82,7 +82,7 @@ export const provisionalWords = (cells) => {
  * Geometry for the cells in range. Months without data (value null) draw nothing.
  * @returns {{years: number[], slices: {year, month, ring, d, bin, cell}[], labels: {text, x, y}[], viewBox: string}}
  */
-export const radiantModel = (cells, { aoiCells, labels = true, compact = false, classOf = null } = {}) => {
+export const radiantModel = (cells, { aoiKm2, labels = true, compact = false, classOf = null } = {}) => {
   const years = [...new Set(cells.map((c) => c.year))].sort((a, b) => a - b);
   const { hairline, gap } = compact ? COMPACT : RADIANT;
   const slices = [];
@@ -91,7 +91,7 @@ export const radiantModel = (cells, { aoiCells, labels = true, compact = false, 
     const ring = years.indexOf(c.year);
     const [ri, ro] = ringRadii(ring, years.length, { ...RADIANT, hairline });
     const [a0, a1] = monthAngles(c.month, gap);
-    const bin = binClass(c.value, aoiCells);
+    const bin = binClass(c.value, aoiKm2);
     if (bin === NODATA) continue;
     slices.push({ year: c.year, month: c.month, ring, d: sectorPath(ri, ro, a0, a1), bin, cls: classOf ? classOf(c) : `rb rb-${bin}`, cell: c });
   }
@@ -162,7 +162,7 @@ export const radiantLabel = (years) => (years.length
   : 'Calendar overview: no data in range.');
 
 /**
- * mount(container, {cells, aoiCells, labels, compact, onHover(cell|null), onSelect(cell), tooltip(cell),
+ * mount(container, {cells, aoiKm2, labels, compact, onHover(cell|null), onSelect(cell), tooltip(cell),
  * keyboard: {label, sliceLabel(cell)}}). With `keyboard` the Radiant is one tab stop: arrows move a
  * focus ring (stepSlice), Enter or Space calls onSelect, each move is read from a polite live region,
  * and every slice carries its own accessible name. With `placeholder: true` every slice is drawn in
@@ -199,7 +199,7 @@ export const mount = (container, deps) => {
     selLayer.append(svgEl('path', { d: s.spoke, class: 'rad-spoke' }), svgEl('path', { d: s.cell, class: 'rad-sel-ground' }), svgEl('path', { d: s.cell, class: 'rad-sel' }));
   };
 
-  const opts = () => (d.placeholder ? { ...d, aoiCells: 1, classOf: () => PLACEHOLDER_CLASS } : d);
+  const opts = () => (d.placeholder ? { ...d, aoiKm2: 1, classOf: () => PLACEHOLDER_CLASS } : d);
   const paintBusy = () => {
     if (d.placeholder) svg.setAttribute('aria-busy', 'true');
     else svg.removeAttribute('aria-busy');

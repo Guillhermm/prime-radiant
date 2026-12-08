@@ -208,8 +208,8 @@ const previewCard = (deps) => {
         shown = true;
         cta.disabled = false;
         rad.reveal({
-          cells: r.cells, aoiCells: r.aoiCells, placeholder: false,
-          keyboard: { label: heroRadiantLabel(current.label), sliceLabel: (c) => cellLabel(c, r.aoiCells) },
+          cells: r.cells, aoiKm2: r.aoiKm2, placeholder: false,
+          keyboard: { label: heroRadiantLabel(current.label), sliceLabel: (c) => cellLabel(c, r.aoiKm2) },
           onSelect: (cell) => deps.onPickMonth?.(s, cell),
         });
       })

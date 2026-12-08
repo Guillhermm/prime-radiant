@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { locate, cellId, tileOf, cellCenter, parseTileId, tileId, cellsPerSide } from './grid.js';
+import { locate, cellId, tileOf, cellCenter, parseTileId, tileId, cellsPerSide, cellAreaKm2 } from './grid.js';
 
 test('interior point: tile and cell', () => {
   const p = locate(-9.95, 40.05);
@@ -68,4 +68,13 @@ test('invalid input throws RangeError', () => {
   assert.throws(() => locate(NaN, 0), RangeError);
   assert.throws(() => locate(0, 0, 0.5), RangeError);
   assert.throws(() => cellCenter('x0y0', 10000), RangeError);
+});
+
+test('cellAreaKm2: (res x 111.32)^2 x cos(center latitude)', () => {
+  const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
+  close(cellAreaKm2(900), 11.132 ** 2 * Math.cos(0.05 * Math.PI / 180)); // centered at 0.05N
+  assert.ok(cellAreaKm2(900) > 123.9 && cellAreaKm2(900) < 124);
+  close(cellAreaKm2(1514), 11.132 ** 2 * Math.cos(61.45 * Math.PI / 180)); // Yakutia, about 59 km2
+  close(cellAreaKm2(899), cellAreaKm2(900)); // symmetric about the equator
+  close(cellAreaKm2(90, 1), 111.32 ** 2 * Math.cos(0.5 * Math.PI / 180));
 });

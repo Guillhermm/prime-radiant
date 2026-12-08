@@ -40,13 +40,13 @@ export const shortCount = (n) => {
 };
 
 /** Screen reader and hover text for one cell, with the full (unabbreviated) value. */
-export const cellLabel = (cell, aoiCells) => {
+export const cellLabel = (cell, aoiKm2) => {
   const when = monthLabel(cell.year, cell.month);
   if (isTerraOnly(cell)) return `${when}, ${TERRA_ONLY_TEXT.replace('Not', 'not')}`;
   if (cell.value === null) return `${when}, no data`;
   const parts = [when, `${formatCount(cell.value)} fire-cell-days`];
-  const d = density(cell.value, aoiCells);
-  if (d !== null) parts.push(`density ${formatDensity(d)} per 1,000 grid cells`);
+  const d = density(cell.value, aoiKm2);
+  if (d !== null) parts.push(`density ${formatDensity(d)} per 1,000 km²`);
   parts.push(STATUS_TEXT[cell.status] ?? cell.status);
   if (cell.estimated) parts.push(SOURCE_TEXT[cell.source?.id] ?? 'estimated');
   if (cell.flags?.includes('low-confidence')) parts.push('low confidence');
@@ -54,12 +54,12 @@ export const cellLabel = (cell, aoiCells) => {
   return parts.join(', ');
 };
 
-export const cellModel = (cell, aoiCells) => ({
+export const cellModel = (cell, aoiKm2) => ({
   year: cell.year,
   month: cell.month,
   cell,
-  bin: binClass(cell.value, aoiCells),
-  label: cellLabel(cell, aoiCells),
+  bin: binClass(cell.value, aoiKm2),
+  label: cellLabel(cell, aoiKm2),
   text: cell.value === null ? '' : abbreviateCount(cell.value),
   short: cell.value === null ? '' : shortCount(cell.value),
   estimated: cell.estimated === true,
@@ -71,13 +71,13 @@ export const cellModel = (cell, aoiCells) => ({
 /**
  * Rows newest year first, 12 slots per row; a slot outside the cell list is null.
  * @param {object[]} cells CalendarCell list
- * @param {{aoiCells: number}} opts grid cells in the AOI (density denominator)
+ * @param {{aoiKm2: number}} opts the AOI's area in km2 (density denominator)
  */
-export const gridModel = (cells, { aoiCells }) => {
+export const gridModel = (cells, { aoiKm2 }) => {
   const byYear = new Map();
   for (const c of cells) {
     if (!byYear.has(c.year)) byYear.set(c.year, Array(12).fill(null));
-    byYear.get(c.year)[c.month - 1] = cellModel(c, aoiCells);
+    byYear.get(c.year)[c.month - 1] = cellModel(c, aoiKm2);
   }
   const rows = [...byYear.keys()].sort((a, b) => b - a).map((year) => ({ year, cells: byYear.get(year) }));
   return { rows, columns: MONTH_NAMES };
@@ -196,7 +196,7 @@ const tableCell = (c) => {
 /** Table view of the same cells: years as rows, months as columns. */
 export const calendarTableModel = (cells) => {
   // The table shows no density, so any positive denominator will do.
-  const { rows } = gridModel(cells, { aoiCells: 1 });
+  const { rows } = gridModel(cells, { aoiKm2: 1 });
   const notes = [];
   if (cells.some((c) => c.estimated)) notes.push('* Estimated: scaled to VIIRS-equivalent.');
   if (cells.some((c) => c.status === 'partial')) notes.push('† Partial month: a satellite missed days, so the count is low.');
@@ -233,11 +233,11 @@ export const mostlyEstimated = (cells, threshold = 0.6) => {
  * The median row under the grid: core.baseline's typical year (view-data), classed by density.
  * Shown with the Preview tag: gate V1 validated core.baseline per month, not this typical year.
  */
-export const medianRowModel = (typical, aoiCells) => (typical ?? []).map((t) => (t.median === null
+export const medianRowModel = (typical, aoiKm2) => (typical ?? []).map((t) => (t.median === null
   ? { month: t.month, bin: NODATA, text: '', short: '', label: `${MONTH_NAMES[t.month - 1]} median: not enough history` }
   : {
     month: t.month,
-    bin: binClass(Math.round(t.median), aoiCells),
+    bin: binClass(Math.round(t.median), aoiKm2),
     text: abbreviateCount(Math.round(t.median)),
     short: shortCount(Math.round(t.median)),
     label: `${MONTH_NAMES[t.month - 1]} median ${formatCount(t.median)} fire-cell-days over ${t.from}–${t.to}, preview`,
@@ -266,13 +266,13 @@ const totalLabel = (year, t) => {
 const numSpans = (text, short) => [h('span', { class: 'cal-num num-l', 'aria-hidden': 'true', text }), h('span', { class: 'cal-num num-s', 'aria-hidden': 'true', text: short })];
 
 /**
- * mount(container, {cells, aoiCells, typical, onSelect(cell), onClose()}). `onSelect` fires on
+ * mount(container, {cells, aoiKm2, typical, onSelect(cell), onClose()}). `onSelect` fires on
  * click, Enter, Space, and on every arrow move while a month is selected. Returns
  * {update(next), focus(), select({year, month}|null), link({year, month}|null), step(key),
  * setTable(on), showYear(year), destroy()}.
  */
 export const mount = (container, deps) => {
-  let { cells, aoiCells, typical } = deps;
+  let { cells, aoiKm2, typical } = deps;
   let model;
   let pos = null;
   let selected = null;
@@ -319,7 +319,7 @@ export const mount = (container, deps) => {
 
   const buildGrid = ({ reveal = false } = {}) => {
     nodes.clear();
-    model = gridModel(cells, { aoiCells });
+    model = gridModel(cells, { aoiKm2 });
     const start = initialPosition(model);
     const keep = pos && model.rows[pos.row]?.cells[pos.col] ? pos : null;
     pos = keep ?? start;
@@ -356,7 +356,7 @@ export const mount = (container, deps) => {
         h('div', { role: 'gridcell', class: `cal-total${t?.busiest ? ' is-busiest' : ''}`, 'aria-label': totalLabel(row.year, t) },
           bar, h('span', { class: 'cal-total-n', 'aria-hidden': 'true', text: totalText(t) })));
     });
-    const median = medianRowModel(typical, aoiCells);
+    const median = medianRowModel(typical, aoiKm2);
     const pool = medianPool(typical);
     const medianRow = median.length ? h('div', { role: 'row', class: 'cal-row cal-median' },
       h('div', { role: 'rowheader', class: 'cal-year cal-median-label', 'aria-label': pool ? `Median, ${pool}` : 'Median' },
@@ -455,7 +455,7 @@ export const mount = (container, deps) => {
   return {
     update: (next) => {
       const fresh = next.cells !== cells;
-      ({ cells, aoiCells, typical } = { cells, aoiCells, typical, ...next });
+      ({ cells, aoiKm2, typical } = { cells, aoiKm2, typical, ...next });
       if (fresh) selected = null;
       buildGrid({ reveal: fresh });
       if (tableOn) buildTable();

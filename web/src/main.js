@@ -100,7 +100,7 @@ const anomalyCells = (r) => {
 };
 
 const anomalyDeps = (r, { onSelect, onClose }) => ({
-  cells: anomalyCells(r), aoiCells: r.aoiCells,
+  cells: anomalyCells(r), aoiKm2: r.aoiKm2,
   onSelect: (cell) => onSelect(cell, { layer: 'anomaly' }), onClose,
 });
 
@@ -127,7 +127,7 @@ const mountCalendarCard = (el, ctx) => {
   tools.append(display.el);
   ctx.showTable = (year) => { display.set('table'); ctx.grids.forEach((g) => g()?.showYear(year)); };
 
-  const countsDeps = (r) => ({ cells: r.cells, aoiCells: r.aoiCells, typical: r.typical, onSelect, onClose });
+  const countsDeps = (r) => ({ cells: r.cells, aoiKm2: r.aoiKm2, typical: r.typical, onSelect, onClose });
   ctx.grids.push(mountResults(data, countsDeps, calendarGrid, countsEl));
   ctx.grids.push(mountResults(data, (r) => ({ ...anomalyDeps(r, { onSelect, onClose }), synthetic: ctx.synthetic }), anomalyLayer, anomalyEl));
   data.subscribe(({ result }) => {
@@ -156,7 +156,7 @@ export const MOUNTS = {
   calendar: mountCalendarCard,
   verdict: (el, ctx) => {
     ctx.verdict = mountResults(ctx.data, (r) => ({
-      cells: r.cells, allCells: r.allCells, kpis: r.kpis, typical: r.typical, aoiCells: r.aoiCells,
+      cells: r.cells, allCells: r.allCells, kpis: r.kpis, typical: r.typical, aoiKm2: r.aoiKm2,
       onSelect: (c) => ctx.onSelect(c), onHover: (c) => ctx.grids[0]?.()?.link(c && { year: c.year, month: c.month }),
     }), verdictRow, el);
   },
@@ -224,7 +224,7 @@ export const MOUNTS = {
       const notes = anomalySummary.anomalyCaveats(r.caveats);
       caveats.hidden = !notes.length;
       caveats.replaceChildren(...anomalySummary.caveatList(notes));
-      const radDeps = { cells, aoiCells: r.aoiCells, labels: 'abbr', classOf: (c) => (typeof c.rank === 'number' ? `rb rd-${anomalyLayer.divClass(c.rank)}` : 'rb rd-norank'), onSelect: (c) => onSelect(c, { layer: 'anomaly' }) };
+      const radDeps = { cells, aoiKm2: r.aoiKm2, labels: 'abbr', classOf: (c) => (typeof c.rank === 'number' ? `rb rd-${anomalyLayer.divClass(c.rank)}` : 'rb rd-norank'), onSelect: (c) => onSelect(c, { layer: 'anomaly' }) };
       if (rad) rad.update(radDeps);
       else rad = radiant.mount(radiantHost, radDeps);
     });
@@ -252,7 +252,7 @@ export const MOUNTS = {
       const input = t ? liveInput({ result: r, live, share: t.share, type0: t.type0 }) : { reason: LIVE_REASONS.unavailable, fetched_at: null };
       dot(input);
       if (ctl) ctl.update({ input });
-      else ctl = liveView.mount(el, { input, hrefFor: (e) => serializeHash({ ...store.get(), region: null, shape: null, bbox: e.bbox, name: e.name, view: 'live' }) });
+      else ctl = liveView.mount(el, { input });
     };
     data.subscribe(paint);
     paint(data.get());
@@ -475,7 +475,7 @@ export const start = async (root = document.getElementById('app')) => {
     getImage: () => {
       const r = data.get().result;
       if (!r) return null;
-      return { cells: r.cells, aoiCells: r.aoiCells, series: r.series, bbox: r.bbox, manifest: r.manifest, title: titleOf(store.get()), url: location.href };
+      return { cells: r.cells, aoiKm2: r.aoiKm2, series: r.series, bbox: r.bbox, manifest: r.manifest, title: titleOf(store.get()), url: location.href };
     },
   });
 
@@ -483,7 +483,7 @@ export const start = async (root = document.getElementById('app')) => {
   const grid = () => ctx.grids[0]?.();
   const allGrids = () => ctx.grids.map((g) => g()).filter(Boolean);
   const detail = cellDetail.mount(slots.detail, {
-    aoiCells: 0,
+    aoiKm2: 0,
     context: () => {
       const r = data.get().result;
       // Ranks ride along so the anomaly panel can color its bar strip; the counts panel ignores them.
@@ -578,7 +578,7 @@ export const start = async (root = document.getElementById('app')) => {
   data.subscribe(({ status: st, result }) => {
     if (st !== 'ready') return;
     detail.close({ restore: false });
-    detail.update({ aoiCells: result.aoiCells });
+    detail.update({ aoiKm2: result.aoiKm2 });
     drawer.update({ manifest: result.manifest, caveats: result.caveats });
     paintNote(result);
     strip.update({ staticSources: result.staticSources, persistentSources: result.persistentSources });

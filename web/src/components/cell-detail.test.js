@@ -12,10 +12,10 @@ const manifest = {
 };
 
 test('observed cell: value, density, provenance, no median says so instead of a number', () => {
-  const m = detailModel(obs, { aoiCells: 1000 });
+  const m = detailModel(obs, { aoiKm2: 1000 });
   assert.equal(m.title, 'September 2012');
   assert.equal(m.value, '1,204');
-  assert.equal(m.density, '1,204 per 1,000 grid cells');
+  assert.equal(m.density, '1,204 per 1,000 km²');
   assert.equal(m.provenance, 'VIIRS S-NPP, observed');
   assert.equal(m.compare, null);
   assert.equal(m.noMedian, NO_MEDIAN);
@@ -24,7 +24,7 @@ test('observed cell: value, density, provenance, no median says so instead of a 
 
 test('comparison uses core median and names the years behind it', () => {
   const all = [sept(2010, 1000), sept(2011, 3000), sept(2012, 12122, { median: 2000, medianYears: [2010, 2011] })];
-  const m = detailModel(all[2], { aoiCells: 1000, cells: all });
+  const m = detailModel(all[2], { aoiKm2: 1000, cells: all });
   assert.equal(m.compare.text, '6.1×');
   assert.equal(m.compare.lead, 'vs the median of the 2 earlier Septembers (2010–2011)');
   assert.equal(m.compare.median, '2,000');
@@ -38,7 +38,7 @@ test('estimated cell names the factor core applied, where it was fit and its con
   const R = { value: 2.5, perMonth: Array.from({ length: 12 }, () => ({ value: 2 })), level: 'aoi', usable: true };
   const est = sept(2005, 10, { source: { id: 'modis', factor: { name: 'R', value: 2.0 } } });
   assert.equal(estimationText(est, { R }), 'Estimated: MODIS × R, R = 2.00 for September. Upper estimate in big-fire months.');
-  assert.equal(detailModel(est, { aoiCells: 10, ratios: { R } }).estimation, 'Estimated: MODIS × R, R = 2.00 for September. Upper estimate in big-fire months.');
+  assert.equal(detailModel(est, { aoiKm2: 10, ratios: { R } }).estimation, 'Estimated: MODIS × R, R = 2.00 for September. Upper estimate in big-fire months.');
   const borrowed = estimationText(est, { R: { value: 2, level: 'ring', usable: false } });
   assert.match(borrowed, /R comes from the tiles around this area and the ring beyond/);
   assert.match(borrowed, /low confidence/);
@@ -50,18 +50,18 @@ test('estimated cell names the factor core applied, where it was fit and its con
 });
 
 test('a partial month says the count is low from an outage', () => {
-  assert.equal(detailModel({ ...obs, status: 'partial' }, { aoiCells: 1000 }).partial, PARTIAL_NOTE);
-  assert.equal(detailModel(obs, { aoiCells: 1000 }).partial, null);
+  assert.equal(detailModel({ ...obs, status: 'partial' }, { aoiKm2: 1000 }).partial, PARTIAL_NOTE);
+  assert.equal(detailModel(obs, { aoiKm2: 1000 }).partial, null);
 });
 
 test('zero is a value, not no data', () => {
-  const m = detailModel({ ...obs, value: 0 }, { aoiCells: 1000 });
+  const m = detailModel({ ...obs, value: 0 }, { aoiKm2: 1000 });
   assert.equal(m.value, '0');
   assert.equal(m.noData, false);
 });
 
 test('no-data cell never reads as zero', () => {
-  const m = detailModel({ year: 2000, month: 3, value: null, status: 'no-data', estimated: false }, { aoiCells: 1000 });
+  const m = detailModel({ year: 2000, month: 3, value: null, status: 'no-data', estimated: false }, { aoiKm2: 1000 });
   assert.equal(m.noData, true);
   assert.equal(m.value, 'No data');
   assert.match(m.note, /not zero/);
@@ -82,17 +82,17 @@ test('caveats come from core: one item per flag on the cell, then the area cavea
   const ids = (c) => cellCaveats(c, area).map((x) => x.id);
   assert.deepEqual(ids(obs), ['unit-fire-cell-days', 'no-confidence-filter', 'detection-limits', 'archive-lag']);
   assert.deepEqual(ids({ ...obs, estimated: true, flags: ['low-confidence', 'partial-domain'] }).slice(0, 3), ['estimated', 'low-confidence', 'partial-domain']);
-  assert.ok(detailModel(obs, { aoiCells: 1, caveats: area }).caveats.every((c) => c.short && c.long && c.preliminary === false));
+  assert.ok(detailModel(obs, { aoiKm2: 1, caveats: area }).caveats.every((c) => c.short && c.long && c.preliminary === false));
 });
 
 test('anomaly layer adds percentile rank and flag; counts layer does not', () => {
   const ranked = { ...obs, rank: 0.95, flagged: true };
   const row = (m, label) => m.extra.find((r) => r.label === label)?.value;
-  const m = detailModel(ranked, { aoiCells: 1000, layer: 'anomaly' });
+  const m = detailModel(ranked, { aoiKm2: 1000, layer: 'anomaly' });
   assert.equal(row(m, 'Percentile rank'), '95th percentile of its baseline, above median');
   assert.equal(row(m, 'Flagged'), 'Yes, unusual for this month');
-  assert.equal(row(detailModel({ ...ranked, rank: null }, { aoiCells: 1000, layer: 'anomaly' }), 'Flagged'), NOT_AVAILABLE);
-  assert.deepEqual(detailModel(ranked, { aoiCells: 1000 }).extra, []);
+  assert.equal(row(detailModel({ ...ranked, rank: null }, { aoiKm2: 1000, layer: 'anomaly' }), 'Flagged'), NOT_AVAILABLE);
+  assert.deepEqual(detailModel(ranked, { aoiKm2: 1000 }).extra, []);
 });
 
 test('satellites in orbit come from the manifest and the month', () => {
@@ -145,8 +145,8 @@ test('the panel eyebrow names synthetic data, since the sheet covers the top bar
   assert.equal(panelEyebrow({ dataVersion: 'fixture-1' }), 'Selected month');
   assert.equal(panelEyebrow(null), 'Selected month');
   const cell = { year: 2005, month: 9, value: 12, status: 'observed', estimated: false };
-  assert.equal(detailModel(cell, { aoiCells: 10, manifest: { dataVersion: 'synthetic-1' } }).eyebrow, 'Selected month · Synthetic data');
-  assert.equal(detailModel({ ...cell, value: null }, { aoiCells: 10, manifest: { dataVersion: 'synthetic-1' } }).eyebrow, 'Selected month · Synthetic data');
+  assert.equal(detailModel(cell, { aoiKm2: 10, manifest: { dataVersion: 'synthetic-1' } }).eyebrow, 'Selected month · Synthetic data');
+  assert.equal(detailModel({ ...cell, value: null }, { aoiKm2: 10, manifest: { dataVersion: 'synthetic-1' } }).eyebrow, 'Selected month · Synthetic data');
 });
 
 test('regression: with the median near the top and the bar just under it, the value moves beside the bar', () => {
@@ -178,12 +178,12 @@ test('bar strip carries each year\'s rank so the anomaly panel can color it', ()
   const list = [{ year: 2023, month: 1, value: 3, rank: 0.2 }, { year: 2024, month: 1, value: 5 }];
   const s = barStripModel(list, list[1], null);
   assert.deepEqual(s.bars.map((b) => b.rank), [0.2, null]);
-  assert.equal(detailModel(list[1], { aoiCells: 100, layer: 'anomaly', cells: list }).layer, 'anomaly');
+  assert.equal(detailModel(list[1], { aoiKm2: 100, layer: 'anomaly', cells: list }).layer, 'anomaly');
 });
 
 test('a provisional month: gate sentence, rank and comparison end with " · provisional", the strip brackets its bar (gate V8)', () => {
   const cells = [sept(2024, 900), sept(2025, 1200), sept(2026, 35, { median: 1080, medianYears: [2024, 2025], provisional: true, estimated: false })];
-  const m = detailModel(cells[2], { aoiCells: 10, cells });
+  const m = detailModel(cells[2], { aoiKm2: 10, cells });
   assert.equal(m.provisional, 'Provisional (NRT): will be replaced by standard processing; counts may change');
   assert.match(m.compare.lead, / · provisional$/);
   assert.equal(m.compare.short, '97% below');
@@ -194,7 +194,7 @@ test('a provisional month: gate sentence, rank and comparison end with " · prov
   assert.ok(m.strip.value.y < bar.y - PROV_BRACKET.lift, 'the value clears the bracket');
   const d = barBracket({ x: 10, w: 8, y: 50 });
   assert.equal(d, `M10 ${50 - PROV_BRACKET.lift + PROV_BRACKET.tick}V${50 - PROV_BRACKET.lift}H18V${50 - PROV_BRACKET.lift + PROV_BRACKET.tick}`);
-  const plain = detailModel(sept(2026, 35, { estimated: false }), { aoiCells: 10 });
+  const plain = detailModel(sept(2026, 35, { estimated: false }), { aoiKm2: 10 });
   assert.equal(plain.provisional, null);
   assert.equal(plain.stripKey, null);
 });

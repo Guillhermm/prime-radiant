@@ -74,11 +74,25 @@ not checked end to end), **assumption** (a choice the team made) or **unverified
   opened. Observed counts, no harmonization factor.
 - Density is per km2, not per cell: `area_km2` is the sum over the region's in-domain 0.1 degree
   cells of (0.1 x 111.32 km)^2 x cos(center latitude), and the app shows fire-cell-days per
-  1,000 km2. It is our own measure (INPE publishes totals only). The calendar's color density is a
-  different unit, fire-cell-days per 1,000 grid cells of the area (`web/src/bins.js`), which shrinks in
-  ground area with cos(latitude); the app writes the unit out wherever either density shows.
+  1,000 km2. It is our own measure (INPE publishes totals only). Since gate V11 the calendar's color
+  density uses the same unit over the area's counted cells (`areaKm2` in `core/aggregate.js`,
+  `web/src/bins.js`); see section 2d.
 - Gate V6 (2026-11-17, accepted with caveats): membership and the per-km2 divisor are the changes above;
   a minimum size for ranking (100 cells) and the one-year, one-sensor basis are app-side caveats.
+
+## 2d. Calendar density (gate V11)
+
+- D = 1000 F / A: F is the area's fire-cell-days for the month, A the summed area of the area's
+  counted 0.1 degree cells (in-domain when the build has a domain; a region's mask cells), each
+  (0.1 x 111.32 km)^2 x cos(center latitude), the same cell area as `area_km2` (section 2c).
+  `areaKm2` in `core/aggregate.js`, `cellAreaKm2` in `core/grid.js`.
+- Six log (base 4) classes above zero, lower edges 1/32, 1/8, 1/2, 2 and 8 fire-cell-days per
+  1,000 km2: the earlier per 1,000 grid cells edges divided by 128, about an equatorial cell's
+  123.9 km2, so tropical colors are unchanged. Mid and high latitudes read up to about one class
+  warmer (measured: +0.02 class below 20 degrees, +0.59 at 55-65, +0.76 above 65).
+- Caveats, in the About drawer: satellites pass more often near the poles, so short fires there are
+  more likely to be seen; lakes and sea inside an area count toward its km2, so coastal areas read lower.
+- Gate V11 (2026-12-08, accepted with caveats): `docs/gates/V11.md`.
 
 ## 3. Eras
 

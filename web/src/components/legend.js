@@ -1,14 +1,15 @@
-import { BINS } from '../bins.js';
+import { BINS, EDGES } from '../bins.js';
+import { formatDensity } from '../format.js';
 import { DIV_CLASSES, CENTER_CLASS, divRange, ordinal } from './anomaly-layer.js';
 import { h } from './h.js';
 
-export const UNIT_SENTENCE = 'Color: fire-cell-days per 1,000 grid cells (density). Number: raw fire-cell-days.';
+export const UNIT_SENTENCE = 'Color: fire-cell-days per 1,000 km² (density). Number: raw fire-cell-days.';
 
 export const ESTIMATED_NOTE = 'All values in this range are estimated.';
 
 /** `provisional`: the range holds a near-real-time month, so the bracket gets a key. */
 export const legendModel = ({ provisional = false } = {}) => ({
-  bins: BINS.map((b) => ({ id: b.id, label: b.label, text: b.id === 0 ? 'No detections (0)' : `${b.label} per 1,000 grid cells` })),
+  bins: BINS.map((b) => ({ id: b.id, label: b.label, text: b.id === 0 ? 'No detections (0)' : `${b.label} per 1,000 km²` })),
   nodata: 'No data (sensor not operating)',
   marks: [
     { id: 'estimated', label: 'Estimated value' },
@@ -36,7 +37,7 @@ export const anomalyLegendModel = ({ provisional = false } = {}) => ({
 
 // Lower edge of each density class, printed under the stepped bar (Datawrapper style: one bar,
 // ticks at the class edges).
-export const RAMP_TICKS = ['0', '1', '4', '16', '64', '256', '1024+'];
+export const RAMP_TICKS = ['0', '>0', ...EDGES.map(formatDensity).slice(0, -1), `${formatDensity(EDGES.at(-1))}+`];
 
 /** The stepped color bar for the grid header; aria-hidden, the foot carries the words. */
 export const ramp = (layer = 'counts') => {

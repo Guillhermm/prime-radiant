@@ -6,8 +6,16 @@ const COUNT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 
 export const formatCount = (n) => COUNT.format(n);
 
-/** Density with one decimal below 10, whole numbers above, for example "3.5" or "38". */
-export const formatDensity = (d) => (d < 10 ? String(Number(d.toFixed(1))) : COUNT.format(Math.round(d)));
+/**
+ * Density, trimmed: whole numbers from 10 ("38"), one decimal from 1 ("3.5"), two below 1 ("0.13",
+ * "0.5"), and one significant digit when two decimals would read 0 ("0.004").
+ */
+export const formatDensity = (d) => {
+  if (d >= 10) return COUNT.format(Math.round(d));
+  if (d >= 1 || d === 0) return String(Number(d.toFixed(1)));
+  const two = Number(d.toFixed(2));
+  return String(two > 0 ? two : Number(d.toPrecision(1)));
+};
 
 /** Short form for a cell too small for the full number: 999, 1.2k, 12k, 1.2M. */
 const UNITS = [[1e3, 'k'], [1e6, 'M'], [1e9, 'B']];
