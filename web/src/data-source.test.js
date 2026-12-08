@@ -472,3 +472,41 @@ test('without manifest.chunks the whole 10 deg fine tile loads, as before', asyn
   assert.deepEqual(chunkUrls(f), ['x17y13.json']);
   assert.deepEqual(r.tiles.fine.x17y13, tile('x17y13'));
 });
+
+test('chunks: at the antimeridian, for boxes and a mask across tiles, x0y15 read from its chunks equals the flat tile', async () => {
+  const { seriesForAoi } = await import('../../core/index.js');
+  const { coarsen, chunksOf } = await import('../../pipeline/write-tiles.js');
+  // The fixtures have no 1 deg tile or chunks for x0y15 (cells 0, 99, 9999: chunks 0, 9, 99); build them with the pipeline's rule.
+  const fine = tile('x0y15');
+  const built = { 'tiles/1/x0y15.json': coarsen(fine, { modis: [0, 5], viirs: [2, 5], noaa20: [4, 5] }) };
+  for (const [k, t] of chunksOf(fine)) built[`tiles/0.1/x0y15/${k}.json`] = t;
+  const withX0 = (base) => {
+    const g = async (url, init) => {
+      const hit = Object.keys(built).find((p) => url.endsWith(`fixtures/${p}`));
+      if (!hit) return base(url, init);
+      base.calls.push(url);
+      return { ok: true, status: 200, json: async () => built[hit] };
+    };
+    g.calls = base.calls;
+    return g;
+  };
+  for (const bbox of [ANTI, [175, 60, -170, 70], [179.5, 60, -179.95, 60.15]]) {
+    const f = withX0(fakeFetch());
+    const a = await csrc(f).load(bbox);
+    const b = await src(fakeFetch()).load(bbox);
+    assert.ok(chunkUrls(f).every((u) => u.startsWith('x0y15/')) && chunkUrls(f).length > 0, `${bbox}: chunks of x0y15 only`);
+    // No domain: x0y15 lies outside the fixture domain, which would make every value null on both sides.
+    const got = seriesForAoi(bbox, a.tiles, manifest);
+    assert.deepEqual(got, seriesForAoi(bbox, b.tiles, manifest), `${bbox}`);
+    assert.ok(got.modis.values.some((v) => v > 0), `${bbox}: not a trivial match`);
+  }
+  const f = withX0(fakeFetch());
+  assert.deepEqual((await csrc(f).load([179.5, 60, -179.95, 60.15])) && chunkUrls(f), ['x0y15/0.json'], 'a sliver over the antimeridian reads chunk 0 only');
+  // A region bbox cannot wrap, so this mask runs from the antimeridian's east side to x17y13, across tiles.
+  const span = { id: 'BR-MT', res: 0.1, bbox: [-180, 40, 0, 70], rows: { 1500: [[0, 0], [99, 99]], 1599: [[99, 99]], 1300: [[1700, 1700]], 1355: [[1740, 1740]] } };
+  const mf = withX0(withRegion(span));
+  const ma = await csrc(mf).loadRegion('BR-MT');
+  const mb = await src(withRegion(span)).loadRegion('BR-MT');
+  assert.deepEqual(chunkUrls(mf).sort(), ['x0y15/0.json', 'x0y15/9.json', 'x0y15/99.json', 'x17y13/0.json', 'x17y13/54.json']);
+  assert.deepEqual(seriesForAoi(span.bbox, ma.tiles, manifest, { mask: span }), seriesForAoi(span.bbox, mb.tiles, manifest, { mask: span }));
+});
