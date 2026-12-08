@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildResult } from './view-data.js';
+import { buildExcluded } from '../../pipeline/excluded.js';
+import { validateExcluded } from '../../core/schema.js';
 
 const base = JSON.parse(readFileSync(new URL('../../fixtures/manifest.json', import.meta.url), 'utf8'));
 // S-NPP only, 2012-02 .. 2025-12: 13 earlier Octobers rank 2025-10.
@@ -91,9 +93,33 @@ test('a flagged cell outside the area changes nothing', () => {
   assert.equal(oct(r), 1);
 });
 
-test('a 1 deg read reports the exclusion as not applied and keeps the ranks as they are', () => {
-  const big = [-20, 30, 20, 60]; // far above the fine-cell cap, with coarse tiles given
-  const coarse = { x17y13: { cell: [0], month: [idx('2025-10')], modis: [null], viirs: [1], noaa20: [null] } };
-  const r = buildResult({ bbox: big, from: null, to: null, manifest, tiles: { fine: tiles, coarse }, persistent: { ...PERSIST, cells: [[1700, 1300, 6000]] } });
-  assert.deepEqual(r.exclusion, null, 'no cell dropped, no summary claims one');
+// The same data read at 1 deg: coarse cell of fine cell c in the tile is (c / 1000 | 0) * 10 + (c % 100 / 10 | 0).
+const coarseTile = (() => {
+  const sums = new Map();
+  rows.forEach(([c, m, v]) => {
+    const k = `${(Math.floor(c / 1000)) * 10 + Math.floor((c % 100) / 10)}:${m}`;
+    sums.set(k, (sums.get(k) ?? 0) + v);
+  });
+  const keys = [...sums.keys()].sort((a, b) => Number(a.split(':')[0]) - Number(b.split(':')[0]) || Number(a.split(':')[1]) - Number(b.split(':')[1]));
+  return { cell: keys.map((k) => Number(k.split(':')[0])), month: keys.map((k) => Number(k.split(':')[1])), modis: keys.map(() => null), viirs: keys.map((k) => sums.get(k)), noaa20: keys.map(() => null) };
+})();
+const counts = { viirs: { x17y13: Object.fromEntries([...new Set(rows.map((r) => r[0]))].map((c) => [c, new Map(rows.filter((r) => r[0] === c).map((r) => [r[1], r[2]]))])) }, noaa20: {}, modis: {} };
+const excludedDoc = buildExcluded(manifest, PERSIST, [['x17y13', counts]]);
+const BIG = [-15, 35, 5, 55]; // 40,000 fine cells: core reads it at 1 deg
+
+test('a 1 deg read with excluded.json ranks like the 0.1 deg read of the same data', () => {
+  assert.deepEqual(validateExcluded(excludedDoc, { manifest }), []);
+  const big = (o) => buildResult({ bbox: BIG, from: '2025-09', to: '2025-11', manifest, tiles: { fine: tiles, coarse: { x17y13: coarseTile } }, persistent: PERSIST, ...o });
+  const r = big({ excluded: excludedDoc });
+  assert.equal(r.anomaly.values[idx('2025-10')] < 1, true, 'the flare block is out of the rank');
+  assert.deepEqual(r.exclusion, { cells: 9, fireCellDays: 612, all: false, applied: true });
+  const same = run({ persistent: PERSIST }); // the 0.1 deg read of the tile
+  assert.deepEqual(r.anomaly.values, same.anomaly.values);
+  assert.deepEqual(r.cells.map((c) => c.value), run().cells.map((c) => c.value), 'the calendar keeps every cell');
+});
+
+test('a 1 deg read without excluded.json is not excluded and says so', () => {
+  const r = buildResult({ bbox: BIG, from: '2025-09', to: '2025-11', manifest, tiles: { fine: tiles, coarse: { x17y13: coarseTile } }, persistent: PERSIST });
+  assert.equal(r.anomaly.values[idx('2025-10')], 1);
+  assert.equal(r.exclusion, null);
 });

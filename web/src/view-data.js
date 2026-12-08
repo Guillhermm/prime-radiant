@@ -194,10 +194,10 @@ export const persistentSources = (doc, { bbox, mask = null, sensors }) => {
  * the caveats' anomaly flags are computed on a second harmonized series that leaves out the 3x3 block of
  * 0.1 deg cells around each flagged cell, in the baseline and the month alike. Calendar cells, medians,
  * totals and every export keep all cells. `exclusion` is `{cells, fireCellDays, all, applied}` (`exclusionSummary`
- * plus `applied`, false when the area is read at 1 deg and the cells cannot be dropped), null without a
+ * plus `applied`, false when the area is read at 1 deg and `excluded`, the build's excluded.json, is missing; `excluded` also takes the cells off the 1 deg reads and the world level), null without a
  * flagged cell in the area. When `all` is true every cell of the area is excluded: ranks are null (no rank, never 0).
  */
-export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, global = null, mask = null, staticRemoved = null, persistent = null }) => {
+export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, global = null, mask = null, staticRemoved = null, persistent = null, excluded = null }) => {
   // A region's mask narrows the area level to its cells; the fallback levels keep their boxes (core).
   const opts = { ...(domain ? { domain } : {}), ...(mask ? { mask } : {}) };
   const aoi = seriesForAoi(bbox, tiles, manifest, opts);
@@ -209,9 +209,9 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
   const base = baseline(harmonized.series, { partialMonths });
   // Rank on the series without the persistent-source blocks (gate V12 C); the calendar keeps the full one.
   const exclude = persistent?.cells?.length ? persistentExclusion(persistent) : null;
-  const ex = exclude ? seriesForAoi(bbox, tiles, manifest, { ...opts, exclude }) : null;
+  const ex = exclude ? seriesForAoi(bbox, tiles, manifest, { ...opts, exclude, removed: excluded }) : null;
   const rankSide = ex?.excluded.applied && ex.excluded.cells
-    ? { sensors: { modis: ex.modis, viirs: ex.viirs, noaa20: ex.noaa20 }, harmonized: harmonize(seriesForLevels(bbox, tiles, manifest, { ...opts, global, exclude }), manifest) }
+    ? { sensors: { modis: ex.modis, viirs: ex.viirs, noaa20: ex.noaa20 }, harmonized: harmonize(seriesForLevels(bbox, tiles, manifest, { ...opts, global, exclude, removed: excluded }), manifest) }
     : { sensors, harmonized };
   const anomalySeries = anomaly(rankSide.harmonized, manifest, { sensors: rankSide.sensors });
   const sources = sourcesOf(harmonized, sensors, manifest);
@@ -225,6 +225,7 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
   const statics = staticSources(staticRemoved, { bbox, mask, viirs: aoi.viirs });
   const persistentAt = persistentSources(persistent, { bbox, mask, sensors });
   const caveats = caveatsFor({ ...harmonized, anomaly: anomalySeries }, { domain: manifest.domain ?? null, global: !manifest.domain, provisional, staticSources: Boolean(statics?.warn) });
+  const exclusion = ex?.excluded.cells ? { ...exclusionSummary({ cells: ex.excluded.cells, all: ex.excluded.all, full: harmonized.series, kept: rankSide.harmonized.series, from, to }), applied: ex.excluded.applied } : null;
   // Density is per km2 of the 0.1 deg cells holding data (gate V11): inside the domain only, whatever
   // level core summed; a region counts its mask's cells.
   const aoiKm2 = areaKm2(bbox, { ...(domain ? { domain } : {}), ...(mask ? { mask } : {}) });
@@ -242,14 +243,13 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
     typical: typicalYear(harmonized.series, { partialMonths }),
     kpis: rankSide.harmonized === harmonized ? kpis(harmonized, base, manifest, { from, to, sensors })
       : { ...kpis(harmonized, base, manifest, { from, to, sensors }), anomaly: kpis(rankSide.harmonized, baseline(rankSide.harmonized.series, { partialMonths: partialMonthsFor(rankSide.harmonized, manifest) }), manifest, { from, to, sensors: rankSide.sensors }).anomaly },
-    exclusion: ex?.excluded.cells ? { ...exclusionSummary({ cells: ex.excluded.cells, all: ex.excluded.all, full: harmonized.series, kept: rankSide.harmonized.series, from, to }), applied: ex.excluded.applied } : null,
+    exclusion,
     staticSources: statics,
     persistentSources: persistentAt,
     caveats,
     // Gate V12 D: the strip's fixed and triggered caveats, the rest for the About drawer.
     caveatView: selectCaveats(areaSignals({ cells, harmonized, anomaly: anomalySeries, staticSources: statics, persistentSources: persistentAt,
-      // Hook for the rule-P exclusion summary (gate V12 C3): pass this result's `exclusion` once it lands.
-      exclusion: null }), { all: caveats }),
+      exclusion }), { all: caveats }),
     aoiKm2,
   };
 };

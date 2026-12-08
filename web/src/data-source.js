@@ -1,4 +1,4 @@
-import { validateManifest, validateTile, validateDomain, validateRegionMask, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile, validateMasked, validatePersistent, validateHotspots } from '../../core/schema.js';
+import { validateManifest, validateTile, validateDomain, validateRegionMask, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile, validateMasked, validatePersistent, validateExcluded, validateHotspots } from '../../core/schema.js';
 import { tilesForBbox, cellCount, fallbackLevels, MAX_FINE_CELLS } from '../../core/index.js';
 import { createDomain } from '../../core/domain.js';
 import { parseTileId } from '../../core/grid.js';
@@ -87,6 +87,9 @@ export const maskedUrl = (manifest, root = '') => (manifest.masked ? `${baseOf(m
 
 /** URL of persistent.json (gate V10 rule P), next to the tiles. Null when the build has none. */
 export const persistentUrl = (manifest, root = '') => (manifest.persistent ? `${baseOf(manifest, root)}persistent.json` : null);
+
+/** URL of excluded.json (gate V12 claim C: what the excluded cells added to the 1 deg tiles). Null when the build has none. */
+export const excludedUrl = (manifest, root = '') => (manifest.excluded ? `${baseOf(manifest, root)}${manifest.excluded.file}` : null);
 
 /** URL of one 10 degree tile of the month's raw hotspot rows, hotspots/x{tx}y{ty}.json under the base. */
 export const hotspotUrl = (manifest, id, root = '') => {
@@ -275,6 +278,22 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     return persistentPromise;
   };
 
+  // excluded.json only for an area core reads at 1 deg (it is large, and 0.1 deg reads drop the cells themselves).
+  // Without it the ranks of that area are not excluded; any failure is null.
+  let excludedPromise = null;
+  const excludedFile = (m, coarseRead) => {
+    if (!coarseRead || !m.excluded) return Promise.resolve(null);
+    excludedPromise ??= (async () => {
+      try {
+        const f = await getJson(excludedUrl(m, root));
+        return validateExcluded(f, { manifest: m }).length ? null : f;
+      } catch {
+        return null;
+      }
+    })();
+    return excludedPromise;
+  };
+
   // The month's raw hotspot rows for the export: only the tiles asked for, never cached by the app nor
   // by the service worker, which bypasses hotspots/ (a tile can hold many thousand rows and is read once). Rejects with a DataSourceError like a tile.
   const hotspots = async (ids) => {
@@ -359,9 +378,10 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
       if (signal.aborted) throw new DataSourceError('aborted', 'superseded by a newer query');
       const need = tilesNeeded(region.bbox, m, d, { ringOnly: global !== null });
       const own = new Set(need.fine);
+      const excluded = excludedFile(m, region.res === 1);
       const extra = regionTiles(region, m).filter((tid) => !own.has(tid));
       const tiles = await fetchPlan(m, need, [...need.fine, ...extra], m.chunks ? maskChunkFilter(region) : null, signal);
-      return { manifest: m, domain: d, global, tiles, ids: need, region, mask: region, res: 0.1, bbox: region.bbox, staticRemoved: await removed, persistent: await flagged };
+      return { manifest: m, domain: d, global, tiles, ids: need, region, mask: region, res: 0.1, bbox: region.bbox, staticRemoved: await removed, persistent: await flagged, excluded: await excluded };
     } catch (err) {
       ctrl.abort();
       throw err;
@@ -394,8 +414,9 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
       const [d, global] = await Promise.all([domain(m), globalLevel(m)]);
       if (signal.aborted) throw new DataSourceError('aborted', 'superseded by a newer query');
       const need = tilesNeeded(bbox, m, d, { ringOnly: global !== null });
+      const excluded = excludedFile(m, need.fine.length === 0);
       const tiles = await fetchPlan(m, need, need.fine, m.chunks ? bboxChunkFilter(bbox) : null, signal);
-      return { manifest: m, domain: d, global, tiles, ids: need, staticRemoved: await removed, persistent: await flagged };
+      return { manifest: m, domain: d, global, tiles, ids: need, staticRemoved: await removed, persistent: await flagged, excluded: await excluded };
     } catch (err) {
       ctrl.abort(); // stops the sibling workers
       throw err;

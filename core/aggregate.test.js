@@ -306,3 +306,43 @@ test('exclude with a region mask drops only masked cells', () => {
   const r = seriesForAoi(tile, fine, manifest, { mask, exclude: flagged });
   assert.deepEqual(r.excluded, { cells: 2, applied: true, all: true });
 });
+
+// Gate V12 claim C at 1 deg: excluded.json holds what the block cells 0 and 1 of tile x17y13 add to 1 deg cell 170,130.
+const removed = {
+  schema: 1, dataVersion: 'fixture-1', unit: 'fire-cell-days', month0: '2023-01', months: 6,
+  cells: [[169, 129, 1, {}], [170, 129, 2, {}], [169, 130, 2, {}],
+    [170, 130, 4, { modis: [[0, 5], [1, 5], [2, 5], [4, 5], [5, 5]], viirs: [[2, 6], [4, 4], [5, 4]], noaa20: [[4, 3], [5, 2]] }]],
+  world: { modis: [5, 5, 5, 0, 5, 5], viirs: [0, 0, 6, 0, 4, 4], noaa20: [0, 0, 0, 0, 3, 2] },
+};
+
+test('a 1 deg read with excluded.json gives the 0.1 deg excluded series, month by month', () => {
+  const f = seriesForAoi(tile, { fine, coarse }, manifest, { res: 0.1, exclude: flagged });
+  const c = seriesForAoi(tile, { fine, coarse }, manifest, { res: 1, exclude: flagged, removed });
+  for (const sensor of ['modis', 'viirs', 'noaa20']) assert.deepEqual(c[sensor].values, f[sensor].values, sensor);
+  assert.deepEqual(c.excluded, f.excluded);
+  assert.deepEqual(c.excluded, { cells: 4, applied: true, all: false });
+});
+
+test('a 1 deg read cannot be excluded without the file, and null months stay null', () => {
+  const none = seriesForAoi(tile, { fine, coarse }, manifest, { res: 1, exclude: flagged });
+  assert.equal(none.excluded.applied, false);
+  assert.deepEqual(none.viirs.values, [null, null, 15, 0, 10, 10]);
+  const c = seriesForAoi(tile, { fine, coarse }, manifest, { res: 1, exclude: flagged, removed });
+  assert.deepEqual(c.viirs.values.slice(0, 2), [null, null]);
+  assert.equal(c.viirs.values[3], 0, 'zero stays zero');
+  assert.deepEqual(seriesForAoi([0, 0, 1, 1], { fine, coarse }, manifest, { res: 1, exclude: flagged, removed }).excluded.cells, 0, 'no listed cell in the area');
+});
+
+test('the 1 deg subtraction follows a coarse mask, and the world level loses the world counts', () => {
+  const inMask = seriesForAoi(tile, { fine, coarse }, manifest, { mask: { res: 1, rows: { 1300: [[1700, 1709]] } }, exclude: flagged, removed });
+  assert.deepEqual(inMask.excluded.cells, 4);
+  const outMask = seriesForAoi(tile, { fine, coarse }, manifest, { mask: { res: 1, rows: { 1310: [[1700, 1709]] } }, exclude: flagged, removed });
+  assert.equal(outMask.excluded.cells, 0);
+  const global = { modis: { start: '2023-01', values: [10, 10, 10, 1, 10, 10] }, viirs: { start: '2023-01', values: [null, null, 8, 1, 6, 6] }, noaa20: { start: '2023-01', values: [null, null, null, null, 4, 3] } };
+  const lv = seriesForLevels(tile, { fine, coarse }, manifest, { global, exclude: flagged, removed }).find((l) => l.level === 'global');
+  assert.deepEqual(lv.modis.values, [5, 5, 5, 1, 5, 5]);
+  assert.deepEqual(lv.viirs.values, [null, null, 2, 1, 2, 2]);
+  assert.deepEqual(lv.noaa20.values, [null, null, null, null, 1, 1]);
+  const keep = seriesForLevels(tile, { fine, coarse }, manifest, { global }).find((l) => l.level === 'global');
+  assert.deepEqual(keep.viirs.values, global.viirs.values, 'no exclusion, no change');
+});

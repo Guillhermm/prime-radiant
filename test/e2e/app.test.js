@@ -2404,9 +2404,13 @@ test('area caveats (gate V12 D; V9 rule W, V10 rule P): two fixed in the line, a
           }
           // The first paragraph opens with the item's bold short line; the gated texts follow it unchanged.
           const texts = await page.evaluate(`[...document.querySelectorAll('.caveat-item[data-id="sources"] p')].map((p) => p.lastChild.textContent)`);
-          assert.equal(texts.length, Object.keys(files).length);
+          // A persistent file with a flagged cell in the area also reports what the rule-P exclusion left out (gate V12 C3), last.
+          assert.equal(texts.length, Object.keys(files).length + (files.persistent ? 1 : 0));
           if (files.masked) assert.match(texts[0], V9);
-          if (files.persistent) assert.match(texts.at(-1), V10);
+          if (files.persistent) {
+            assert.match(texts.at(-2), V10);
+            assert.match(texts.at(-1), /excluded/);
+          }
           assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true);
           assert.deepEqual(page.problems, []);
         } finally { await page.close(); }

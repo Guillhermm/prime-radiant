@@ -45,7 +45,9 @@ export const previousMonthEnd = (now) => {
 export const monthlyCommands = (now) => [
   ['tools/fetch-area.mjs', '--from', AREA_FROM, '--to', previousMonthEnd(now), '--out', 'raw/area-2026'],
   ['pipeline/build.js', '--in', 'raw/country', '--in', 'raw/area-2026', '--out', 'raw/build-new',
-    '--domain', 'pipeline/domain/brazil.geojson', '--admin1', 'pipeline/domain/brazil-admin1.geojson', '--products', 'raw/area-2026/products.json'],
+    '--domain', 'pipeline/domain/brazil.geojson', '--admin1', 'pipeline/domain/brazil-admin1.geojson', '--products', 'raw/area-2026/products.json',
+    // The local build is never published, so it keeps no sticky set (build.js would fetch the live site's and fail offline).
+    '--persistent-prev', 'none'],
   outlookCommand(),
 ];
 

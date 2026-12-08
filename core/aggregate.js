@@ -83,17 +83,19 @@ export function areaKm2(bbox, { domain, mask } = {}) {
  *
  * Exclusion (gate V12 claim C): with `opts.exclude`, a Set of `cellKey`s (core/persistent.js
  * `persistentExclusion`), the 0.1 deg cells in it add nothing, in every month alike. Only the fine
- * level can drop them: a read at 1 deg ignores the set and says so (`excluded.applied` false). The
- * result's `excluded` is `{cells, applied, all}`: the AOI's in-domain cells in the set, whether it was
- * applied, and `all` when none is left, in which case every value is null (no cell to count is not 0).
+ * level drops them from the tiles. A read at 1 deg subtracts `opts.removed` instead, the build's excluded.json
+ * (per 1 deg cell and month, what the excluded 0.1 deg cells added to the tiles); without it the read is not
+ * excluded and `excluded.applied` is false. The result's `excluded` is `{cells, applied, all}`: the AOI's cells in
+ * the set (at 1 deg, the 0.1 deg block cells listed in the 1 deg cells whose centers are inside), whether it was
+ * applied, and `all` when none is left (0.1 deg reads only), in which case every value is null (no cell to count is not 0).
  *
  * @param {[number, number, number, number]} bbox [west, south, east, north] degrees
  * @param {Record<string, object> | {fine?: Record<string, object>, coarse?: Record<string, object>}} tiles tile objects keyed by tile id
  * @param {object} manifest validated manifest
- * @param {{res?: number, domain?: {rows: object}, mask?: {res: number, rows: object}, domainRes?: number, exclude?: Set<number>}} [opts] force a tile resolution, 0.1 or 1; a decoded domain.json to apply; a region mask; the resolution the domain cells are counted at (default: the tile level); cells to leave out
+ * @param {{res?: number, domain?: {rows: object}, mask?: {res: number, rows: object}, domainRes?: number, exclude?: Set<number>, removed?: object}} [opts] force a tile resolution, 0.1 or 1; a decoded domain.json to apply; a region mask; the resolution the domain cells are counted at (default: the tile level); cells to leave out; the validated excluded.json for 1 deg reads
  * @returns {{modis: import('./index.js').Series, viirs: import('./index.js').Series, noaa20: import('./index.js').Series, res: number, domain: {cells: number, inside: number, partial: boolean}, excluded: {cells: number, applied: boolean, all: boolean}}} raw series (method {id:"raw", version:1}, comparable false), the resolution used, the domain count and the exclusion
  */
-export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask, domainRes, exclude } = {}) {
+export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask, domainRes, exclude, removed } = {}) {
   checkBbox(bbox);
   const leveled = tiles.fine !== undefined || tiles.coarse !== undefined;
   let use = mask ? mask.res : res;
@@ -129,10 +131,12 @@ export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask, domainR
     inside = dxr.reduce((a, [x0, x1]) => a + lookup.count(x0, x1, ys[0], ys[1], dres), 0);
   }
   const flag = inside === 0 ? 'outside-domain' : inside < cells ? 'partial-domain' : null;
-  const applied = Boolean(exclude?.size) && use === 0.1;
+  const fineApplied = Boolean(exclude?.size) && use === 0.1;
+  const coarseApplied = Boolean(removed) && Boolean(exclude?.size) && use === 1;
+  const applied = fineApplied || coarseApplied;
   // Excluded cells of the AOI that the tiles could hold (in the mask and the domain), counted once.
   let dropped = 0;
-  if (applied && inside > 0) {
+  if (fineApplied && inside > 0) {
     const lookup = domain ? createDomain(domain) : null;
     const inMask = masked ? (x, y) => masked.has(x, y) : () => true;
     for (const k of exclude) {
@@ -143,7 +147,7 @@ export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask, domainR
       if (inLonOf(w, e, lon) && lat >= s && lat <= n && inMask(x, y) && (!lookup || lookup.count(x, x, y, y, use) === 1)) dropped++;
     }
   }
-  const allExcluded = applied && inside > 0 && dropped >= inside;
+  const allExcluded = fineApplied && inside > 0 && dropped >= inside;
   const SENSORS = ['modis', 'viirs', 'noaa20'];
   const values = Object.fromEntries(SENSORS.map((sensor) =>
     [sensor, Array.from({ length: span }, (_, i) => (inside > 0 && !allExcluded && covered(sensor, i) ? 0 : null))]));
@@ -155,12 +159,12 @@ export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask, domainR
     const ne = cellCenter(id, per * per - 1, use);
     if (ne.lat < s || sw.lat > n || (w <= e ? ne.lon < w || sw.lon > e : ne.lon < w && sw.lon > e)) continue;
     const inc = new Uint8Array(per * per);
-    const { tx, ty } = masked || applied ? parseTileId(id) : {};
+    const { tx, ty } = masked || fineApplied ? parseTileId(id) : {};
     for (let c = 0; c < per * per; c++) {
       const { lon, lat } = cellCenter(id, c, use);
-      const x = masked || applied ? tx * per + (c % per) : 0;
-      const y = masked || applied ? ty * per + Math.floor(c / per) : 0;
-      inc[c] = inLon(lon) && lat >= s && lat <= n && (!masked || masked.has(x, y)) && !(applied && exclude.has(cellKey(x, y))) ? 1 : 0;
+      const x = masked || fineApplied ? tx * per + (c % per) : 0;
+      const y = masked || fineApplied ? ty * per + Math.floor(c / per) : 0;
+      inc[c] = inLon(lon) && lat >= s && lat <= n && (!masked || masked.has(x, y)) && !(fineApplied && exclude.has(cellKey(x, y))) ? 1 : 0;
     }
     for (let i = 0; i < t.cell.length; i++) {
       const month = t.month[i];
@@ -168,6 +172,18 @@ export function seriesForAoi(bbox, tiles, manifest, { res, domain, mask, domainR
       for (const sensor of SENSORS) {
         const v = t[sensor][i];
         if (v !== null) values[sensor][month] += v;
+      }
+    }
+  }
+  if (coarseApplied && inside > 0) {
+    // What the excluded 0.1 deg cells added to the 1 deg tiles, taken off the 1 deg cells whose centers are in the AOI.
+    for (const [cx, cy, count, per1] of removed.cells) {
+      const lon = cx - 180 + 0.5;
+      const lat = cy - 90 + 0.5;
+      if (!(inLon(lon) && lat >= s && lat <= n && (!masked || masked.has(cx, cy)))) continue;
+      dropped += count;
+      for (const sensor of SENSORS) {
+        for (const [m, v] of per1[sensor] ?? []) if (m < span && values[sensor][m] !== null) values[sensor][m] = Math.max(0, values[sensor][m] - v);
       }
     }
   }
@@ -222,6 +238,10 @@ export function fallbackLevels(bbox, manifest) { // eslint-disable-line no-unuse
   ];
 }
 
+// The precomputed world level less everything the excluded cells added to it (excluded.json `world`).
+const withoutWorld = (global, world) => Object.fromEntries(['modis', 'viirs', 'noaa20'].map((sensor) =>
+  [sensor, { ...global[sensor], values: global[sensor].values.map((v, i) => (v === null ? null : Math.max(0, v - (world[sensor][i] ?? 0)))) }]));
+
 /**
  * Raw series for every fallback level, ready for harmonize. `tiles` must already hold the
  * tiles of the widest level wanted (the caller loads them); each level reuses seriesForAoi. The `tiles` and
@@ -231,14 +251,14 @@ export function fallbackLevels(bbox, manifest) { // eslint-disable-line no-unuse
  * @param {Record<string, object> | {fine?: object, coarse?: object}} tiles as for seriesForAoi
  * @param {object} manifest validated manifest
  * @param {{res?: number, domain?: {rows: object}, mask?: {res: number, rows: object}, global?: {modis: object, viirs: object, noaa20: object}|null}} [opts] passed to
- *   seriesForAoi; `global` is the whole-world level precomputed by the build (global.json), so `tiles` then only
+ *   seriesForAoi (with `exclude` and `removed`, the global level has the world's excluded counts taken off); `global` is the whole-world level precomputed by the build (global.json), so `tiles` then only
  *   needs the ring around the AOI; `mask` (a region mask) applies to the `aoi` level only, the fallbacks keep their bboxes
  * @returns {{level: import('./index.js').FallbackLevel, modis: import('./index.js').Series, viirs: import('./index.js').Series, noaa20: import('./index.js').Series}[]}
  */
 export function seriesForLevels(bbox, tiles, manifest, { global = null, ...opts } = {}) {
   const { mask, ...unmasked } = opts;
   return fallbackLevels(bbox, manifest).map(({ level, bbox: b }) => {
-    if (level === 'global' && global) return { level, modis: global.modis, viirs: global.viirs, noaa20: global.noaa20 };
+    if (level === 'global' && global) return { level, ...(opts.removed && opts.exclude?.size ? withoutWorld(global, opts.removed.world) : { modis: global.modis, viirs: global.viirs, noaa20: global.noaa20 }) };
     // The 10 deg boxes sit on the 1 deg grid: read the coarse tiles, keep the domain counted at 0.1 deg.
     const boxed = level === 'tiles' || level === 'ring';
     const lvl = level === 'aoi' ? opts : boxed && unmasked.res === undefined && tiles.coarse ? { ...unmasked, res: 1, domainRes: 0.1 } : unmasked;

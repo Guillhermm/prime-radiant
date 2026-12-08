@@ -32,6 +32,7 @@ import { createPlaces } from './places.js';
 import { writePlaces } from './gazetteer.js';
 import { writeGlobalLevel } from './levels.js';
 import { buildPersistent, persistentInfo, fetchPersistentPrev, checkPrev, SITE } from './persistent.js';
+import { buildExcluded, excludedInfo } from './excluded.js';
 import { createHotspots, productOf } from './hotspots.js';
 import { createMaskedTally, MASKED_WINDOW } from './masked.js';
 import { createMaskBuilder, maskKey, serializeMask, STATIC_MASK } from './static-mask.js';
@@ -167,6 +168,7 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
     masked: mask ? { file: 'masked.json', sensor: 'viirs', from: MASKED_WINDOW.from, to: MASKED_WINDOW.to } : undefined,
   });
   manifest.persistent = persistentInfo(manifest);
+  manifest.excluded = excludedInfo();
   const written = writeTileSet(tileIds, countsFor, coverageIndexes(manifest), outDir);
   fs.mkdirSync(outDir, { recursive: true });
   const exported = hotspots.finish(manifest, outDir);
@@ -177,7 +179,9 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
     fs.writeFileSync(path.join(outDir, 'static-mask.json'), serializeMask(mask));
     fs.writeFileSync(path.join(outDir, 'masked.json'), `${JSON.stringify(maskedTally.result(manifest.dataVersion))}\n`);
   }
-  fs.writeFileSync(path.join(outDir, 'persistent.json'), `${JSON.stringify(buildPersistent(manifest, tileIds.map((id) => [id, countsFor(id)]), { prev: persistentPrev }))}\n`);
+  const persistentDoc = buildPersistent(manifest, tileIds.map((id) => [id, countsFor(id)]), { prev: persistentPrev });
+  fs.writeFileSync(path.join(outDir, 'persistent.json'), `${JSON.stringify(persistentDoc)}\n`);
+  fs.writeFileSync(path.join(outDir, 'excluded.json'), `${JSON.stringify(buildExcluded(manifest, persistentDoc, tileIds.map((id) => [id, countsFor(id)])))}\n`);
   fs.writeFileSync(path.join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   const admin1 = admin1File ? JSON.parse(fs.readFileSync(admin1File, 'utf8')) : null;
   const places = admin1 ? createPlaces(admin1) : null;
