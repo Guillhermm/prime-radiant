@@ -217,7 +217,7 @@ months, NOAA-20 for NOAA-20 x K months (`core/partial.js`).
   Both state their years. With every median 0 there is no peak month ("No recurring fire
   season"); the busiest year ranks complete years only and lists every tie.
 
-## 5b. Anomalies (M2-K1, gate V2 fixes A2-A6 applied, re-check pending)
+## 5b. Anomalies (M2-K1, gate V2 fixes A2-A6 applied, re-check passed 2026-11-15)
 
 - **Rank (displayed)**: the percentile rank of a month against the same calendar month in
   earlier years only, with the baseline's exclusions (partial months for the supplying
