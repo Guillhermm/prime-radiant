@@ -258,7 +258,7 @@ months, NOAA-20 for NOAA-20 x K months (`core/partial.js`).
 
 ## 6. Caveats (shown on screen)
 
-Gate V12 D: the caveat line shows items 1 and 4 always, then at most two caveats triggered by the area's shown months, ranked by how much they can change the number shown (static or persistent sources, MODIS x R estimates, NRT or outage fill, a sparse baseline; `selectCaveats` in `core/caveats.js`). Everything else is listed in the About drawer. The ranking is an assumption; the gate's tentative cut (an effect over 10% of the number shown) is not applied as a threshold.
+Gate V12 D: the caveat line shows items 1 and 4 always, then at most two caveats triggered by the area's shown months, ranked by how much they can change the number shown (static or persistent sources, MODIS × R estimates, provisional months and outage fill, a sparse baseline; `selectCaveats` in `core/caveats.js`), each as a short line and one sentence. Their detail and everything else is listed in the About drawer. The ranking is an assumption; the gate's tentative cut (an effect over 10% of the number shown) is not applied as a threshold.
 
 1. Counts are fire-cell-days, not fires or burned area.
 2. Values before VIIRS are estimates scaled to VIIRS-equivalent (MODIS x R). R is

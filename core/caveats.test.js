@@ -99,67 +99,76 @@ test('V12 D: a plain area shows only the two fixed caveats', () => {
   assert.equal(v.fixed[1].short, 'Zero means none detected, not none burning.');
 });
 
-test('V12 D: Yakutia with flares and estimates: sources first, then the estimate with its fallback and drift', () => {
-  const s = { ...plain, staticSources: { share: 0.12, warn: true }, persistent: { cells: 4, share: 0.3, warn: true },
-    estimate: { months: 120, fallback: true, lowConfidence: true, afterFit: true }, sparse: { noMedian: false, zeroMedian: true } };
+test('V12 D: Yakutia with flares and estimates: sources first, then the estimate; the detail goes to the drawer', () => {
+  const s = { ...plain, staticSources: { share: 0.12, warn: true }, persistent: { cells: 4, share: 0.3, warn: true }, exclusion: { cells: 36, fireCellDays: 812.6, applied: true },
+    estimate: { months: 120, before2012: 108, fallback: true, lowConfidence: true, afterFit: true }, sparse: { noMedian: false, zeroMedian: true } };
   const v = selectCaveats(s);
   assert.deepEqual(v.triggered.map((t) => t.id), ['sources', 'estimate']);
   assert.equal(v.triggered.length, MAX_TRIGGERED);
   const [src, est] = v.triggered;
-  assert.deepEqual(src.texts, [staticSourcesWarning(0.12), persistentWarning(4, 0.3)]);
-  assert.ok(est.texts.includes(caveat('regional-ratio').long) && est.texts.includes(caveat('low-confidence').long));
-  assert.equal(est.texts.at(-1), R_DRIFT);
-  assert.equal(est.short, 'Estimates with a borrowed or uncertain ratio.');
-  assert.deepEqual(v.rest.map((c) => c.id), ['sparse'], 'the sparse baseline moves to the drawer');
-  assert.match(v.rest[0].long, /median of the earlier years for this month is 0/);
-});
-
-test('V12 D: the rule-P exclusion summary joins the sources caveat, triggers it alone, and says when it was not applied', () => {
-  const s = { ...plain, persistent: { cells: 2, share: 0.1, warn: true }, exclusion: { cells: 18, fireCellDays: 4210.4, applied: true } };
-  const [src] = triggeredCaveats(s);
   assert.equal(src.short, 'Static heat sources: counted in the calendar, left out of anomalies.');
-  assert.equal(src.texts.at(-1), '18 cells (the flagged cells and their neighbors) left out of anomalies and records: about 4,210 fire-cell-days in the months shown. The calendar and the export still count them. If one is a real peat fire, its anomaly is hidden here.');
-  assert.equal(triggeredCaveats({ ...s, exclusion: null })[0].texts.length, 1);
-  assert.equal(triggeredCaveats({ ...s, exclusion: { cells: 1, fireCellDays: null } })[0].texts.at(-1), '1 cell (the flagged cells and their neighbors) left out of anomalies and records. The calendar and the export still count them. If one is a real peat fire, its anomaly is hidden here.');
-  const off = triggeredCaveats({ ...s, exclusion: { cells: 9, fireCellDays: null, applied: false } })[0];
+  assert.equal(src.sentence, '36 cells (flagged sources and their neighbors), about 813 fire-cell-days in the months shown, are left out.');
+  assert.equal(est.short, 'Estimates before 2012.');
+  assert.equal(est.sentence, 'Values before 2012 are MODIS × R; a single year can be off by up to 16%, and very large fire years are likely overestimated. Ratio borrowed from the region: low confidence.');
+  const rest = Object.fromEntries(v.rest.map((c) => [c.id, c.long]));
+  assert.deepEqual(Object.keys(rest), ['sources', 'estimate', 'sparse'], 'shown detail first, then the caveat that did not fit');
+  assert.equal(rest.sources, `${staticSourcesWarning(0.12)} ${persistentWarning(4, 0.3)} If one is a real peat fire, its anomaly is hidden here.`);
+  assert.ok(rest.estimate.includes(caveat('regional-ratio').long) && rest.estimate.includes(caveat('low-confidence').long) && rest.estimate.endsWith(R_DRIFT));
+  assert.match(rest.sparse, /^The median of the earlier years for this month is 0/);
+});
+
+test('V12 D: the sources caveat: exclusion alone, with no count, not applied, or warnings only', () => {
+  const one = triggeredCaveats({ ...plain, exclusion: { cells: 1, fireCellDays: null, applied: true } })[0];
+  assert.equal(one.sentence, '1 cell (flagged sources and their neighbors) is left out.');
+  const off = triggeredCaveats({ ...plain, persistent: { cells: 2, share: 0.1, warn: true }, exclusion: { cells: 9, fireCellDays: null, applied: false } })[0];
   assert.equal(off.short, 'Static heat sources: their exclusion from anomalies could not be applied.');
-  assert.match(off.texts.at(-1), /^9 cells .+ did not load, so anomalies and records here still count them\./);
-  const alone = triggeredCaveats({ ...plain, exclusion: { cells: 6, fireCellDays: 12, applied: true } });
-  assert.deepEqual(alone.map((t) => t.id), ['sources'], 'neighbor cells only: the exclusion is still stated');
-  assert.equal(alone[0].texts.length, 1);
-  assert.deepEqual(triggeredCaveats({ ...plain, exclusion: { cells: 0, fireCellDays: null } }), []);
+  assert.equal(off.sentence, 'The file that removes them did not load, so anomalies and records here still count them. Try again later.');
+  assert.deepEqual(off.detail, [persistentWarning(2, 0.1)]);
+  const w = triggeredCaveats({ ...plain, staticSources: { share: 0.2, warn: true } })[0];
+  assert.equal(w.short, 'Static heat sources may be counted in this area.');
+  assert.equal(w.sentence, staticSourcesWarning(0.2));
+  assert.deepEqual(triggeredCaveats({ ...plain, staticSources: { share: 0.2, warn: false } }), []);
 });
 
-test('V12 D: Cerrado before 2012: the estimate alone, no drift inside the fit years', () => {
-  const v = selectCaveats({ ...plain, estimate: { months: 60, fallback: false, lowConfidence: false, afterFit: false } });
+test('V12 D: Cerrado before 2012: the estimate alone, the Amazon example only in Brazil', () => {
+  const s = { ...plain, estimate: { months: 60, before2012: 60, fallback: false, lowConfidence: false, afterFit: false } };
+  const v = selectCaveats(s);
   assert.deepEqual(v.triggered.map((t) => t.id), ['estimate']);
-  assert.equal(v.triggered[0].short, 'Estimates, not observations.');
-  assert.ok(!v.triggered[0].texts.includes(R_DRIFT));
-  assert.match(v.triggered[0].texts.join(' '), /up to 16% in boreal regions, California and northern Australia/);
+  assert.doesNotMatch(v.triggered[0].sentence, /Amazon|borrowed/);
+  assert.match(triggeredCaveats({ ...s, inBrazil: true })[0].sentence, /very large fire years \(such as the Amazon in 2002-2007\) are likely overestimated\.$/);
+  assert.ok(!v.rest.find((c) => c.id === 'estimate').long.includes(R_DRIFT));
+  assert.doesNotMatch(v.triggered[0].sentence, / x /, 'the multiplication sign, never the letter x');
+  const late = triggeredCaveats({ ...plain, estimate: { months: 1, before2012: 0, afterFit: true } })[0];
+  assert.equal(late.short, 'Some recent months are estimates.');
 });
 
-test('V12 D: an NRT month shown, and an outage fill', () => {
+test('V12 D: an NRT month shown, and outage-filled months, each its own caveat', () => {
   assert.deepEqual(tids({ ...plain, nrt: { provisional: true } }), ['nrt']);
-  const both = triggeredCaveats({ ...plain, nrt: { provisional: true, outageFilled: true } })[0];
-  assert.deepEqual(both.covers, ['nrt-provisional', 'viirs-outage-filled']);
-  assert.equal(triggeredCaveats({ ...plain, nrt: { outageFilled: true } })[0].label, 'Outage fill');
+  const [nrt, outage] = triggeredCaveats({ ...plain, nrt: { provisional: true, outageFilled: true } });
+  assert.equal(`${nrt.short} ${nrt.sentence}`, 'Some months are provisional. Months under the Provisional bracket may change.');
+  assert.equal(`${outage.short} ${outage.sentence}`, 'Outage months filled. S-NPP outage months are NOAA-20 × K estimates, marked Est.');
+  assert.equal(outage.label, 'Outage fill');
 });
 
 test('V12 D: boreal sparse baseline: no median or a median of 0 on the latest month', () => {
   assert.deepEqual(tids({ ...plain, sparse: { noMedian: true } }), ['sparse']);
-  assert.match(triggeredCaveats({ ...plain, sparse: { noMedian: true } })[0].texts[0], /fewer than 5 complete earlier years/);
+  assert.match(triggeredCaveats({ ...plain, sparse: { noMedian: true } })[0].sentence, /fewer than 5 complete earlier years/);
   assert.deepEqual(tids({ ...plain, sparse: { zeroMedian: true } }), ['sparse']);
 });
 
-test('V12 D: ranking keeps the first two by effect, the rest go to the drawer in rank order, then the catalog items not covered', () => {
-  const all = { ...plain, estimate: { months: 3 }, nrt: { provisional: true }, sparse: { zeroMedian: true } };
+test('V12 D: the drawer keeps the area caveats the strip does not show, less those its signals rule out', () => {
+  const all = { ...plain, estimate: { months: 3, before2012: 3 }, nrt: { provisional: true }, sparse: { zeroMedian: true } };
   const catalogItems = caveatsFor({ series: { flags: [{ month: '2010-01', flag: 'estimated' }] }, R: { level: 'aoi' } }, { provisional: true, global: true });
   const v = selectCaveats(all, { all: catalogItems });
   assert.deepEqual(v.triggered.map((t) => t.id), ['estimate', 'nrt']);
   const rest = v.rest.map((c) => c.id);
-  assert.equal(rest[0], 'sparse');
+  assert.deepEqual(rest.slice(0, 3), ['estimate', 'nrt', 'sparse']);
   assert.ok(!rest.includes('unit-fire-cell-days') && !rest.includes('detection-limits'), 'fixed ones are on the strip');
-  assert.ok(!rest.includes('estimated-before-viirs'), 'covered by the shown estimate caveat');
+  assert.ok(!rest.includes('estimated-before-viirs'), 'covered by the estimate caveat');
   for (const id of ['no-confidence-filter', 'archive-lag', 'global-extent']) assert.ok(rest.includes(id), id);
+  assert.ok(!selectCaveats({ ...all, inBrazil: true }, { all: catalogItems }).rest.some((c) => c.id === 'global-extent'), 'no Outside Brazil note in Brazil');
+  assert.equal(caveat('global-extent').long, 'The ratio is fit per area; checked in eight regions outside Brazil (gate V12), single-year errors had medians of 1-6%, up to 16%.');
+  const from2012 = selectCaveats(plain, { all: catalogItems }).rest.map((c) => c.id);
+  assert.ok(!from2012.includes('estimated-before-viirs'), 'no pre-VIIRS note without a shown month before 2012');
   assert.ok(v.rest.every((c) => c.kind === 'caveat' && c.short && c.long));
 });

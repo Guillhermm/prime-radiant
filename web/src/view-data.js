@@ -7,6 +7,7 @@ const withoutAcknowledgment = (text) => (typeof text === 'string' ? text.replace
 import { createMask } from '../../core/domain.js';
 import { KNOWN_PARTIAL_MONTHS } from '../../core/baseline.js';
 import { typicalYear } from './stats.js';
+import { BRAZIL_BOX } from './outlook-copy.js';
 
 /** The mock-data tool marks its manifest with a "synthetic-" dataVersion prefix. */
 export const isSyntheticManifest = (manifest) => /^synthetic/i.test(manifest?.dataVersion ?? '');
@@ -51,7 +52,20 @@ export const factorFor = (ratio, ym) => (ratio?.perMonth ? ratio.perMonth[Number
  * baseline is read on the latest month, the one the verdict compares; `exclusion` is the rule-P
  * exclusion summary (gate V12 C3), {cells, fireCellDays}, once the build provides it.
  */
-export const areaSignals = ({ cells, harmonized, anomaly: an = null, staticSources: statics = null, persistentSources: persistent = null, exclusion = null }) => {
+/**
+ * Whether an area is in Brazil, for the caveats' Brazil-only wording: a region's country when it has
+ * one, else a Brazil-clipped build, else the center of the box inside Brazil's bounding box (coarse:
+ * it takes in border strips of the neighbors).
+ */
+export const isInBrazil = ({ country = null, manifest = null, bbox }) => {
+  if (country) return country === 'Brazil';
+  if (manifest?.domain) return /brazil/i.test(manifest.domain.id ?? '');
+  const x = (bbox[0] + bbox[2]) / 2;
+  const y = (bbox[1] + bbox[3]) / 2;
+  return x >= BRAZIL_BOX[0] && x < BRAZIL_BOX[2] && y >= BRAZIL_BOX[1] && y < BRAZIL_BOX[3];
+};
+
+export const areaSignals = ({ cells, harmonized, anomaly: an = null, staticSources: statics = null, persistentSources: persistent = null, exclusion = null, inBrazil = false }) => {
   const modis = cells.filter((c) => c.source?.id === 'modis');
   const months = new Set(cells.map(cellMonth));
   const last = cells[cells.length - 1] ?? null;
@@ -61,7 +75,8 @@ export const areaSignals = ({ cells, harmonized, anomaly: an = null, staticSourc
     staticSources: statics,
     persistent,
     exclusion,
-    estimate: { months: modis.length, fallback: Boolean(R && R.level !== 'aoi'), lowConfidence: Boolean(R && !R.usable), afterFit: modis.some((c) => c.year > 2021) },
+    inBrazil,
+    estimate: { months: modis.length, before2012: modis.filter((c) => c.year < 2012).length, fallback: Boolean(R && R.level !== 'aoi'), lowConfidence: Boolean(R && !R.usable), afterFit: modis.some((c) => c.year > 2021) },
     nrt: { provisional: cells.some((c) => c.provisional), outageFilled: cells.some((c) => c.flags?.includes('viirs-outage-filled')) },
     sparse: {
       noMedian: Boolean(last && last.value !== null && last.median === null),
@@ -197,7 +212,7 @@ export const persistentSources = (doc, { bbox, mask = null, sensors }) => {
  * plus `applied`, false when the area is read at 1 deg and `excluded`, the build's excluded.json, is missing; `excluded` also takes the cells off the 1 deg reads and the world level), null without a
  * flagged cell in the area. When `all` is true every cell of the area is excluded: ranks are null (no rank, never 0).
  */
-export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, global = null, mask = null, staticRemoved = null, persistent = null, excluded = null }) => {
+export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, global = null, mask = null, staticRemoved = null, persistent = null, excluded = null, country = null }) => {
   // A region's mask narrows the area level to its cells; the fallback levels keep their boxes (core).
   const opts = { ...(domain ? { domain } : {}), ...(mask ? { mask } : {}) };
   const aoi = seriesForAoi(bbox, tiles, manifest, opts);
@@ -252,7 +267,7 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
     caveats,
     // Gate V12 D: the strip's fixed and triggered caveats, the rest for the About drawer.
     caveatView: selectCaveats(areaSignals({ cells, harmonized, anomaly: anomalySeries, staticSources: statics, persistentSources: persistentAt,
-      exclusion }), { all: caveats }),
+      exclusion, inBrazil: isInBrazil({ country, manifest, bbox }) }), { all: caveats }),
     aoiKm2,
   };
 };

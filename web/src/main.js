@@ -634,7 +634,7 @@ export const start = async (root = document.getElementById('app')) => {
       const { bbox, manifest: m, tiles, domain, global, mask = null, staticRemoved, persistent, excluded } = await loadArea(s);
       if (mine !== seq) return;
       areaMask = mask;
-      data.set({ status: 'ready', result: buildResult({ bbox, from, to, manifest: m, tiles, domain, global, mask, staticRemoved, persistent, excluded }), error: null });
+      data.set({ status: 'ready', result: buildResult({ bbox, from, to, manifest: m, tiles, domain, global, mask, staticRemoved, persistent, excluded, country: s.region ? regionOf(s.region)?.country || null : null }), error: null });
     } catch (err) {
       if (mine !== seq || err?.kind === 'aborted') return;
       data.set({ status: 'error', error: s.region && isMissing(err) ? { kind: 'region-missing', id: s.region } : err });

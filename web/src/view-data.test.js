@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildResult, sliceCells, sliceSeries, csvMeta, isSyntheticManifest, partialMonthsOf, factorFor, sourcesOf, areaSignals } from './view-data.js';
+import { isInBrazil, buildResult, sliceCells, sliceSeries, csvMeta, isSyntheticManifest, partialMonthsOf, factorFor, sourcesOf, areaSignals } from './view-data.js';
 import { validateCalendarCell, validateSeries } from '../../core/schema.js';
 import { buildGlobalLevel } from '../../pipeline/levels.js';
 import { cellAreaKm2 } from '../../core/grid.js';
@@ -293,11 +293,11 @@ const cell = (year, month, o = {}) => ({ year, month, value: 5, median: 4, flags
 test('area signals (gate V12 D): estimates are the shown MODIS x R months; drift only for one after 2021', () => {
   const R = { level: 'aoi', usable: true };
   const s = areaSignals({ cells: [cell(2015, 1), cell(2015, 2)], harmonized: { R } });
-  assert.deepEqual(s.estimate, { months: 0, fallback: false, lowConfidence: false, afterFit: false });
+  assert.deepEqual(s.estimate, { months: 0, before2012: 0, fallback: false, lowConfidence: false, afterFit: false });
   assert.deepEqual(s.nrt, { provisional: false, outageFilled: false });
   assert.deepEqual(s.sparse, { noMedian: false, zeroMedian: false });
   const old = areaSignals({ cells: [cell(2005, 1, { source: { id: 'modis' } }), cell(2015, 1)], harmonized: { R: { level: 'tiles', usable: false } } });
-  assert.deepEqual(old.estimate, { months: 1, fallback: true, lowConfidence: true, afterFit: false });
+  assert.deepEqual(old.estimate, { months: 1, before2012: 1, fallback: true, lowConfidence: true, afterFit: false });
   assert.equal(areaSignals({ cells: [cell(2026, 8, { source: { id: 'modis' } })], harmonized: { R } }).estimate.afterFit, true);
   assert.equal(areaSignals({ cells: [cell(2022, 7, { source: { id: 'noaa20' }, flags: ['estimated', 'viirs-outage-filled'] })], harmonized: { R } }).estimate.months, 0, 'K fill is not R');
 });
@@ -320,4 +320,13 @@ test('the result carries the strip selection: fixed, triggered and the rest for 
   assert.equal(r.caveatView.triggered[0].id, 'sources');
   assert.ok(r.caveatView.triggered.length <= 2);
   assert.ok(!r.caveatView.rest.some((c) => c.id === 'unit-fire-cell-days'));
+});
+
+test('in Brazil: a region\'s country, else a Brazil build, else the box center in Brazil\'s bounding box', () => {
+  assert.equal(isInBrazil({ country: 'Brazil', bbox: [0, 0, 1, 1] }), true);
+  assert.equal(isInBrazil({ country: 'Bolivia', bbox: [-60, -15, -59, -14] }), false);
+  assert.equal(isInBrazil({ manifest: { domain: { id: 'ne10m-brazil' } }, bbox: [0, 0, 1, 1] }), true);
+  assert.equal(isInBrazil({ manifest: { domain: { id: 'fixture-box' } }, bbox: [-56, -14, -55, -13] }), false);
+  assert.equal(isInBrazil({ manifest: {}, bbox: [-58, -16, -52, -10] }), true, 'Mato Grosso drawn');
+  assert.equal(isInBrazil({ manifest: {}, bbox: [129, 61, 131, 63] }), false, 'Yakutia');
 });

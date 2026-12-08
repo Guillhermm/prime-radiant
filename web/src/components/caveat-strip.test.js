@@ -12,7 +12,7 @@ test('gate V1 passed: no Preliminary badge by default; before the gate the badge
 test('strip is not dismissible, holds the two fixed caveats (gate V12 D) and links to all caveats', () => {
   const m = stripModel();
   assert.equal(m.text, 'Counts are fire-cell-days, not burned area. Zero means none detected, not none burning.');
-  assert.equal(m.readMore, 'All caveats');
+  assert.equal(m.readMore, 'More caveats');
   assert.equal('dismiss' in m, false);
 });
 
