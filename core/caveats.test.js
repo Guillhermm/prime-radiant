@@ -106,12 +106,12 @@ test('V12 D: Yakutia with flares and estimates: sources first, then the estimate
   assert.deepEqual(v.triggered.map((t) => t.id), ['sources', 'estimate']);
   assert.equal(v.triggered.length, MAX_TRIGGERED);
   const [src, est] = v.triggered;
-  assert.equal(src.short, 'Static heat sources: counted in the calendar, left out of anomalies.');
+  assert.equal(src.short, 'Static heat sources: counted in the calendar, left out of anomalies and records.');
   assert.equal(src.sentence, '36 cells (flagged sources and their neighbors), about 813 fire-cell-days in the months shown, are left out.');
   assert.equal(est.short, 'Estimates before 2012.');
-  assert.equal(est.sentence, 'Values before 2012 are MODIS × R; a single year can be off by up to 16%, and very large fire years are likely overestimated. Ratio borrowed from the region: low confidence.');
+  assert.equal(est.sentence, 'Values before 2012 are MODIS × R; in tests, single years were off by up to 16%, and very large fire years are likely overestimated. Ratio borrowed from the region: low confidence.');
   const rest = Object.fromEntries(v.rest.map((c) => [c.id, c.long]));
-  assert.deepEqual(Object.keys(rest), ['sources', 'estimate', 'sparse'], 'shown detail first, then the caveat that did not fit');
+  assert.deepEqual(Object.keys(rest), ['sources', 'estimate', 'sparse', 'global-extent'], 'shown detail first, then the caveat that did not fit, then the per-area ratio note');
   assert.equal(rest.sources, `${staticSourcesWarning(0.12)} ${persistentWarning(4, 0.3)} If one is a real peat fire, its anomaly is hidden here.`);
   assert.ok(rest.estimate.includes(caveat('regional-ratio').long) && rest.estimate.includes(caveat('low-confidence').long) && rest.estimate.endsWith(R_DRIFT));
   assert.match(rest.sparse, /^The median of the earlier years for this month is 0/);
@@ -135,11 +135,16 @@ test('V12 D: Cerrado before 2012: the estimate alone, the Amazon example only in
   const v = selectCaveats(s);
   assert.deepEqual(v.triggered.map((t) => t.id), ['estimate']);
   assert.doesNotMatch(v.triggered[0].sentence, /Amazon|borrowed/);
-  assert.match(triggeredCaveats({ ...s, inBrazil: true })[0].sentence, /very large fire years \(such as the Amazon in 2002-2007\) are likely overestimated\.$/);
+  assert.match(triggeredCaveats({ ...s, amazonExample: true })[0].sentence, /very large fire years \(such as the Amazon in 2002-2007\) are likely overestimated\.$/);
   assert.ok(!v.rest.find((c) => c.id === 'estimate').long.includes(R_DRIFT));
+  assert.doesNotMatch(v.rest.find((c) => c.id === 'estimate').long, /Amazon/, 'the drawer text follows the same test');
+  assert.match(selectCaveats({ ...s, amazonExample: true }).rest.find((c) => c.id === 'estimate').long, /\(such as the Amazon in 2002-2007\) are likely overestimated/);
   assert.doesNotMatch(v.triggered[0].sentence, / x /, 'the multiplication sign, never the letter x');
   const late = triggeredCaveats({ ...plain, estimate: { months: 1, before2012: 0, afterFit: true } })[0];
   assert.equal(late.short, 'Some recent months are estimates.');
+  assert.match(late.sentence, /after 2021 the ratio drifts/);
+  const inFit = triggeredCaveats({ ...plain, estimate: { months: 2, before2012: 0, afterFit: false } })[0];
+  assert.equal(`${inFit.short} ${inFit.sentence}`, 'Some months are estimates. Months S-NPP did not fully observe are MODIS × R; a single year was off by up to 16% in tests.', 'no recent or drift inside 2012-2021');
 });
 
 test('V12 D: an NRT month shown, and outage-filled months, each its own caveat', () => {
@@ -166,8 +171,11 @@ test('V12 D: the drawer keeps the area caveats the strip does not show, less tho
   assert.ok(!rest.includes('unit-fire-cell-days') && !rest.includes('detection-limits'), 'fixed ones are on the strip');
   assert.ok(!rest.includes('estimated-before-viirs'), 'covered by the estimate caveat');
   for (const id of ['no-confidence-filter', 'archive-lag', 'global-extent']) assert.ok(rest.includes(id), id);
-  assert.ok(!selectCaveats({ ...all, inBrazil: true }, { all: catalogItems }).rest.some((c) => c.id === 'global-extent'), 'no Outside Brazil note in Brazil');
-  assert.equal(caveat('global-extent').long, 'The ratio is fit per area; checked in eight regions outside Brazil (gate V12), single-year errors had medians of 1-6%, up to 16%.');
+  assert.ok(selectCaveats({ ...all, amazonExample: true }, { all: catalogItems }).rest.some((c) => c.id === 'global-extent'), 'no location test');
+  assert.ok(selectCaveats(plain).rest.some((c) => c.id === 'global-extent'), 'listed even when caveatsFor left it out');
+  assert.equal(selectCaveats(plain, { all: catalogItems }).rest.filter((c) => c.id === 'global-extent').length, 1, 'once');
+  assert.equal(caveat('global-extent').long, 'The VIIRS-to-MODIS ratio is fit per area. It was tested in Brazil and in eight regions elsewhere: single-year errors had medians of 1-6%, up to 16%.');
+  for (const c of catalog()) assert.doesNotMatch(`${c.short} ${c.long}`, /\bgates?\b/i, `no review labels in user text: ${c.id}`);
   const from2012 = selectCaveats(plain, { all: catalogItems }).rest.map((c) => c.id);
   assert.ok(!from2012.includes('estimated-before-viirs'), 'no pre-VIIRS note without a shown month before 2012');
   assert.ok(v.rest.every((c) => c.kind === 'caveat' && c.short && c.long));

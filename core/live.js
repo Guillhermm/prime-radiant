@@ -124,8 +124,8 @@ export function type0Share(allTypes, type0) {
  * the unfiltered NRT adds 0.4-1.5% in Aug-Nov and up to 3-10% in Feb-May; other months not measured.
  */
 export function typeBiasStatement(month) {
-  if (month >= 8 && month <= 11) return 'Not filtered by type: adds about 0.4% to 1.5% in this month (gate V3, Aug-Nov 2026 check).';
-  if (month >= 2 && month <= 5) return 'Not filtered by type: adds up to 3% to 10% in this month (static sources weigh more in the wet season; gate V3).';
+  if (month >= 8 && month <= 11) return 'Not filtered by type: adds about 0.4% to 1.5% in this month (Aug-Nov 2026 check).';
+  if (month >= 2 && month <= 5) return 'Not filtered by type: adds up to 3% to 10% in this month (static sources weigh more in the wet season).';
   return 'Not filtered by type: the bias in this month was not measured.';
 }
 

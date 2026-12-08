@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { isInBrazil, buildResult, sliceCells, sliceSeries, csvMeta, isSyntheticManifest, partialMonthsOf, factorFor, sourcesOf, areaSignals } from './view-data.js';
+import { isInBrazil, nearBrazil, buildResult, sliceCells, sliceSeries, csvMeta, isSyntheticManifest, partialMonthsOf, factorFor, sourcesOf, areaSignals } from './view-data.js';
 import { validateCalendarCell, validateSeries } from '../../core/schema.js';
 import { buildGlobalLevel } from '../../pipeline/levels.js';
 import { cellAreaKm2 } from '../../core/grid.js';
@@ -322,11 +322,14 @@ test('the result carries the strip selection: fixed, triggered and the rest for 
   assert.ok(!r.caveatView.rest.some((c) => c.id === 'unit-fire-cell-days'));
 });
 
-test('in Brazil: a region\'s country, else a Brazil build, else the box center in Brazil\'s bounding box', () => {
-  assert.equal(isInBrazil({ country: 'Brazil', bbox: [0, 0, 1, 1] }), true);
-  assert.equal(isInBrazil({ country: 'Bolivia', bbox: [-60, -15, -59, -14] }), false);
-  assert.equal(isInBrazil({ manifest: { domain: { id: 'ne10m-brazil' } }, bbox: [0, 0, 1, 1] }), true);
-  assert.equal(isInBrazil({ manifest: { domain: { id: 'fixture-box' } }, bbox: [-56, -14, -55, -13] }), false);
-  assert.equal(isInBrazil({ manifest: {}, bbox: [-58, -16, -52, -10] }), true, 'Mato Grosso drawn');
-  assert.equal(isInBrazil({ manifest: {}, bbox: [129, 61, 131, 63] }), false, 'Yakutia');
+test('in Brazil: known from a region\'s country or a Brazil build; the coarse box only for the Amazon example', () => {
+  assert.equal(isInBrazil({ country: 'Brazil' }), true);
+  assert.equal(isInBrazil({ country: 'Bolivia' }), false);
+  assert.equal(isInBrazil({ manifest: { domain: { id: 'ne10m-brazil' } } }), true);
+  assert.equal(isInBrazil({ manifest: { domain: { id: 'fixture-box' } } }), false);
+  assert.equal(isInBrazil({ manifest: {} }), false, 'a drawn area in a global build is not known');
+  assert.equal(nearBrazil({ manifest: {}, bbox: [-58, -16, -52, -10] }), true, 'Mato Grosso drawn');
+  assert.equal(nearBrazil({ manifest: {}, bbox: [-58, -26, -56, -24] }), true, 'Paraguay too: coarse');
+  assert.equal(nearBrazil({ country: 'Paraguay', manifest: {}, bbox: [-58, -26, -56, -24] }), false);
+  assert.equal(nearBrazil({ manifest: {}, bbox: [129, 61, 131, 63] }), false, 'Yakutia');
 });

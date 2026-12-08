@@ -42,11 +42,11 @@ const DEFS = [
   ['nrt-unfiltered', 'caveat', 'Near-real-time data cannot be filtered by type.',
     'Near-real-time data cannot be filtered by detection type (planned, M3).'],
   ['not-validated', 'caveat', 'Method not yet validated (preliminary).',
-    'The harmonization method has not passed the science gate (V1). Numbers are preliminary.'],
+    'The harmonization method has not passed its scientific review yet. Numbers are preliminary.'],
   ['domain-only', 'caveat', 'Data cover the domain outline only.',
     'Data cover only the domain the build was clipped to (a Natural Earth 10m outline, v5.1.2; the About drawer names it). Areas outside read as no data; border cells hold only detections inside the outline, so they undercount.'],
-  ['global-extent', 'caveat', 'Outside Brazil: checked with caveats.',
-    'The ratio is fit per area; checked in eight regions outside Brazil (gate V12), single-year errors had medians of 1-6%, up to 16%.'],
+  ['global-extent', 'caveat', 'The ratio is fit per area.',
+    'The VIIRS-to-MODIS ratio is fit per area. It was tested in Brazil and in eight regions elsewhere: single-year errors had medians of 1-6%, up to 16%.'],
   // anomaly caveats (gate V2 A6), added when anomaly results are present
   ['anomaly-rule', 'anomaly', 'Anomaly: rank against earlier years.',
     'The anomaly is the percentile rank of a month against the same calendar month in earlier years (50% = typical). A month is flagged when it ranks in the top tenth of earlier years (ties count against it) and the same holds on MODIS alone or VIIRS alone.'],
@@ -74,7 +74,7 @@ const DEFS = [
   ['live-archive-lag', 'live', 'The archive follows later.',
     'The archive product replaces near-real-time data after a 2-3 month lag (FIRMS FAQ); live values for a month are provisional until then.'],
   ['live-brazil', 'live', 'Live was checked over Brazil.',
-    'The live method was checked over Brazil (gate V3), where the within-month shares were measured. When the published data carries the static-source mask (gate G2), live data covers the whole world, the mask stands in for the type filter, and areas mostly outside Brazil are compared by whole past months only, because the within-month timing of fires was measured over Brazil. Without the mask, live data is clipped to Brazil and an area outside it has no live comparison.'],
+    'The live method was checked over Brazil, where the within-month shares were measured. When the published data carries the static-source mask, live data covers the whole world, the mask stands in for the type filter, and areas mostly outside Brazil are compared by whole past months only, because the within-month timing of fires was measured over Brazil. Without the mask, live data is clipped to Brazil and an area outside it has no live comparison.'],
   ['live-access', 'live', 'Live source may require a login.',
     'FIRMS documentation says an Earthdata Login is required for its files; they are served without one today. If that is enforced, live data becomes unavailable and the view says so.'],
   // flag explanations
@@ -197,13 +197,15 @@ export const MAX_TRIGGERED = 2;
  *   estimate?: {months: number, before2012?: number, fallback?: boolean, lowConfidence?: boolean, afterFit?: boolean}|null,
  *   nrt?: {provisional?: boolean, outageFilled?: boolean}|null,
  *   sparse?: {noMedian?: boolean, zeroMedian?: boolean}|null,
- *   inBrazil?: boolean,
+ *   amazonExample?: boolean,
  * }} AreaSignals What the shown months of one area carry. `estimate.months` counts the shown
  * MODIS × R months, `before2012` those before 2012; `afterFit` is true when one is after 2021.
+ * `amazonExample` may rest on a coarse box.
  * @typedef {{id: string, label: string, short: string, sentence: string, detail: string[], covers: string[]}} Triggered
  * The strip shows `short` and `sentence`; `detail` goes to the About drawer; `label` names it in the phone summary.
  */
 
+const AMAZON = ' (such as the Amazon in 2002-2007)';
 const PEAT = 'If one is a real peat fire, its anomaly is hidden here.';
 const num = (n) => Math.round(n).toLocaleString('en-US');
 
@@ -224,7 +226,7 @@ export const triggeredCaveats = (s = {}) => {
       sentence: 'The file that removes them did not load, so anomalies and records here still count them. Try again later.',
       detail: [w, p].filter(Boolean), covers: ['static-sources'] });
   } else if (x) {
-    out.push({ id: 'sources', label: 'Static heat sources', short: 'Static heat sources: counted in the calendar, left out of anomalies.',
+    out.push({ id: 'sources', label: 'Static heat sources', short: 'Static heat sources: counted in the calendar, left out of anomalies and records.',
       sentence: `${num(x.cells)} ${x.cells === 1 ? 'cell' : 'cells'} (flagged sources and their neighbors)${x.fireCellDays === null ? '' : `, about ${num(x.fireCellDays)} fire-cell-days in the months shown,`} ${x.cells === 1 ? 'is' : 'are'} left out.`,
       detail: [w, p, PEAT].filter(Boolean), covers: ['static-sources'] });
   } else if (w || p) {
@@ -233,18 +235,21 @@ export const triggeredCaveats = (s = {}) => {
   }
   const e = s.estimate;
   if (e?.months > 0) {
-    const detail = [caveat('estimated-before-viirs').long, R_YEAR_ERROR];
+    const pre = caveat('estimated-before-viirs').long;
+    const detail = [s.amazonExample ? pre : pre.replace(AMAZON, ''), R_YEAR_ERROR];
     const covers = ['estimated-before-viirs', 'estimated'];
     if (e.fallback) { detail.push(caveat('regional-ratio').long); covers.push('regional-ratio'); }
     if (e.lowConfidence) { detail.push(caveat('low-confidence').long); covers.push('low-confidence'); }
     if (e.afterFit) detail.push(R_DRIFT);
     const borrowed = e.fallback ? ' Ratio borrowed from the region: low confidence.' : '';
     const early = (e.before2012 ?? e.months) > 0;
+    const other = e.afterFit
+      ? { short: 'Some recent months are estimates.', sentence: `Months the S-NPP archive does not hold are MODIS × R; after 2021 the ratio drifts, by up to 15% in tests.${borrowed}` }
+      : { short: 'Some months are estimates.', sentence: `Months S-NPP did not fully observe are MODIS × R; a single year was off by up to 16% in tests.${borrowed}` };
     out.push(early
       ? { id: 'estimate', label: 'Estimates', short: 'Estimates before 2012.',
-        sentence: `Values before 2012 are MODIS × R; a single year can be off by up to 16%, and very large fire years${s.inBrazil ? ' (such as the Amazon in 2002-2007)' : ''} are likely overestimated.${borrowed}`, detail, covers }
-      : { id: 'estimate', label: 'Estimates', short: 'Some recent months are estimates.',
-        sentence: `Months the S-NPP archive does not hold are MODIS × R; after 2021 the ratio drifts, by up to 15% in tests.${borrowed}`, detail, covers });
+        sentence: `Values before 2012 are MODIS × R; in tests, single years were off by up to 16%, and very large fire years${s.amazonExample ? AMAZON : ''} are likely overestimated.${borrowed}`, detail, covers }
+      : { id: 'estimate', label: 'Estimates', ...other, detail, covers });
   }
   if (s.nrt?.provisional) {
     out.push({ id: 'nrt', label: 'Provisional months', short: 'Some months are provisional.', sentence: 'Months under the Provisional bracket may change.',
@@ -267,8 +272,7 @@ export const triggeredCaveats = (s = {}) => {
  * Gate V12 D: the caveat strip shows the two fixed caveats and the first MAX_TRIGGERED
  * triggered ones. `rest` is everything else for the About drawer: the shown ones' detail, the
  * triggered ones that did not fit, then the area's other `caveat` items from caveatsFor (`all`),
- * less those its signals rule out (no global-extent note for an area in Brazil, no pre-VIIRS
- * note without a shown month before 2012).
+ * less the pre-VIIRS note without a shown month before 2012; the per-area ratio note always.
  * @param {AreaSignals} signals
  * @param {{all?: Caveat[], gates?: Record<string, string>}} [opts]
  * @returns {{fixed: Caveat[], triggered: Triggered[], rest: Caveat[]}}
@@ -277,7 +281,6 @@ export const selectCaveats = (signals = {}, { all = [], gates = DEFAULT_GATES } 
   const ranked = triggeredCaveats(signals);
   const shown = ranked.slice(0, MAX_TRIGGERED);
   const covered = new Set([...FIXED_IDS, ...ranked.flatMap((t) => t.covers)]);
-  if (signals.inBrazil) covered.add('global-extent');
   if (!(signals.estimate?.before2012 > 0)) covered.add('estimated-before-viirs');
   const item = (id, short, texts) => ({ id, kind: 'caveat', short, long: texts.join(' '), preliminary: false });
   return {
@@ -286,7 +289,9 @@ export const selectCaveats = (signals = {}, { all = [], gates = DEFAULT_GATES } 
     rest: [
       ...shown.filter((t) => t.detail.length).map((t) => item(t.id, t.short, t.detail)),
       ...ranked.slice(MAX_TRIGGERED).map((t) => item(t.id, t.short, [t.sentence, ...t.detail])),
-      ...all.filter((c) => c.kind === 'caveat' && !covered.has(c.id)),
+      ...all.filter((c) => c.kind === 'caveat' && !covered.has(c.id) && c.id !== 'global-extent'),
+      // The per-area ratio note holds everywhere, so every area's drawer lists it.
+      caveat('global-extent', gates),
     ],
   };
 };

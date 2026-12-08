@@ -52,20 +52,22 @@ export const factorFor = (ratio, ym) => (ratio?.perMonth ? ratio.perMonth[Number
  * baseline is read on the latest month, the one the verdict compares; `exclusion` is the rule-P
  * exclusion summary (gate V12 C3), {cells, fireCellDays}, once the build provides it.
  */
+/** Known to be in Brazil: a region whose country is Brazil, or a Brazil-clipped build. */
+export const isInBrazil = ({ country = null, manifest = null }) => (country ? country === 'Brazil' : /brazil/i.test(manifest?.domain?.id ?? ''));
+
 /**
- * Whether an area is in Brazil, for the caveats' Brazil-only wording: a region's country when it has
- * one, else a Brazil-clipped build, else the center of the box inside Brazil's bounding box (coarse:
- * it takes in border strips of the neighbors).
+ * Probably in Brazil, for the Amazon example only: known, or with no country to go by, the box
+ * center inside Brazil's bounding box (coarse: it takes in all of Paraguay and Uruguay, most of
+ * Bolivia and border strips of the other neighbors).
  */
-export const isInBrazil = ({ country = null, manifest = null, bbox }) => {
-  if (country) return country === 'Brazil';
-  if (manifest?.domain) return /brazil/i.test(manifest.domain.id ?? '');
+export const nearBrazil = ({ country = null, manifest = null, bbox }) => {
+  if (country || manifest?.domain) return isInBrazil({ country, manifest });
   const x = (bbox[0] + bbox[2]) / 2;
   const y = (bbox[1] + bbox[3]) / 2;
   return x >= BRAZIL_BOX[0] && x < BRAZIL_BOX[2] && y >= BRAZIL_BOX[1] && y < BRAZIL_BOX[3];
 };
 
-export const areaSignals = ({ cells, harmonized, anomaly: an = null, staticSources: statics = null, persistentSources: persistent = null, exclusion = null, inBrazil = false }) => {
+export const areaSignals = ({ cells, harmonized, anomaly: an = null, staticSources: statics = null, persistentSources: persistent = null, exclusion = null, amazonExample = false }) => {
   const modis = cells.filter((c) => c.source?.id === 'modis');
   const months = new Set(cells.map(cellMonth));
   const last = cells[cells.length - 1] ?? null;
@@ -75,7 +77,7 @@ export const areaSignals = ({ cells, harmonized, anomaly: an = null, staticSourc
     staticSources: statics,
     persistent,
     exclusion,
-    inBrazil,
+    amazonExample,
     estimate: { months: modis.length, before2012: modis.filter((c) => c.year < 2012).length, fallback: Boolean(R && R.level !== 'aoi'), lowConfidence: Boolean(R && !R.usable), afterFit: modis.some((c) => c.year > 2021) },
     nrt: { provisional: cells.some((c) => c.provisional), outageFilled: cells.some((c) => c.flags?.includes('viirs-outage-filled')) },
     sparse: {
@@ -267,7 +269,7 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
     caveats,
     // Gate V12 D: the strip's fixed and triggered caveats, the rest for the About drawer.
     caveatView: selectCaveats(areaSignals({ cells, harmonized, anomaly: anomalySeries, staticSources: statics, persistentSources: persistentAt,
-      exclusion, inBrazil: isInBrazil({ country, manifest, bbox }) }), { all: caveats }),
+      exclusion, amazonExample: nearBrazil({ country, manifest, bbox }) }), { all: caveats }),
     aoiKm2,
   };
 };

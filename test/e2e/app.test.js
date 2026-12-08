@@ -2411,7 +2411,7 @@ test('area caveats (gate V12 D; V9 rule W, V10 rule P): at most two triggered in
           const item = await page.evaluate(`(() => { const ps = document.querySelectorAll('.caveat-item[data-id="sources"] p'); return { n: ps.length, short: ps[0].firstChild.textContent, sentence: ps[0].lastChild.textContent }; })()`);
           assert.equal(item.n, 1);
           if (files.persistent) {
-            assert.equal(item.short, 'Static heat sources: counted in the calendar, left out of anomalies. ');
+            assert.equal(item.short, 'Static heat sources: counted in the calendar, left out of anomalies and records. ');
             assert.match(item.sentence, /^\d+ cells \(flagged sources and their neighbors\)(, about [\d,]+ fire-cell-days in the months shown,)? are left out\.$/);
           } else {
             assert.equal(item.short, 'Static heat sources may be counted in this area. ');
@@ -2427,7 +2427,7 @@ test('area caveats (gate V12 D; V9 rule W, V10 rule P): at most two triggered in
               assert.match(detail, /If one is a real peat fire, its anomaly is hidden here\.$/);
             }
             if (files.persistent && files.masked) assert.match(detail, /Persistent industrial heat sources are common here/);
-            assert.ok(!drawer.some((t) => t.startsWith('Outside Brazil')), 'an area in Brazil gets no Outside Brazil note');
+            assert.ok(drawer.some((t) => t.startsWith('The ratio is fit per area.')), 'the per-area ratio note everywhere');
           }
           assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true);
           assert.deepEqual(page.problems, []);

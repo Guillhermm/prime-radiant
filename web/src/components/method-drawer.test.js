@@ -34,7 +34,7 @@ test('model carries unit, grid assumption, sensor dates, domain, citation and ac
 test('gate V1 passed: no Preliminary badge, a validated status, core caveats with only the pre-live placeholder preliminary', () => {
   const m = methodModel(manifest);
   assert.equal(m.preliminary, false);
-  assert.match(m.status, /validated by the science team \(gate V1/);
+  assert.match(m.status, /^Status: validated by independent checks \(November 2026\)/);
   assert.ok(!m.caveats.some((c) => c.id === 'not-validated'), 'no "not yet validated" caveat next to a validated status');
   assert.ok(methodModel(manifest, { gates: NO_GATES }).caveats.some((c) => c.id === 'not-validated'));
   assert.equal(methodModel(manifest, { gates: NO_GATES }).preliminary, true);

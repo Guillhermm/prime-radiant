@@ -16,7 +16,7 @@ const FAMILY_LABEL = { modis: 'MODIS', viirs: 'VIIRS S-NPP', noaa20: 'VIIRS NOAA
 /** Status line: core's gate map says whether the method passed the science gate. */
 export const statusText = (gates) => (caveat('not-validated', gates).preliminary
   ? 'Status: preliminary. The method has not passed the science review yet.'
-  : 'Status: validated by the science team (gate V1, November 2026), with the caveats below. Near-real-time data is not validated yet.');
+  : 'Status: validated by independent checks (November 2026), with the caveats below. Near-real-time data is not validated yet.');
 
 /**
  * Drawer content from the manifest; any missing manifest field is skipped, never invented.
