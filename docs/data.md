@@ -244,13 +244,13 @@ an area instead of all of them (`core/schema.js` `validateGlobalLevel`).
 
 ## Version index (`versions.json`)
 
-`pipeline/publish.js` writes `versions.json` at the bucket root (`max-age=300`) on every archive publish, before the root manifest switch. It lists every archive version in `v/`, newest first (by `generated_at`):
+`pipeline/publish.js` writes `versions.json` at the bucket root (`max-age=300`) on every archive publish, before the root manifest switch. It lists the archive versions kept in `v/` (the live one and the previous one), newest first (by `generated_at`):
 
 ```json
 [{ "dataVersion": "202611151751", "generated_at": "2026-11-15T17:51:00Z", "last_month": "2026-10", "nrt_months": { "modis": [], "viirs": [], "noaa20": ["2026-10"] } }]
 ```
 
-`nrt_months` is the manifest's per-sensor object, or `null` when the manifest has none. `core/schema.js` `validateVersions` checks the shape. Each publish merges the new manifest into the previous file; if the file is missing or invalid it is rebuilt from the `v/*/manifest.json` files in the bucket (invalid manifests skipped). Archive versions are never pruned, so every entry stays fetchable at `data/v/{dataVersion}/`. The app does not read it yet (planned: citation links).
+`nrt_months` is the manifest's per-sensor object, or `null` when the manifest has none. `core/schema.js` `validateVersions` checks the shape. Each publish merges the new manifest into the previous file; if the file is missing or invalid it is rebuilt from the `v/*/manifest.json` files in the bucket (invalid manifests skipped). Entries whose version is no longer in the bucket are dropped, so every entry is fetchable at `data/v/{dataVersion}/`. The app does not read it yet (planned: citation links).
 
 ### Persistent cells for the per-area warning (`persistent.json`, gate V10 rule P)
 
