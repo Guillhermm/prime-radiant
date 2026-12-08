@@ -161,10 +161,13 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
   let domainPromise = null;
   let current = null;
 
-  const getJson = async (url, signal) => {
+  const invalid = (what, url, errors) => (errors.length ? new DataSourceError('invalid', `${what}: ${errors[0].message}`, { url, errors }) : null);
+
+  const fetchOnce = async (url, init) => {
+    const signal = init.signal;
     let res;
     try {
-      res = await fetchFn(url, { signal });
+      res = await fetchFn(url, init);
     } catch (cause) {
       if (signal?.aborted || cause?.name === 'AbortError') throw new DataSourceError('aborted', 'request aborted', { cause, url });
       throw new DataSourceError('network', `could not reach ${url}`, { cause, url });
@@ -178,12 +181,33 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     }
   };
 
+  // `check(doc)` returns a DataSourceError for a document that fails validation, else null. An empty body,
+  // bad JSON or a failed check is refetched once, past the browser and edge caches (an empty body once got
+  // cached for a year); the second failure is the error. Network, HTTP and abort errors are not retried.
+  const getJson = async (url, signal, check = null) => {
+    const attempt = async (u, init) => {
+      const doc = await fetchOnce(u, init);
+      const bad = check?.(doc);
+      if (bad) throw bad;
+      return doc;
+    };
+    try {
+      return await attempt(url, { signal });
+    } catch (err) {
+      if (err.kind !== 'parse' && err.kind !== 'invalid') throw err;
+      const retryUrl = `${url}${url.includes('?') ? '&' : '?'}r=${Date.now()}`;
+      try {
+        return await attempt(retryUrl, { signal, cache: 'no-store' });
+      } catch (second) {
+        if (second.url === retryUrl) second.url = url;
+        if (second.message.includes(retryUrl)) second.message = second.message.replace(retryUrl, url);
+        throw second;
+      }
+    }
+  };
+
   const manifest = () => {
-    manifestPromise ??= getJson(manifestUrl).then((m) => {
-      const errors = validateManifest(m);
-      if (errors.length) throw new DataSourceError('invalid', `manifest: ${errors[0].message}`, { url: manifestUrl, errors });
-      return m;
-    }).catch((err) => { manifestPromise = null; throw err; });
+    manifestPromise ??= getJson(manifestUrl, undefined, (m) => invalid('manifest', manifestUrl, validateManifest(m))).then((m) => m).catch((err) => { manifestPromise = null; throw err; });
     return manifestPromise;
   };
 
@@ -192,10 +216,7 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     domainPromise ??= (async () => {
       const url = domainUrl(m, root);
       if (!url) return null;
-      const d = await getJson(url);
-      const errors = validateDomain(d);
-      if (errors.length) throw new DataSourceError('invalid', `domain: ${errors[0].message}`, { url, errors });
-      return d;
+      return await getJson(url, undefined, (d) => invalid('domain', url, validateDomain(d)));
     })().catch((err) => { domainPromise = null; throw err; });
     return domainPromise;
   };
@@ -284,10 +305,7 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     const listed = new Set(info.tiles);
     return Promise.all(ids.filter((t) => listed.has(t)).map(async (id) => {
       const url = hotspotUrl(m, id, root);
-      const doc = await getJson(url);
-      const errors = validateHotspots(doc, { tile: id, manifest: m });
-      if (errors.length) throw new DataSourceError('invalid', `hotspots ${id}: ${errors[0].message}`, { url, errors });
-      return doc;
+      return getJson(url, undefined, (doc) => invalid(`hotspots ${id}`, url, validateHotspots(doc, { tile: id, manifest: m })));
     }));
   };
 
@@ -296,9 +314,7 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     const key = k === undefined ? `${res}/${id}` : `${res}/${id}/${k}`;
     if (tileCache.has(key)) return tileCache.get(key);
     const url = k === undefined ? tileUrl(m, id, res, root) : chunkUrl(m, id, k, root);
-    const tile = await getJson(url, signal);
-    const errors = validateTile(tile, { manifest: m, res });
-    if (errors.length) throw new DataSourceError('invalid', `tile ${key}: ${errors[0].message}`, { url, errors });
+    const tile = await getJson(url, signal, (t) => invalid(`tile ${key}`, url, validateTile(t, { manifest: m, res })));
     tileCache.set(key, tile);
     return tile;
   };
@@ -337,9 +353,7 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
   const regionFile = async (m, id, signal) => {
     if (regionCache.has(id)) return regionCache.get(id);
     const url = regionUrl(m, id, root);
-    const r = await getJson(url, signal);
-    const errors = r?.id === id ? validateRegionMask(r) : [{ message: `file does not hold region ${id}` }];
-    if (errors.length) throw new DataSourceError('invalid', `region ${id}: ${errors[0].message}`, { url, errors });
+    const r = await getJson(url, signal, (f) => invalid(`region ${id}`, url, f?.id === id ? validateRegionMask(f) : [{ message: `file does not hold region ${id}` }]));
     regionCache.set(id, r);
     return r;
   };
