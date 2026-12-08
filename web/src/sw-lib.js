@@ -1,7 +1,7 @@
 // Pure parts of the service worker: what to precache, what to name the caches, how to route a request.
 // Paths are relative to the worker's scope (/), so the same list works on localhost and in production.
 // Bump CACHE_VERSION whenever a precached file changes so installed apps refetch the shell atomically.
-export const CACHE_VERSION = 'v45';
+export const CACHE_VERSION = 'v46';
 export const SHELL_CACHE = `pr-shell-${CACHE_VERSION}`;
 export const DATA_CACHE = `pr-data-${CACHE_VERSION}`;
 
@@ -31,6 +31,7 @@ export const shellUrls = (scope) => SHELL_FILES.map((p) => new URL(p, scope).hre
 
 /**
  * 'bypass': leave it to the browser (non-GET, other origins such as OSM tiles, unknown paths).
+ * Hotspot exports (any hotspots/ folder under data/) bypass too: large one-off downloads, never worth a cache slot.
  * 'network-only': api/ is never stored. 'network-first': data/ and fixtures/, cache as offline fallback.
  * 'shell': precached app shell, answered from cache and refreshed in the background.
  */
@@ -39,6 +40,7 @@ export const routeFor = ({ url, method }, scope) => {
   const u = new URL(url);
   if (u.origin !== new URL(scope).origin) return 'bypass';
   if (u.pathname.startsWith('/api/')) return 'network-only';
+  if (/^\/data\/(.*\/)?hotspots\//.test(u.pathname)) return 'bypass';
   if (u.pathname.startsWith('/data/') || u.pathname.startsWith('/fixtures/')) return 'network-first';
   const bare = new URL(u.pathname, u.origin).href;
   return shellUrls(scope).includes(bare) ? 'shell' : 'bypass';

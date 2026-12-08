@@ -237,8 +237,8 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     return persistentPromise;
   };
 
-  // The month's raw hotspot rows for the export: only the tiles asked for, never cached (a tile can
-  // hold many thousand rows and is read once). Rejects with a DataSourceError like a tile.
+  // The month's raw hotspot rows for the export: only the tiles asked for, never cached by the app nor
+  // by the service worker, which bypasses hotspots/ (a tile can hold many thousand rows and is read once). Rejects with a DataSourceError like a tile.
   const hotspots = async (ids) => {
     const m = await manifest();
     const info = m.hotspots;
