@@ -227,3 +227,15 @@ test('outage fill is max(partial S-NPP, NOAA-20 x annual K): never below the par
   const high = harmonize([lvl((ym) => (ym === '2022-07' ? 3 : 2))], outageManifest(), { seed: 1, draws: 200 });
   assert.equal(high.series.values[idx('2022-07')], 6); // 3 x 2 > partial 3
 });
+
+test('S-NPP last month (2026-11, 2 days) is filled by NOAA-20 x K: known S-NPP partial months are not NOAA-20 ones', () => {
+  const m = manifest({
+    coverage: { modis: ['2000-11', '2026-11'], viirs: ['2012-01', '2026-11'], noaa20: ['2018-04', '2026-11'] },
+    partial_months: { modis: [], viirs: ['2012-01', '2026-11'], noaa20: [] },
+  });
+  const lv = level('aoi', '2018-04', 104, { m: () => 2, v: (i, ym) => (ym === '2026-11' ? 1 : 4), n: () => 2 });
+  const h = harmonize([lv], m);
+  const i = (2026 - 2018) * 12 + 11 - 4;
+  assert.equal(h.series.values[i], 4); // max(partial S-NPP 1, NOAA-20 2 x K 2)
+  assert.ok(h.series.flags.some((f) => f.month === '2026-11' && f.flag === 'viirs-outage-filled'));
+});

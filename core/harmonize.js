@@ -141,8 +141,9 @@ export function harmonize(levels, manifest, { seed = 20260, draws = 1000, rWindo
   const start = base.modis.start;
   const len = base.modis.values.length;
   const reasons = [];
-  const partial = (s) => new Set([...KNOWN_PARTIAL_MONTHS, ...(manifest.partial_months?.[s] ?? [])]);
-  const pm = partial('modis'); const pv = partial('viirs'); const pn = partial('noaa20');
+  // KNOWN_PARTIAL_MONTHS are S-NPP's first and last months; NOAA-20 kept observing through them.
+  const partial = (s, known = []) => new Set([...known, ...(manifest.partial_months?.[s] ?? [])]);
+  const pm = partial('modis', KNOWN_PARTIAL_MONTHS); const pv = partial('viirs', KNOWN_PARTIAL_MONTHS); const pn = partial('noaa20');
   const mk = (values, flags) => ({
     id: 'harmonized', unit: UNIT, start, values, ...(flags.length ? { flags } : {}),
     method: HARMONIZE_METHOD, comparable: true,
