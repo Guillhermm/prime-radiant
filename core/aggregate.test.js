@@ -197,3 +197,51 @@ test('seriesForLevels: the mask applies to the aoi level only', () => {
   assert.ok(sum(aoi.viirs.values) < sum(full.viirs.values));
   assert.equal(sum(tiles.viirs.values), sum(full.viirs.values));
 });
+
+// The tiles and ring levels are 10 deg boxes on the 1 deg grid, read from the coarse tiles.
+// Values and flags must be what the fine tiles give.
+const clipped = { rows: { ...domain.rows, 1300: [[1700, 1700]] } }; // 1 deg cell (1700, 1300) keeps one fine cell
+const toCoarse = (t) => {
+  const acc = new Map();
+  t.cell.forEach((c, i) => {
+    const key = `${Math.floor(c / 1000) * 10 + Math.floor((c % 100) / 10)}|${t.month[i]}`;
+    const row = acc.get(key) ?? { modis: null, viirs: null, noaa20: null };
+    for (const s of ['modis', 'viirs', 'noaa20']) if (t[s][i] !== null) row[s] = (row[s] ?? 0) + t[s][i];
+    acc.set(key, row);
+  });
+  const keys = [...acc.keys()].sort((a, b) => a.split('|')[0] - b.split('|')[0] || a.split('|')[1] - b.split('|')[1]);
+  return {
+    cell: keys.map((k) => Number(k.split('|')[0])), month: keys.map((k) => Number(k.split('|')[1])),
+    ...Object.fromEntries(['modis', 'viirs', 'noaa20'].map((s) => [s, keys.map((k) => acc.get(k)[s])])),
+  };
+};
+const derived = { x0y15: toCoarse(fine.x0y15), x17y13: toCoarse(fine.x17y13) };
+const levelDomains = { none: undefined, fixture: domain, clipped, elsewhere: { rows: { 0: [[0, 0]] } } };
+const levelAois = [[-7.5, 42, -3, 47], [-10, 40, 0, 50], [-3, 41, 1, 44], [-175, 62, -171, 66], [179, 60, -179, 70]];
+
+test('seriesForLevels: tiles and ring read at 1 deg give the same values and flags as at 0.1 deg', () => {
+  for (const [name, d] of Object.entries(levelDomains)) {
+    for (const bbox of levelAois) {
+      const opts = d ? { domain: d } : {};
+      const viaCoarse = seriesForLevels(bbox, { fine, coarse: derived }, manifest, opts);
+      const viaFine = seriesForLevels(bbox, { fine, coarse: derived }, manifest, { ...opts, res: 0.1 });
+      for (const level of ['tiles', 'ring']) {
+        const a = viaCoarse.find((l) => l.level === level);
+        const b = viaFine.find((l) => l.level === level);
+        for (const s of ['modis', 'viirs', 'noaa20']) assert.deepEqual(a[s], b[s], `${name} ${bbox} ${level} ${s}`);
+      }
+    }
+  }
+});
+
+test('the derived coarse fixture tile matches the committed one', () => {
+  assert.deepEqual(derived.x17y13, coarse.x17y13);
+});
+
+test('seriesForLevels: the tiles and ring levels use the coarse tiles, the aoi level keeps its rule', () => {
+  const only = { coarse: { x17y13: { ...coarse.x17y13, month: [], cell: [] } } };
+  const [aoi, tiles, ring] = seriesForLevels([-7.5, 42, -3, 47], { fine, ...only }, manifest);
+  assert.equal(sum(tiles.modis.values), 0);
+  assert.equal(sum(ring.modis.values), 0);
+  assert.equal(sum(aoi.modis.values) > 0, true);
+});
