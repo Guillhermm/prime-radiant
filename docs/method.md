@@ -1,5 +1,7 @@
 # Method note
 
+Where each method is validated and where it works: [docs/validation.md](validation.md).
+
 Version: v1, passed gate V1 with caveats (`docs/gates/V1.md`); started as v0 draft (M0-K5), with the first answers of the Second Foundation
 (2026-11-14). Nothing here has passed the V1 gate. Every statement carries a status:
 **verified** (checked against a primary source), **supported** (consistent with sources,
