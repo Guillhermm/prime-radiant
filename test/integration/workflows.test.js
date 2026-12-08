@@ -7,16 +7,25 @@ const publish = read('publish-data.yml');
 const outlook = read('outlook.yml');
 const stepIndex = (yml, name) => yml.indexOf(`- name: ${name}`);
 
-test('publish-data runs monthly and on demand, fetching 2026 for the world with the MAP_KEY secret', () => {
+test('publish-data runs monthly and on demand, fetching the area API with the MAP_KEY secret', () => {
   assert.match(publish, /schedule:\n\s+- cron: '0 3 2 \* \*'/);
   assert.match(publish, /workflow_dispatch:/);
-  assert.match(publish, /node tools\/fetch-area\.mjs --world --from 2026-01-01/);
+  assert.match(publish, /node tools\/fetch-area\.mjs --world --from "\$FROM" --to "\$LAST" --out raw\/area\b/);
   assert.match(publish, /MAP_KEY: \$\{\{ secrets\.MAP_KEY \}\}/);
-  assert.match(publish, /--products raw\/area-2026\/products\.json/);
+  assert.match(publish, /--products raw\/area\/products\.json/);
+});
+
+test('publish-data hardcodes no year: the zip year is probed and the area window follows it', () => {
+  const code = publish.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+  assert.doesNotMatch(code, /\b20\d\d\b/);
+  assert.match(code, /fetch-country\.mjs --scope global --out raw\/global --to latest/);
+  assert.match(code, /FROM="\$\(\(ZIP_YEAR \+ 1\)\)-01-01"/);
+  assert.match(code, /if \[\[ "\$LAST" < "\$FROM" \]\]/);
+  assert.match(code, /AREA_ARGS=\(--in raw\/area --products raw\/area\/products\.json\)/);
 });
 
 test('publish-data tests before any download and publishes last', () => {
-  const order = ['Test', 'Download the FIRMS country files', 'Download 2026 from the FIRMS area API (world)', 'Build tiles', 'Publish to R2'].map((n) => stepIndex(publish, n));
+  const order = ['Test', 'Download the FIRMS country files', 'Download the rest from the FIRMS area API (world)', 'Build tiles', 'Publish to R2'].map((n) => stepIndex(publish, n));
   assert.ok(order.every((i) => i > 0), 'every step exists');
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'steps in this order');
 });
