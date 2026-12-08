@@ -30,6 +30,7 @@ test('persistence line (gate V10 rule P): the gate wording, only when the area h
   assert.equal(persistentLine({ cells: 0, share: null, warn: false }), null);
   assert.equal(persistentLine({ cells: 3, share: 0.214, warn: true }),
     '3 grid cells here showed heat on at least a quarter of days in 10 of the last 12 months, in every season. That fits an industrial source (gas flare, mine, plant) or a long-smoldering peat fire, not a passing vegetation fire. They hold 21% of this area\'s detections over the last 12 months, so recent highs here, especially outside the fire season, may come from them.');
+  assert.match(persistentLine({ cells: 2, share: null, warn: true }), /^2 grid cells here showed .+ not a passing vegetation fire\.$/, 'no share, no share sentence');
   assert.match(persistentLine({ cells: 1, share: 0.5, warn: true }), /^1 grid cell here showed .+ It holds 50% of .+ may come from it\.$/);
   assert.match(persistentLine({ cells: 2, share: 0.001, warn: true }), /They hold less than 1% of/);
   assert.match(persistentLine({ cells: 2, share: 0.999, warn: true }), /They hold 99% of/, 'never 100 below a whole');

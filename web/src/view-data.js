@@ -119,7 +119,8 @@ export const staticSources = (removedFile, { bbox, mask = null, viirs }) => {
  * of the area's fire-cell-days over the file's 12 months, summed in the file's own per-month series
  * (`doc.series`: viirs, noaa20 or null) from the area's raw sensor series. The area is the region or
  * shape mask when given (its own cells), else the cells whose center is in the bbox. Resolves to
- * {cells, fcd, total, share, warn}, or null without the file.
+ * {cells, fcd, total, share, warn} (`warn` once a flagged cell is in the area; `share` is null
+ * without a total or when it disagrees), or null without the file.
  */
 export const persistentSources = (doc, { bbox, mask = null, sensors }) => {
   if (!doc) return null;
@@ -150,9 +151,9 @@ export const persistentSources = (doc, { bbox, mask = null, sensors }) => {
     share = persistentShare(fcd, total);
   } catch {
     // The flagged cells hold more than the area total only when the two sums disagree on the
-    // area's edge; no share is shown rather than a wrong one.
+    // area's edge: the line is still shown, without the share sentence, rather than a wrong share.
   }
-  return { cells, fcd, total, share, warn: persistentWarns(cells) && share !== null };
+  return { cells, fcd, total, share, warn: persistentWarns(cells) };
 };
 
 /**

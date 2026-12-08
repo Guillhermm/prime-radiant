@@ -28,8 +28,8 @@ const pctText = (share) => {
   return pct === 0 && share > 0 ? 'less than 1' : String(pct);
 };
 
-/** Gate V10 rule P, the wording of docs/gates/V10.md. */
-export const persistentWarning = (cells, share) => `${cells} grid ${cells === 1 ? 'cell' : 'cells'} here showed heat on at least a quarter of days in 10 of the last 12 months, in every season. That fits an industrial source (gas flare, mine, plant) or a long-smoldering peat fire, not a passing vegetation fire. ${cells === 1 ? 'It holds' : 'They hold'} ${pctText(share)}% of this area's detections over the last 12 months, so recent highs here, especially outside the fire season, may come from ${cells === 1 ? 'it' : 'them'}.`;
+/** Gate V10 rule P, the wording of docs/gates/V10.md; the share sentence is left out when the share is null. */
+export const persistentWarning = (cells, share) => `${cells} grid ${cells === 1 ? 'cell' : 'cells'} here showed heat on at least a quarter of days in 10 of the last 12 months, in every season. That fits an industrial source (gas flare, mine, plant) or a long-smoldering peat fire, not a passing vegetation fire.${share === null ? '' : ` ${cells === 1 ? 'It holds' : 'They hold'} ${pctText(share)}% of this area's detections over the last 12 months, so recent highs here, especially outside the fire season, may come from ${cells === 1 ? 'it' : 'them'}.`}`;
 
 /** The area's persistence line (gate V10 rule P): a result's `persistentSources`, null when it does not warn. */
 export const persistentLine = (p) => (p?.warn ? persistentWarning(p.cells, p.share) : null);

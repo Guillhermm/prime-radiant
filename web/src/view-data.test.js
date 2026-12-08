@@ -274,7 +274,8 @@ test('persistent sources: a mask counts its own cells, a bbox across the antimer
   const anti = { ...PERSIST, cells: [[0, 1505, 4], [3599, 1505, 6]] };
   assert.equal(persistentSources(anti, { bbox: [179, 60, -179, 61], sensors }).fcd, 10);
   const off = { viirs: { start: '2022-07', values: Array(12).fill(null) }, noaa20: { start: '2022-07', values: Array(12).fill(null) } };
-  assert.equal(persistentSources(PERSIST, { bbox: BOX, mask, sensors: off }).warn, false, 'no operating sensor: no share, no line');
+  assert.deepEqual([off, ].map((o) => persistentSources(PERSIST, { bbox: BOX, mask, sensors: o })).map((r) => [r.warn, r.share]), [[true, null]], 'no operating sensor: the line stays, without a share');
   const tiny = { viirs: { start: '2022-07', values: Array(12).fill(0) }, noaa20: { start: '2022-07', values: Array(12).fill(1) } };
-  assert.equal(persistentSources(PERSIST, { bbox: BOX, mask, sensors: tiny }).warn, false, 'flagged count above the total: no share rather than a wrong one');
+  const over = persistentSources(PERSIST, { bbox: BOX, mask, sensors: tiny });
+  assert.deepEqual([over.warn, over.share], [true, null], 'flagged count above the total: the line stays, no wrong share');
 });
