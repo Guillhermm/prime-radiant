@@ -54,6 +54,26 @@ const fakeR2 = (seed = {}) => {
   return { store, calls, fetchFn };
 };
 
+test('publish validates hotspot tiles, uploads them with the version and refuses a count that does not match', async () => {
+  const withHotspots = (count) => {
+    const dir = makeBuild();
+    const block = { ...JSON.parse(fixture('golden/manifest.json')).hotspots, count };
+    fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')), hotspots: block }));
+    fs.mkdirSync(path.join(dir, 'hotspots'));
+    fs.writeFileSync(path.join(dir, 'hotspots', 'x17y13.json'), fixture('golden/hotspots/x17y13.json'));
+    return dir;
+  };
+  const out = await publish({ dir: withHotspots(33), env: ENV, dryRun: true, log: () => {} });
+  assert.ok(out.keys.includes('v/20261115/hotspots/x17y13.json'));
+  await assert.rejects(publish({ dir: withHotspots(32), env: ENV, dryRun: true, log: () => {} }), /hotspots hold 33 rows but the manifest says 32/);
+  const missing = withHotspots(33);
+  fs.rmSync(path.join(missing, 'hotspots', 'x17y13.json'));
+  await assert.rejects(publish({ dir: missing, env: ENV, dryRun: true, log: () => {} }), /hotspots\/x17y13.json is listed in the manifest but missing/);
+  const bad = withHotspots(33);
+  fs.writeFileSync(path.join(bad, 'hotspots', 'x17y13.json'), fixture('golden/hotspots/x17y13.json').toString().replace('"modis"', '"goes"'));
+  await assert.rejects(publish({ dir: bad, env: ENV, dryRun: true, log: () => {} }), /hotspots\/x17y13.json fails validation: BAD_SENSOR/);
+});
+
 test('SigV4 matches the AWS documentation examples (IAM ListUsers, S3 GET with Range)', () => {
   const secret = 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY';
   assert.equal(signingKey(secret, '20150830', 'us-east-1', 'iam').toString('hex'), 'c4afb1cc5771d871763a393e44b703571b55cc28424d1a5e86da6ed3c154a4b9');

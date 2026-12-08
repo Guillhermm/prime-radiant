@@ -7,6 +7,8 @@
 // reason in `stats.rejected`. type != 0 is rejected as 'type_excluded' when the file has a
 // type field; files without one (NRT) yield records with hasType = false. With `stats.allTypes`
 // every valid type is yielded with its code in `type` (the static-source pass, pipeline/static-mask.js).
+// With `stats.detail` a record also carries `time` ('HHMM'), `confidence` and `frp` as the raw strings
+// of the file, undefined when it has no such column (the hotspot export, pipeline/hotspots.js).
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import readline from 'node:readline';
@@ -80,6 +82,11 @@ export function normalize(f, stats) {
   const rec = { sensor: sat[0], satellite: sat[1], lat, lon, utcDay: f.date, hasType };
   if (stats.allTypes && hasType) rec.type = Number(f.type);
   if (f.daynight !== undefined) rec.daynight = f.daynight; // 'D' or 'N' when the file has the column
+  if (stats.detail) {
+    rec.time = f.time;
+    rec.confidence = f.confidence;
+    rec.frp = f.frp;
+  }
   return rec;
 }
 
@@ -118,6 +125,7 @@ async function* readCsvStream(input, stats) {
       lat: g('latitude'), lon: g('longitude'), date: g('acq_date'), time: g('acq_time').padStart(4, '0'), // the area API drops leading zeros (58 for 00:58)
       satellite: g('satellite'), type: 'type' in idx ? g('type') : undefined,
       daynight: 'daynight' in idx ? g('daynight') : undefined,
+      confidence: 'confidence' in idx ? g('confidence') : undefined, frp: 'frp' in idx ? g('frp') : undefined,
     }, stats);
     if (rec) yield rec;
   }
@@ -168,6 +176,7 @@ async function* readDbf(path, stats) {
         time: g('acq_time'), satellite: g('satellite'),
         type: 'type' in fields ? g('type') : undefined,
         daynight: 'daynight' in fields ? g('daynight') : undefined,
+        confidence: 'confidence' in fields ? g('confidence') : undefined, frp: 'frp' in fields ? g('frp') : undefined,
       }, stats);
       if (rec) yield rec;
     }

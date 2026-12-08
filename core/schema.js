@@ -10,6 +10,10 @@ const SENSORS = ['modis', 'viirs', 'noaa20'];
 const SERIES_IDS = ['modis', 'viirs', 'harmonized', 'baseline', 'anomaly', 'live'];
 const STATUSES = ['observed', 'harmonized', 'no-data', 'partial'];
 
+/** Column order of hotspots/x{tx}y{ty}.json rows (pipeline/hotspots.js). */
+export const HOTSPOT_FIELDS = ['latitude', 'longitude', 'acq_date', 'acq_time', 'sensor', 'satellite', 'confidence', 'frp', 'daynight', 'type', 'product'];
+const HOTSPOT_SATELLITES = ['Terra', 'Aqua', 'SNPP', 'NOAA20'];
+
 const err = (code, path, message) => ({ code, path, message });
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isCount = (v) => Number.isInteger(v) && v >= 0;
@@ -97,6 +101,13 @@ export function validateManifest(m) {
     const k = m.persistent;
     if (!isObj(k) || k.file !== 'persistent.json' || typeof k.rule !== 'string' || !k.rule || !(monthNum(k.from) <= monthNum(k.to))) {
       e.push(err('BAD_PERSISTENT', 'persistent', 'persistent must be {file: "persistent.json", from, to, rule} with YYYY-MM months'));
+    }
+  }
+  if (m.hotspots !== undefined) {
+    const k = m.hotspots;
+    if (!isObj(k) || Number.isNaN(monthNum(k.month)) || !Array.isArray(k.tiles) || k.tiles.some((t) => !isTileId(t)) || new Set(k.tiles).size !== k.tiles.length ||
+        JSON.stringify(k.fields) !== JSON.stringify(HOTSPOT_FIELDS) || !isCount(k.count)) {
+      e.push(err('BAD_HOTSPOTS', 'hotspots', 'hotspots must be {month: YYYY-MM, tiles: [ids], fields: the hotspot columns, count: integer >= 0}'));
     }
   }
   if (!Array.isArray(m.caveats) || m.caveats.some((c) => typeof c !== 'string')) {
@@ -553,6 +564,44 @@ export function validatePersistent(o) {
     else if (seen.has(c[1] * 3600 + c[0])) e.push(err('DUPLICATE_CELL', `cells[${i}]`, 'each cell appears once'));
     else seen.add(c[1] * 3600 + c[0]);
   });
+  return e;
+}
+
+/**
+ * hotspots/x{tx}y{ty}.json (pipeline/hotspots.js): the individual FIRMS detections of one month inside
+ * one 10 deg tile, as `rows` of the `fields` columns. Raw rows: the static-source mask is not applied.
+ * With `tile` and `manifest` it also checks each row lies in the tile and the month matches the manifest block.
+ * @param {unknown} h @param {{tile?: string, manifest?: object}} [ctx]
+ */
+export function validateHotspots(h, { tile, manifest } = {}) {
+  if (!isObj(h)) return [err('NOT_OBJECT', '', 'hotspots must be an object')];
+  const e = [];
+  if (h.schema !== 1) e.push(err('BAD_SCHEMA', 'schema', 'schema must be 1'));
+  if (Number.isNaN(monthNum(h.month))) e.push(err('BAD_MONTH', 'month', 'month must be YYYY-MM'));
+  else if (manifest?.hotspots && manifest.hotspots.month !== h.month) e.push(err('MONTH_MISMATCH', 'month', 'month must equal manifest.hotspots.month'));
+  if (JSON.stringify(h.fields) !== JSON.stringify(HOTSPOT_FIELDS)) {
+    return [...e, err('BAD_FIELDS', 'fields', `fields must be ${HOTSPOT_FIELDS.join(',')}`)];
+  }
+  if (!Array.isArray(h.rows)) return [...e, err('BAD_ROWS', 'rows', 'rows must be an array')];
+  const box = tile ? (() => { const { tx, ty } = parseTileId(tile); return [tx * 10 - 180, ty * 10 - 90]; })() : null;
+  for (let i = 0; i < h.rows.length && e.length < 20; i++) {
+    const r = h.rows[i];
+    const at = `rows[${i}]`;
+    if (!Array.isArray(r) || r.length !== HOTSPOT_FIELDS.length) { e.push(err('BAD_ROW', at, `a row must have ${HOTSPOT_FIELDS.length} values`)); continue; }
+    const [lat, lon, date, time, sensor, sat, conf, frp, dn, type, product] = r;
+    if (!(typeof lat === 'number' && lat >= -90 && lat <= 90)) e.push(err('BAD_LAT', at, 'latitude must be a number in -90..90'));
+    else if (!(typeof lon === 'number' && lon >= -180 && lon <= 180)) e.push(err('BAD_LON', at, 'longitude must be a number in -180..180'));
+    else if (box && !((lon >= box[0] && lon <= box[0] + 10 || (lon === 180 && box[0] === -180)) && lat >= box[1] && lat <= box[1] + 10)) e.push(err('OUTSIDE_TILE', at, 'the row lies outside its tile'));
+    if (typeof date !== 'string' || !date.startsWith(`${h.month}-`) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) e.push(err('BAD_DATE', at, 'acq_date must be a YYYY-MM-DD day of the month'));
+    if (typeof time !== 'string' || !/^([01]\d|2[0-3])[0-5]\d$/.test(time)) e.push(err('BAD_TIME', at, 'acq_time must be HHMM'));
+    if (!SENSORS.includes(sensor)) e.push(err('BAD_SENSOR', at, 'sensor must be modis, viirs or noaa20'));
+    if (!HOTSPOT_SATELLITES.includes(sat)) e.push(err('BAD_SATELLITE', at, 'satellite must be Terra, Aqua, SNPP or NOAA20'));
+    if (conf !== null && typeof conf !== 'string' && !(typeof conf === 'number' && Number.isFinite(conf))) e.push(err('BAD_CONFIDENCE', at, 'confidence must be a number, a string or null'));
+    if (frp !== null && !(typeof frp === 'number' && frp >= 0)) e.push(err('BAD_FRP', at, 'frp must be a number >= 0 or null'));
+    if (dn !== null && dn !== 'D' && dn !== 'N') e.push(err('BAD_DAYNIGHT', at, 'daynight must be D, N or null'));
+    if (type !== null && !isCount(type)) e.push(err('BAD_TYPE', at, 'type must be an integer >= 0 or null'));
+    if (product !== 'SP' && product !== 'NRT') e.push(err('BAD_PRODUCT', at, 'product must be SP or NRT'));
+  }
   return e;
 }
 

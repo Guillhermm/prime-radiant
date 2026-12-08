@@ -16,7 +16,7 @@ import path from 'node:path';
 import { createHash, createHmac } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { validateManifest, validateTile, validateDomain, validateMasked, validatePersistent, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile, validateVersions } from '../core/schema.js';
+import { validateManifest, validateTile, validateDomain, validateMasked, validatePersistent, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile, validateVersions, validateHotspots } from '../core/schema.js';
 
 export const IMMUTABLE = 'public, max-age=31536000, immutable';
 export const ROOT_CACHE = 'public, max-age=300';
@@ -121,7 +121,7 @@ const walk = (dir, rel = '') => fs.readdirSync(path.join(dir, rel), { withFileTy
 
 /**
  * Reads a build directory and validates it with core's schema: the manifest, both tile levels of
- * every manifest tile, the domain when the manifest names one, and overview.json and places.json when present. Throws on the first file that
+ * every manifest tile, the hotspot tiles when the manifest lists them, the domain when the manifest names one, and overview.json and places.json when present. Throws on the first file that
  * fails, with every error of that file.
  * @returns {{manifest: object, files: string[]}} files relative to `dir`, POSIX separators
  */
@@ -140,6 +140,17 @@ export const loadBuild = (dir) => {
       if (!files.includes(rel)) throw new Error(`publish: ${rel} is listed in the manifest but missing`);
       check(rel, validateTile(read(rel), { manifest, res }));
     }
+  }
+  if (manifest.hotspots) {
+    let rows = 0;
+    for (const id of manifest.hotspots.tiles) {
+      const rel = `hotspots/${id}.json`;
+      if (!files.includes(rel)) throw new Error(`publish: ${rel} is listed in the manifest but missing`);
+      const h = read(rel);
+      check(rel, validateHotspots(h, { tile: id, manifest }));
+      rows += h.rows.length;
+    }
+    if (rows !== manifest.hotspots.count) throw new Error(`publish: hotspots hold ${rows} rows but the manifest says ${manifest.hotspots.count}`);
   }
   if (manifest.domain) {
     if (!files.includes(manifest.domain.file)) throw new Error(`publish: ${manifest.domain.file} is named in the manifest but missing`);
