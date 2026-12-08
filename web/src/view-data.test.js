@@ -160,6 +160,10 @@ test('a region mask: the two halves of the fixture box add up to the box, each c
   assert.ok(parts.every((r) => r.aoiKm2 > 0));
   assert.deepEqual(parts.map((r) => r.region), masks.map((m) => ({ id: m.id })));
   assert.equal(whole.region, null);
+  const { regionsOf } = await import('../../pipeline/overview.js');
+  const ranked = regionsOf(manifest, { sensor: 'viirs', year: 2023 }, masks, () => tiles.fine, domain);
+  assert.ok(ranked.length > 0);
+  for (const r of ranked) assert.equal(r.area_km2, Math.round(parts[masks.findIndex((m) => m.id === r.id)].aoiKm2), `${r.id}: calendar area is the V6 area_km2`);
 });
 
 test('sourcesOf: an S-NPP outage month filled from NOAA-20 names NOAA-20 x K, not MODIS x R', () => {
