@@ -252,6 +252,12 @@ an area instead of all of them (`core/schema.js` `validateGlobalLevel`).
 
 `nrt_months` is the manifest's per-sensor object, or `null` when the manifest has none. `core/schema.js` `validateVersions` checks the shape. Each publish merges the new manifest into the previous file; if the file is missing or invalid it is rebuilt from the `v/*/manifest.json` files in the bucket (invalid manifests skipped). Archive versions are never pruned, so every entry stays fetchable at `data/v/{dataVersion}/`. The app does not read it yet (planned: citation links).
 
+### Persistent cells for the per-area warning (`persistent.json`, gate V10 rule P)
+
+`pipeline/build.js` writes `persistent.json` on every build, mask or not (`pipeline/persistent.js`; the manifest lists it as `persistent: {file, from, to, rule}`, validated by `validatePersistent`, uploaded and checked by `publish.js` with the rest of the build). The window is the last 12 months of the build, `manifest.last_month` and the 11 before it, NRT months included. It holds `{schema, dataVersion, unit: "fire-cell-days", from, to, rule, series, cells: [[x, y, fcd]]}` with the 0.1 deg cell index of `masked.json` (`x = floor((lon + 180) / 0.1)`, `y = floor((lat + 90) / 0.1)`), only for flagged cells. Rule (`core/persistent.js`, thresholds as in `docs/gates/V10.md`): per month, share = fire-cell-days / acquisition days, taken as the minimum over the sensors with at least 20 acquisition days that month (S-NPP key `SNPP`, NOAA-20 key `NOAA20`); a month counts at share 0.25 or more; a cell is flagged with at least 10 counting months that cover Dec-Feb, Mar-May, Jun-Aug and Sep-Nov. A missing tile row is 0 inside a sensor's 20+ day months.
+
+`fcd` and the area total use one series, given per window month in `series`: S-NPP where it has 20 or more acquisition days, else NOAA-20, else `null` (the month adds nothing). So `fcd` is the cell's sum of that series over the window, and the app sums the same series over the area's tiles for the denominator. The app calls `persistentInBbox(doc, bbox)` (`{cells, fcd}`, cell centers inside the bbox; areas above the fine cap use it too, the list is short), then `persistentShare(fcd, total)` and `persistentWarns(cells)` (`core/persistent.js`). Not wired into the web app yet: planned.
+
 ## Overview for the place picker (overview.json)
 
 `pipeline/build.js` ends by writing `overview.json` (`pipeline/overview.js`; also runnable alone as

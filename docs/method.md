@@ -264,6 +264,10 @@ months, NOAA-20 for NOAA-20 x K months (`core/partial.js`).
    (`202611152226`): the 2025 S-NPP fire-cell-days of the 10 degree tile holding Hassi Messaoud fell 55%,
    Rumaila's 40%, the Niger Delta's 1.8%, Angola's 0.1%, the Brazilian arc of deforestation's 1.0%.
 
+### 6a. Static sources that start after the mask window (gate V10, rule P)
+
+The static-source mask is seeded on 2000-2025 and frozen (gate V9 C1), so sources that started in 2024 or later, such as new gas flares, mines or long-smoldering peat fires, pass it, and NRT rows carry no `type`. Nothing is removed for them. Instead the build flags 0.1 deg cells that showed heat on a large share of days all year (`persistent.json`, `core/persistent.js`, `docs/data.md`): monthly share = fire-cell-days / acquisition days, minimum over S-NPP and NOAA-20, a sensor counting only in months with at least 20 acquisition days; a month counts at 0.25 or more; flagged at 10 of the last 12 months, covering all four seasons. Day-level data is not kept, so the share is monthly. The thresholds are this project's choice, tuned on production data (no published day-share threshold on a 0.1 deg grid; persistence as the separator follows Elvidge et al. 2016, doi:10.3390/en9010014), and are assumptions: 6 false-positive cell-years in 231,176 on the null set, all Zambian floodplain peat fires. The warning comes about 10 months after a source starts, misses cloudy regions, and flagged sites were matched to oil and gas fields by location only. The app line (planned, not built) is separate from rule W and shows when the area holds a flagged cell; wording in `docs/gates/V10.md`.
+
 ## 6b. Live comparison (M3-K3, gate V3 accepted with caveats on 2026-11-15)
 
 - **Series**: NOAA-20 x K for the whole live period (S-NPP units; S-NPP NRT ended 2026-11-02, MODIS is

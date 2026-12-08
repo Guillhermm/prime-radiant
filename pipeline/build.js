@@ -27,6 +27,7 @@ import { regionOf, writeOverview } from './overview.js';
 import { createPlaces } from './places.js';
 import { writePlaces } from './gazetteer.js';
 import { writeGlobalLevel } from './levels.js';
+import { buildPersistent, persistentInfo } from './persistent.js';
 import { createMaskedTally, MASKED_WINDOW } from './masked.js';
 import { createMaskBuilder, maskKey, serializeMask, STATIC_MASK } from './static-mask.js';
 
@@ -148,6 +149,7 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
     dataVersion: dataVersion ?? generatedAt.slice(0, 10).replaceAll('-', ''),
     masked: mask ? { file: 'masked.json', sensor: 'viirs', from: MASKED_WINDOW.from, to: MASKED_WINDOW.to } : undefined,
   });
+  manifest.persistent = persistentInfo(manifest);
   const written = writeTileSet(tileIds, countsFor, coverageIndexes(manifest), outDir);
   fs.mkdirSync(outDir, { recursive: true });
   if (clipper) fs.writeFileSync(path.join(outDir, 'domain.json'), `${JSON.stringify(clipper.domain)}\n`);
@@ -156,6 +158,7 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
     fs.writeFileSync(path.join(outDir, 'static-mask.json'), serializeMask(mask));
     fs.writeFileSync(path.join(outDir, 'masked.json'), `${JSON.stringify(maskedTally.result(manifest.dataVersion))}\n`);
   }
+  fs.writeFileSync(path.join(outDir, 'persistent.json'), `${JSON.stringify(buildPersistent(manifest, tileIds.map((id) => [id, countsFor(id)])))}\n`);
   fs.writeFileSync(path.join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   const admin1 = admin1File ? JSON.parse(fs.readFileSync(admin1File, 'utf8')) : null;
   const places = admin1 ? createPlaces(admin1) : null;

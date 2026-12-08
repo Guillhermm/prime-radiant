@@ -93,6 +93,12 @@ export function validateManifest(m) {
       e.push(err('BAD_MASKED', 'masked', 'masked must be {file: "masked.json", sensor: "viirs", from, to} with YYYY-MM months'));
     }
   }
+  if (m.persistent !== undefined) {
+    const k = m.persistent;
+    if (!isObj(k) || k.file !== 'persistent.json' || typeof k.rule !== 'string' || !k.rule || !(monthNum(k.from) <= monthNum(k.to))) {
+      e.push(err('BAD_PERSISTENT', 'persistent', 'persistent must be {file: "persistent.json", from, to, rule} with YYYY-MM months'));
+    }
+  }
   if (!Array.isArray(m.caveats) || m.caveats.some((c) => typeof c !== 'string')) {
     e.push(err('BAD_CAVEATS', 'caveats', 'caveats must be an array of ids'));
   }
@@ -518,6 +524,35 @@ export function validateMasked(o) {
   if (sums.fine !== undefined && sums.coarse !== undefined && sums.fine !== sums.coarse) {
     e.push(err('LEVEL_MISMATCH', 'coarse', 'the coarse level must sum the fine level'));
   }
+  return e;
+}
+
+/**
+ * persistent.json (pipeline/persistent.js, gate V10 rule P): flagged 0.1 deg cells with their
+ * fire-cell-days over the 12-month window, in the per-month `series` ('viirs', 'noaa20' or null).
+ * Cells are [x, y, count] as in masked.json.
+ * @param {unknown} o
+ */
+export function validatePersistent(o) {
+  if (!isObj(o)) return [err('NOT_OBJECT', '', 'persistent must be an object')];
+  const e = [];
+  if (o.schema !== 1) e.push(err('BAD_SCHEMA', 'schema', 'schema must be 1'));
+  if (typeof o.dataVersion !== 'string' || !o.dataVersion) e.push(err('BAD_FIELD', 'dataVersion', 'dataVersion must be a non-empty string'));
+  if (o.unit !== 'fire-cell-days') e.push(err('BAD_FIELD', 'unit', 'unit must be fire-cell-days'));
+  if (typeof o.rule !== 'string' || !o.rule) e.push(err('BAD_FIELD', 'rule', 'rule must be a non-empty string'));
+  const span = monthNum(o.to) - monthNum(o.from);
+  if (!(span === 11)) e.push(err('BAD_FIELD', 'from', 'from and to must be YYYY-MM, 12 months apart inclusive'));
+  if (!Array.isArray(o.series) || o.series.length !== 12 || o.series.some((s) => s !== null && s !== 'viirs' && s !== 'noaa20')) {
+    e.push(err('BAD_FIELD', 'series', 'series must hold 12 entries of viirs, noaa20 or null'));
+  }
+  if (!Array.isArray(o.cells)) return [...e, err('BAD_FIELD', 'cells', 'cells must be an array')];
+  const seen = new Set();
+  o.cells.forEach((c, i) => {
+    const ok = Array.isArray(c) && c.length === 3 && Number.isInteger(c[0]) && c[0] >= 0 && c[0] < 3600 && Number.isInteger(c[1]) && c[1] >= 0 && c[1] < 1800 && isCount(c[2]);
+    if (!ok) e.push(err('BAD_CELL', `cells[${i}]`, 'a cell must be [x, y, count] inside the grid with a non-negative integer count'));
+    else if (seen.has(c[1] * 3600 + c[0])) e.push(err('DUPLICATE_CELL', `cells[${i}]`, 'each cell appears once'));
+    else seen.add(c[1] * 3600 + c[0]);
+  });
   return e;
 }
 

@@ -101,5 +101,11 @@
     "to": "2025-12"
   },
   "citation": "We acknowledge the use of data and/or imagery from NASA's Fire Information for Resource Management System (FIRMS), part of NASA's Land, Atmosphere Near real-time Capability for Earth observations (LANCE) and NASA's Earth Science Data and Information System (ESDIS). Products: MODIS Collection 6.1 active fire (Giglio et al. 2016, doi:10.1016/j.rse.2016.02.054); VIIRS 375 m active fire, S-NPP and NOAA-20 (Schroeder et al. 2014, doi:10.1016/j.rse.2013.12.008). Standard (archive) products: MODIS MCD14ML (doi:10.5067/FIRMS/MODIS/MCD14ML); the FIRMS VIIRS archive (VNP14IMGT, VJ114IMGT) has no DOI of its own, its upstream products are VNP14IMG (doi:10.5067/VIIRS/VNP14IMG.002) and VJ114IMG (doi:10.5067/VIIRS/VJ114IMG.002).",
-  "caveats": []
+  "caveats": [],
+  "persistent": {
+    "file": "persistent.json",
+    "from": "2022-07",
+    "to": "2023-06",
+    "rule": "min-sensor-share>=0.25 in >=10 of 12 months, all 4 seasons"
+  }
 }
