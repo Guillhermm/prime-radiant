@@ -2,7 +2,8 @@ import { COPY, dayName, inBrazilBox, isTransition, seasonCaveat } from '../outlo
 import { centerLabel, formatCount } from '../places.js';
 import { mount as mountTable, tableModel } from './data-table.js';
 import { h } from './h.js';
-import { mountHeatMap, swatch } from './heat-map.js';
+import { binPaths, mountHeatMap, swatch } from './heat-map.js';
+import { parseTileId, TILE_DEG } from '../../../core/grid.js';
 import { icon, svgEl } from './icons.js';
 import { segmented } from './segmented.js';
 
@@ -46,11 +47,18 @@ export const outlookMap = (months) => {
   for (const m of months) for (const q of m.squares.values()) if (!all.has(q.key)) all.set(q.key, { key: q.key, w: q.w, s: q.s, bbox: cellBbox(q.w, q.s), bin: 'none' });
   const squares = [...all.values()].sort((a, b) => b.s - a.s || a.w - b.w);
   if (!squares.length) return null;
-  return {
-    west: Math.min(...squares.map((q) => q.w)), east: Math.max(...squares.map((q) => q.w)) + 1,
-    south: Math.min(...squares.map((q) => q.s)), north: Math.max(...squares.map((q) => q.s)) + 1,
-    squares, ranks: new Map(), byKey: new Map(squares.map((q) => [q.key, q])),
-  };
+  // Loops, not Math.min(...list): a spread of tens of thousands of arguments can overflow the stack.
+  let west = Infinity;
+  let east = -Infinity;
+  let south = Infinity;
+  let north = -Infinity;
+  for (const q of squares) {
+    if (q.w < west) west = q.w;
+    if (q.w + 1 > east) east = q.w + 1;
+    if (q.s < south) south = q.s;
+    if (q.s + 1 > north) north = q.s + 1;
+  }
+  return { west, east, south, north, squares, ranks: new Map(), byKey: new Map(squares.map((q) => [q.key, q])) };
 };
 
 const overlaps = ([w, s, e, n], q) => q.w < e && q.w + 1 > w && q.s < n && q.s + 1 > s;
@@ -215,9 +223,66 @@ const cardEl = (c, { open = c.scoredOpen ?? scoredOpen() } = {}) => {
 
 const tag = (text, cls) => h('span', { class: `tag ${cls}`, text });
 
+const hatchDefs = () => {
+  const hatch = svgEl('pattern', { id: 'ol-hatch', width: 3, height: 3, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
+  hatch.append(svgEl('rect', { width: 3, height: 3, class: 'ol-hatch-bg' }), svgEl('rect', { width: 1.2, height: 3, class: 'ol-hatch-line' }));
+  const defs = svgEl('defs');
+  defs.append(hatch);
+  return defs;
+};
+
+/** The box of a month's tiles in degrees: the preview's frame, known before any square is. */
+export const tilesExtent = (ids) => {
+  let west = Infinity;
+  let east = -Infinity;
+  let south = Infinity;
+  let north = -Infinity;
+  for (const id of ids) {
+    const { tx, ty } = parseTileId(id);
+    west = Math.min(west, tx * TILE_DEG - 180);
+    east = Math.max(east, (tx + 1) * TILE_DEG - 180);
+    south = Math.min(south, ty * TILE_DEG - 90);
+    north = Math.max(north, (ty + 1) * TILE_DEG - 90);
+  }
+  return { west, east, south, north };
+};
+
 /**
- * mount(container, {data | load(), area}). `data` is {months, track} (outlook-data.js) already loaded,
- * drawn at once with no skeleton; otherwise load() resolves to it. area is {bbox, name} of the area
+ * The loading plate, filled with the squares of the month the tab opens on (the current outlook when
+ * there is one) as their tiles arrive, on the chance ramp. Returns {el, add(tile)} for onTile.
+ */
+const previewPlate = () => {
+  const el = h('div', { class: 'plate ol-plate ol-sk-plate' });
+  const got = { live: [], checked: [] };
+  const frame = { live: null, checked: null };
+  let timer = 0;
+  const draw = () => {
+    timer = 0;
+    const which = got.live.length ? 'live' : 'checked';
+    const squares = got[which];
+    if (!squares.length) return;
+    const { west, east, south, north } = frame[which];
+    const svg = svgEl('svg', { class: 'hm ol-preview', viewBox: `0 0 ${(east - west) * 10} ${(north - south) * 10}`, 'aria-hidden': 'true', focusable: 'false' });
+    const paths = binPaths(squares.map((q) => ({ ...q, bin: q.noSkill ? 'ol-ns' : chanceBin(pctOf(q.p)) })), (q) => (q.w - west) * 10, (q) => (north - q.s - 1) * 10);
+    svg.append(hatchDefs(), ...[...paths].map(([bin, d]) => svgEl('path', { d, class: `hm-sq hm-b${bin}` })));
+    el.classList.add('has-preview');
+    el.replaceChildren(svg);
+  };
+  const add = ({ checked, live, tiles, squares }) => {
+    if (!checked && !live) return;
+    const which = live ? 'live' : 'checked';
+    frame[which] ??= tilesExtent(tiles);
+    for (const q of squares) got[which].push(q);
+    // Tiles arrive by the dozen: one redraw per 200 ms at most.
+    timer ||= setTimeout(draw, 200);
+  };
+  return { el, add, stop: () => clearTimeout(timer) };
+};
+
+/**
+ * mount(container, {data | load({onTile}), area}). `data` is {months, track} (outlook-data.js) already
+ * loaded, drawn at once with no skeleton; otherwise load() resolves to it, and the loading plate fills
+ * with the squares onTile hands it. area is {bbox, name} of the area
  * the app has open. Returns {setArea(area), destroy()}.
  */
 export const mount = (container, { data: given = null, load = async () => given, area = null }) => {
@@ -231,11 +296,12 @@ export const mount = (container, { data: given = null, load = async () => given,
   const root = h('section', { class: 'ol-view', 'aria-labelledby': 'ol-title' });
   container.replaceChildren(root);
 
+  let preview = null;
   const loading = () => {
     root.setAttribute('aria-busy', 'true');
+    preview = previewPlate();
     root.replaceChildren(h('p', { class: 'sr-only', role: 'status', text: COPY.loading }),
-      h('div', { class: 'ol-body' }, h('div', { class: 'card ol-card ol-sk' }, h('span', {}), h('span', {}), h('span', {}), h('span', {})),
-        h('div', { class: 'plate ol-plate ol-sk-plate' })));
+      h('div', { class: 'ol-body' }, h('div', { class: 'card ol-card ol-sk' }, h('span', {}), h('span', {}), h('span', {}), h('span', {})), preview.el));
   };
   const failed = () => {
     root.removeAttribute('aria-busy');
@@ -268,15 +334,15 @@ export const mount = (container, { data: given = null, load = async () => given,
     if (was) scoredState = was.open;
     card.replaceChildren(...cardEl(cardModel(month(), model, { area: current, picked, track: data.track }), scoredState === null ? {} : { open: scoredState }));
   };
-  const paintMap = () => {
+  const paintMap = ({ fade = true } = {}) => {
     const m = month();
     const shown = m.checked ? layer : 'hindcast';
-    map.setBins((q) => binOf(m, shown, q.key));
+    map.setBins((q) => binOf(m, shown, q.key), { fade });
     mapTitle.textContent = COPY.mapTitle(m, shown);
     mapSub.textContent = COPY.mapSub(m, shown);
     legendHost.replaceChildren(...legendEl(m, shown).filter(Boolean));
   };
-  const paintMonth = () => {
+  const paintMonth = ({ fade = true } = {}) => {
     const m = month();
     titleText.textContent = COPY.title(m);
     def.textContent = COPY.definition(m, data.months.find((x) => x.checked));
@@ -288,7 +354,7 @@ export const mount = (container, { data: given = null, load = async () => given,
     card.replaceChildren();
     layerHost.replaceChildren(m.checked ? layerSeg.el : h('p', { class: 'ol-nolayer', text: COPY.noOutcome(m) }));
     if (details.open) mountTable(tableHost, { model: outlookTable(m) });
-    paintMap();
+    paintMap({ fade });
     paintCard();
   };
   const placeArea = () => {
@@ -304,14 +370,10 @@ export const mount = (container, { data: given = null, load = async () => given,
     const describe = { label: COPY.mapLabel, readout: (q) => squareLine(month(), month().checked ? layer : 'hindcast', q).replace(/^[^:]+: /, ''), announce: (q) => squareLine(month(), month().checked ? layer : 'hindcast', q) };
     const first = areaSquares(model, current?.bbox)[0] ?? null;
     map = mountHeatMap(model, {}, {
-      focus: first, describe, zoom: false,
+      focus: first, describe, zoom: false, keyAt: ([lon, lat]) => `${Math.floor(lon)},${Math.floor(lat)}`,
       onPick: (q) => { picked = q.key; map.select(q); paintCard(); },
     });
-    const hatch = svgEl('pattern', { id: 'ol-hatch', width: 3, height: 3, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
-    hatch.append(svgEl('rect', { width: 3, height: 3, class: 'ol-hatch-bg' }), svgEl('rect', { width: 1.2, height: 3, class: 'ol-hatch-line' }));
-    const defs = svgEl('defs');
-    defs.append(hatch);
-    map.mapEl.querySelector('svg').prepend(defs);
+    map.mapEl.querySelector('svg').prepend(hatchDefs());
 
     const monthSeg = data.months.length > 1
       ? segmented(COPY.monthControl, data.months.map((m, i) => ({
@@ -338,7 +400,7 @@ export const mount = (container, { data: given = null, load = async () => given,
           h('div', { class: 'ol-map-head' }, mapTitle, mapSub), ...map.nodes, legendHost)),
       details);
     mapTitle.id = 'ol-map-title';
-    paintMonth();
+    paintMonth({ fade: false });
     placeArea();
     map.start();
   };
@@ -356,10 +418,11 @@ export const mount = (container, { data: given = null, load = async () => given,
     if (data?.months?.length) { build(); return; }
     loading();
     try {
-      data = await load();
+      data = await load({ onTile: preview.add });
     } catch {
       data = null;
     }
+    preview.stop();
     if (!data?.months?.length) { failed(); return; }
     build();
   };
@@ -373,6 +436,6 @@ export const mount = (container, { data: given = null, load = async () => given,
       placeArea();
       paintCard();
     },
-    destroy() { map?.stop(); container.replaceChildren(); },
+    destroy() { map?.stop(); preview?.stop(); container.replaceChildren(); },
   };
 };

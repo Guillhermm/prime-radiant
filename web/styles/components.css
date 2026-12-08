@@ -560,8 +560,10 @@
 .ol-sk > span { display: block; block-size: 1.25rem; border-radius: var(--radius-ctl); background: var(--color-surface-2); }
 .ol-sk > span:first-child { inline-size: 60%; }
 .ol-sk-plate { min-block-size: 24rem; }
+/* The squares in so far stand still while the rest load; the card keeps its shimmer. */
+.ol-sk-plate.has-preview { display: grid; align-content: center; animation: none; }
+.ol-preview { max-inline-size: 46rem; margin-inline: auto; }
 @media (prefers-reduced-motion: no-preference) {
-  .ol-plate .hm-sq { transition: fill 160ms ease-out; }
   .ol-sk > span, .ol-sk-plate { animation: shimmer 1.2s ease-in-out 300ms infinite; }
 }
 @media (max-width: 64rem) {

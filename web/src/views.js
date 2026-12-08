@@ -20,8 +20,8 @@ export const DEFAULT_VIEW = 'calendar';
 export const PREVIEW_VIEWS = ['live'];
 
 /**
- * Every view is on, except Hindcast when its data/outlook files did not load (production does not
- * host them). `preview` (synthetic data or ?preview=1) still matters to Live: on synthetic data it
+ * Every view is on, except Hindcast when data/outlook/report.json is not served (where the outlook
+ * is not hosted). `preview` (synthetic data or ?preview=1) still matters to Live: on synthetic data it
  * draws placeholder numbers (preview-stubs.js), tagged Preview, since there is no live record to
  * compare with.
  */

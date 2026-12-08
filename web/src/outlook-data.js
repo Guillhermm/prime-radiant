@@ -93,9 +93,10 @@ export const testYears = (report) => (isYm(report?.test?.from) && isYm(report?.t
  * for), then the checked hindcast; months is empty when nothing loaded. liveFailed is true when the
  * unchecked slot did not load. A no-skill square whose tile failed the skill gate has `tileHidden`, a
  * square whose tile passed `tilePassed`;
- * each month carries `testYears`.
+ * each month carries `testYears`. `onTile({checked, live, tiles, squares})` hears each tile as it
+ * arrives (tiles: the month's tile ids), for a preview while the rest load.
  */
-export const loadOutlook = async ({ fetchFn = (...a) => fetch(...a), urls = OUTLOOK_URLS } = {}) => {
+export const loadOutlook = async ({ fetchFn = (...a) => fetch(...a), urls = OUTLOOK_URLS, onTile = null } = {}) => {
   const json = async (url) => {
     const res = await fetchFn(url);
     if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
@@ -104,11 +105,16 @@ export const loadOutlook = async ({ fetchFn = (...a) => fetch(...a), urls = OUTL
   const tileUrl = (manifestUrl, id) => `${manifestUrl.slice(0, manifestUrl.lastIndexOf('/') + 1)}tiles/${id}.json`;
   const month = async (url, checked) => {
     const m = parseManifest(await json(url), checked);
-    const tiles = await Promise.all(m.tiles.map(async (id) => parseTile(id, await json(tileUrl(url, id)), { checked })));
+    const live = !checked && m.mode === 'forecast';
+    const tiles = await Promise.all(m.tiles.map(async (id) => {
+      const squares = parseTile(id, await json(tileUrl(url, id)), { checked });
+      onTile?.({ checked, live, tiles: m.tiles, squares });
+      return squares;
+    }));
     const squares = new Map(tiles.flat().map((q) => [q.key, q]));
     return {
       // `live`: the model's current outlook (mode "forecast"); the mode's own word never reaches the screen.
-      target: m.target_month, checked, live: !checked && m.mode === 'forecast', basedOn: m.based_on_data_to, trainedTo: m.trained_to ?? null,
+      target: m.target_month, checked, live, basedOn: m.based_on_data_to, trainedTo: m.trained_to ?? null,
       medianYears: parseMedianYears(m.median_years), nrtMonths: checked ? null : parseNrtMonths(m.nrt_months),
       builtOn: typeof m.issued_at === 'string' && isDay(m.issued_at.slice(0, 10)) ? m.issued_at.slice(0, 10) : null,
       archiveEnd: m.last_observed_month ?? null, squares, manifest: m,
@@ -137,4 +143,36 @@ export const loadOutlook = async ({ fetchFn = (...a) => fetch(...a), urls = OUTL
   for (const m of months) m.archiveEnd ??= archiveEnd;
   const usable = months.filter((m) => m.trainedTo);
   return { months: usable, track: trackRecord(unchecked.status === 'fulfilled' ? unchecked.value.manifest : null, rep), liveFailed: unchecked.status !== 'fulfilled' };
+};
+
+/**
+ * The Outlook view's load({onTile}): one loadOutlook run shared until it settles, so a prefetch and
+ * the tab share it; a caller that joins late first hears the tiles already in. A run that failed,
+ * found nothing, or lost the current outlook is dropped, so the view's Try again fetches anew.
+ */
+export const outlookLoader = (loadFn = loadOutlook) => {
+  let run = null;
+  let pending = false;
+  let heard = [];
+  const listeners = new Set();
+  const settle = () => { pending = false; heard = []; listeners.clear(); };
+  return ({ onTile = null } = {}) => {
+    if (!run) {
+      pending = true;
+      run = loadFn({ onTile: (t) => { heard.push(t); listeners.forEach((fn) => fn(t)); } }).then((d) => {
+        settle();
+        if (!d.months.length || d.liveFailed) run = null;
+        return d;
+      }, (e) => {
+        settle();
+        run = null;
+        throw e;
+      });
+    }
+    if (onTile && pending) {
+      heard.forEach(onTile);
+      listeners.add(onTile);
+    }
+    return run;
+  };
 };

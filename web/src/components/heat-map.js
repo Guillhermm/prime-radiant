@@ -13,6 +13,25 @@ const U = 10;
 
 export const swatch = (bin) => h('i', { class: `hm-sw hm-b${bin}`, 'aria-hidden': 'true' });
 
+// One square as a relative path, the same shape as a rect square (inset half a unit, corner 1.8).
+const R = 1.8;
+const SIDE = U - 1 - 2 * R;
+const SQUARE = `h${SIDE}a${R} ${R} 0 0 1 ${R} ${R}v${SIDE}a${R} ${R} 0 0 1-${R} ${R}h-${SIDE}a${R} ${R} 0 0 1-${R}-${R}v-${SIDE}a${R} ${R} 0 0 1 ${R}-${R}z`;
+
+/**
+ * Path data per bin for squares {bin} whose top-left corner in SVG units is x(q), y(q): a map of
+ * tens of thousands of squares becomes a handful of elements to build, style and paint.
+ */
+export const binPaths = (squares, x, y) => {
+  const parts = new Map();
+  for (const q of squares) {
+    const at = `M${x(q) + 0.5 + R} ${y(q) + 0.5}${SQUARE}`;
+    const list = parts.get(q.bin);
+    if (list) list.push(at); else parts.set(q.bin, [at]);
+  }
+  return new Map([...parts].map(([bin, list]) => [bin, list.join('')]));
+};
+
 // CSS px per SVG unit the rings and pins were drawn at (Brazil filling a 22rem map); a zoomable map
 // scales them by its own units per px so they keep that size on screen at every zoom.
 const DRAWN_PX_PER_UNIT = 1.1;
@@ -32,17 +51,37 @@ const pointerOf = (ev) => (ev?.pointerType === 'touch' || ev?.pointerType === 'p
  * `setView(win)` shows a window in degrees (null: the whole map, or `world` when given) and
  * `setScale(k, pxPerUnit)` resizes the rings and pins by k and turns crowded pins into dots.
  */
-const mapSvg = (model, world = null, maxPins = Infinity) => {
+const mapSvg = (model, world = null, maxPins = Infinity, byBin = false) => {
   const W = (model.east - model.west) * U;
   const H = (model.north - model.south) * U;
   const box = world ? { width: 1000 * ZOOM_ASPECT, height: 1000 } : { width: W, height: H };
   const x = (q) => (q.w - model.west) * U;
   const y = (q) => (model.north - q.s - 1) * U;
   const svg = svgEl('svg', { class: 'hm', viewBox: `0 0 ${W} ${H}`, width: box.width, height: box.height, 'aria-hidden': 'true', focusable: 'false' });
-  const squares = svgEl('g', { class: 'hm-squares' });
-  const rects = model.squares.map((q) => svgEl('rect', { x: x(q) + 0.5, y: y(q) + 0.5, width: U - 1, height: U - 1, rx: 1.8, class: `hm-sq hm-b${q.bin}`, 'data-key': q.key }));
-  squares.append(...rects);
-  const recolor = () => model.squares.forEach((q, i) => rects[i].setAttribute('class', `hm-sq hm-b${q.bin}`));
+  let squares = svgEl('g', { class: 'hm-squares' });
+  let recolor;
+  if (byBin) {
+    const draw = () => {
+      const g = svgEl('g', { class: 'hm-squares' });
+      g.append(...[...binPaths(model.squares, x, y)].map(([bin, d]) => svgEl('path', { d, class: `hm-sq hm-b${bin}` })));
+      return g;
+    };
+    squares = draw();
+    // A fade lays the new colors over the old ones, which go once it ends: one opacity animation
+    // instead of a fill transition on every square.
+    recolor = ({ fade = false } = {}) => {
+      const old = squares;
+      squares = draw();
+      old.after(squares);
+      if (fade && squares.animate && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        squares.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' }).finished.then(() => old.remove(), () => old.remove());
+      } else old.remove();
+    };
+  } else {
+    const rects = model.squares.map((q) => svgEl('rect', { x: x(q) + 0.5, y: y(q) + 0.5, width: U - 1, height: U - 1, rx: 1.8, class: `hm-sq hm-b${q.bin}`, 'data-key': q.key }));
+    squares.append(...rects);
+    recolor = () => model.squares.forEach((q, i) => rects[i].setAttribute('class', `hm-sq hm-b${q.bin}`));
+  }
   const ring = (cls, pad, stroke, dash = null) => ({ el: svgEl('rect', { class: cls, hidden: '' }), pad, stroke, dash });
   const rings = {
     sel: [ring('hm-ring hm-sel-in', 1.6, 2.6), ring('hm-ring hm-sel-out', 4.6, 2.2)],
@@ -162,11 +201,13 @@ const mapSvg = (model, world = null, maxPins = Infinity) => {
  * start(), stop()}: nodes go in the plate in order; select() rings a square as the pick; reveal()
  * moves the focus ring there and zooms to it; start() and stop() bind and release the resize observer.
  * Another kind of map passes `describe` ({label, readout(q), announce(q)}) for its own words, `zoom: false`
- * to keep a wide region in one view, and repaints with setBins(binOf) after changing what it shows.
+ * to keep a wide region in one view, and repaints with setBins(binOf, {fade}) after changing what it shows.
+ * `keyAt([lon, lat])` names the square at a point: the squares are then drawn as one path per bin and
+ * found by position, for maps too large for an element per square.
  */
-export const mountHeatMap = (model, overview, { focus = null, onPick = () => {}, maxPins = Infinity, describe = null, zoom = null } = {}) => {
+export const mountHeatMap = (model, overview, { focus = null, onPick = () => {}, maxPins = Infinity, describe = null, zoom = null, keyAt = null } = {}) => {
   const zoomable = zoom ?? isZoomable(model);
-  const { svg, place, recolor, setArea, setRegion, setPins, setScale, setView, degAt, unitsWide } = mapSvg(model, zoomable ? worldWindow(model) : null, maxPins);
+  const { svg, place, recolor, setArea, setRegion, setPins, setScale, setView, degAt, unitsWide } = mapSvg(model, zoomable ? worldWindow(model) : null, maxPins, Boolean(keyAt));
   let announceTimer = 0;
   let resizeObs = null;
   let picked = null;
@@ -242,7 +283,7 @@ export const mountHeatMap = (model, overview, { focus = null, onPick = () => {},
   });
   mapEl.addEventListener('focus', () => { if (focusSq) moveFocus(focusSq); });
   mapEl.addEventListener('blur', () => showReadout(picked));
-  const squareAt = (ev) => model.byKey.get(ev.target.closest?.('[data-key]')?.dataset.key) ?? null;
+  const squareAt = (ev) => model.byKey.get(keyAt ? keyAt(degAt(ev.clientX, ev.clientY)) : ev.target.closest?.('[data-key]')?.dataset.key) ?? null;
   svg.addEventListener('pointermove', (ev) => {
     const q = squareAt(ev);
     place('hover', q);
@@ -268,9 +309,9 @@ export const mountHeatMap = (model, overview, { focus = null, onPick = () => {},
     nodes: [mapEl, readoutRow, live],
     mapEl,
     select: (q) => { picked = q; place('sel', q); showReadout(q); },
-    setBins: (binOf) => {
+    setBins: (binOf, { fade = false } = {}) => {
       model.squares.forEach((q) => { q.bin = binOf(q); });
-      recolor();
+      recolor({ fade });
       showReadout(document.activeElement === mapEl ? focusSq : picked);
     },
     reveal: (q) => { if (!model.byKey.has(q.key)) return; focusSq = q; place('focus', q); zoomToSquare(q); },
