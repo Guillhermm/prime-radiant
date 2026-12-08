@@ -36,6 +36,44 @@ const baseOf = (manifest, root) => {
 /** URL of a tile at `res` (0.1 or 1) under the manifest's base_url. */
 export const tileUrl = (manifest, id, res = 0.1, root = '') => `${baseOf(manifest, root)}tiles/${res}/${id}.json`;
 
+/** URL of the 0.1 deg chunk of 1 deg cell `k` (0..99) of a 10 deg tile, tiles/0.1/x{tx}y{ty}/{k}.json. */
+export const chunkUrl = (manifest, id, k, root = '') => {
+  parseTileId(id);
+  if (!Number.isInteger(k) || k < 0 || k > 99) throw new DataSourceError('invalid', `chunk index ${k} is not 0..99`);
+  return `${baseOf(manifest, root)}tiles/0.1/${id}/${k}.json`;
+};
+
+/**
+ * Which 1 deg cells (index k inside the 10 deg tile) of a tile a bbox touches: a (id, k) predicate.
+ * A cell is kept when its square meets the box, so it is a superset of the cells core reads.
+ */
+export const bboxChunkFilter = (bbox) => {
+  const [w, s, e, n] = bbox;
+  return (id, k) => {
+    const { tx, ty } = parseTileId(id);
+    const lon = -180 + tx * 10 + (k % 10);
+    const lat = -90 + ty * 10 + Math.floor(k / 10);
+    const inLon = w <= e ? lon + 1 >= w && lon <= e : lon + 1 >= w || lon <= e;
+    return inLon && lat + 1 >= s && lat <= n;
+  };
+};
+
+/** The same predicate for a mask (region file or drawn shape): the 1 deg cells that hold a mask cell. */
+export const maskChunkFilter = (mask) => {
+  const lookup = createDomain(mask);
+  return (id, k) => {
+    const { tx, ty } = parseTileId(id);
+    const x = tx * 100 + (k % 10) * 10;
+    const y = ty * 100 + Math.floor(k / 10) * 10;
+    return lookup.count(x, x + 9, y, y + 9, 0.1) > 0;
+  };
+};
+
+const COLUMNS = ['cell', 'month', 'modis', 'viirs', 'noaa20'];
+
+/** Joins the chunks of one 10 deg tile into a partial tile in the tile format; core reads it as it reads a whole one. */
+export const joinChunks = (chunks) => Object.fromEntries(COLUMNS.map((c) => [c, chunks.flatMap((t) => t[c])]));
+
 /** URL of the manifest's domain file, next to the tiles. Null without a domain. */
 export const domainUrl = (manifest, root = '') => {
   const file = manifest.domain?.file;
@@ -253,10 +291,11 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     }));
   };
 
-  const fetchTile = async (m, res, id, signal) => {
-    const key = `${res}/${id}`;
+  // With `k` the tile is one 1 deg chunk of the fine level, cached on its own.
+  const fetchTile = async (m, res, id, signal, k) => {
+    const key = k === undefined ? `${res}/${id}` : `${res}/${id}/${k}`;
     if (tileCache.has(key)) return tileCache.get(key);
-    const url = tileUrl(m, id, res, root);
+    const url = k === undefined ? tileUrl(m, id, res, root) : chunkUrl(m, id, k, root);
     const tile = await getJson(url, signal);
     const errors = validateTile(tile, { manifest: m, res });
     if (errors.length) throw new DataSourceError('invalid', `tile ${key}: ${errors[0].message}`, { url, errors });
@@ -264,20 +303,35 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     return tile;
   };
 
-  // Fetches [level, res, id] jobs into tiles[level], at most `concurrency` at a time.
+  // Fetches [level, res, id, k?] jobs into tiles[level], at most `concurrency` at a time; a chunk lands under "id/k".
   const fetchJobs = async (m, jobs, tiles, signal) => {
     let next = 0;
     const worker = async () => {
       while (next < jobs.length) {
-        const [level, res, id] = jobs[next++];
-        tiles[level][id] = await fetchTile(m, res, id, signal);
+        const [level, res, id, k] = jobs[next++];
+        tiles[level][k === undefined ? id : `${id}/${k}`] = await fetchTile(m, res, id, signal, k);
       }
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
     return tiles;
   };
 
-  const jobsFor = (need) => [...need.fine.map((id) => ['fine', 0.1, id]), ...need.coarse.map((id) => ['coarse', 1, id])];
+  // The fetch plan of a query: the coarse tiles, then the fine level for `fineIds`. Without `chunks` in the
+  // manifest the fine level is whole 10 deg tiles. With it, the 1 deg tiles say which chunks exist (a chunk exists
+  // exactly when its 1 deg tile has a row for it), `pick(id, k)` keeps those the area touches, and a missing chunk is
+  // an error from fetchTile, never zeros. Only the fine level is chunked: the `tiles` and `ring` levels read tiles.coarse.
+  const fetchPlan = async (m, need, fineIds, pick, signal) => {
+    const tiles = { fine: {}, coarse: {} };
+    if (!m.chunks) return fetchJobs(m, [...fineIds.map((id) => ['fine', 0.1, id]), ...need.coarse.map((id) => ['coarse', 1, id])], tiles, signal);
+    const have = new Set(need.coarse);
+    const ones = { one: {} };
+    await fetchJobs(m, [...need.coarse.map((id) => ['coarse', 1, id]), ...fineIds.filter((id) => !have.has(id)).map((id) => ['one', 1, id])], { ...tiles, ...ones }, signal);
+    const wanted = (id) => [...new Set((tiles.coarse[id] ?? ones.one[id]).cell)].filter((k) => pick(id, k)).sort((a, b) => a - b);
+    const parts = { chunk: {} };
+    await fetchJobs(m, fineIds.flatMap((id) => wanted(id).map((k) => ['chunk', 0.1, id, k])), parts, signal);
+    for (const id of fineIds) tiles.fine[id] = joinChunks(wanted(id).map((k) => parts.chunk[`${id}/${k}`]));
+    return tiles;
+  };
 
   const regionCache = new Map();
   const regionFile = async (m, id, signal) => {
@@ -305,8 +359,8 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
       if (signal.aborted) throw new DataSourceError('aborted', 'superseded by a newer query');
       const need = tilesNeeded(region.bbox, m, d, { ringOnly: global !== null });
       const own = new Set(need.fine);
-      const extra = regionTiles(region, m).filter((tid) => !own.has(tid)).map((tid) => ['fine', 0.1, tid]);
-      const tiles = await fetchJobs(m, [...jobsFor(need), ...extra], { fine: {}, coarse: {} }, signal);
+      const extra = regionTiles(region, m).filter((tid) => !own.has(tid));
+      const tiles = await fetchPlan(m, need, [...need.fine, ...extra], m.chunks ? maskChunkFilter(region) : null, signal);
       return { manifest: m, domain: d, global, tiles, ids: need, region, mask: region, res: 0.1, bbox: region.bbox, staticRemoved: await removed, persistent: await flagged };
     } catch (err) {
       ctrl.abort();
@@ -340,7 +394,7 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
       const [d, global] = await Promise.all([domain(m), globalLevel(m)]);
       if (signal.aborted) throw new DataSourceError('aborted', 'superseded by a newer query');
       const need = tilesNeeded(bbox, m, d, { ringOnly: global !== null });
-      const tiles = await fetchJobs(m, jobsFor(need), { fine: {}, coarse: {} }, signal);
+      const tiles = await fetchPlan(m, need, need.fine, m.chunks ? bboxChunkFilter(bbox) : null, signal);
       return { manifest: m, domain: d, global, tiles, ids: need, staticRemoved: await removed, persistent: await flagged };
     } catch (err) {
       ctrl.abort(); // stops the sibling workers
