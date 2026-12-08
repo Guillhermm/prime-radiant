@@ -569,10 +569,12 @@
 @media (max-width: 64rem) {
   .ol-body { grid-template-columns: minmax(0, 1fr); grid-template-areas: "card" "plate"; }
   /* Loading or loaded, the card above the map keeps one height floor (about a typical card), so the
-     map does not jump when the card fills. */
+     map does not jump when the card fills. On phone only the loading card has it: the map is below
+     the fold there, and a short loaded card should not leave an empty box. */
   .ol-card { min-block-size: 25rem; }
 }
 @media (max-width: 40rem) {
+  .ol-card:not(.ol-sk) { min-block-size: 0; }
   .ol-month .seg, .ol-layer .seg { display: flex; }
   .ol-month .seg-opt, .ol-layer .seg-opt { flex: 1; justify-content: center; padding-block: 0.25rem; text-align: center; line-height: 1.25; }
   .ol-plate { padding: 0.875rem 0.75rem; }

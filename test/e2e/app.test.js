@@ -1967,7 +1967,7 @@ test('Outlook tiles never hold up the page: the calendar comes first, the tab op
   const TOPS = `(() => { const top = (s) => Math.round(document.querySelector(s).getBoundingClientRect().top + scrollY); const box = document.querySelector('.ol-plate .hm-map').getBoundingClientRect();
     return { title: top('.ol-title'), month: top('.ol-month'), caveat: top('.ol-caveat'), card: top('.ol-card'), plate: top('.ol-plate'), map: top('.ol-plate .hm-map'), mapW: Math.round(box.width), mapH: Math.round(box.height), legend: top('.ol-legend-host'), table: top('.ol-table-box') }; })()`;
   try {
-    for (const width of [1280, 390]) {
+    for (const width of [1280, 820, 390]) {
       let release;
       const gate = new Promise((r) => { release = r; });
       // The current outlook's first tile (100 squares) comes in, its other 24 wait. The checked month
@@ -1997,7 +1997,10 @@ test('Outlook tiles never hold up the page: the calendar comes first, the tab op
         await page.until(`${HINDCAST_READY} && !document.querySelector('.ol-view').hasAttribute('aria-busy')`, 'the outlook once every tile is in');
         await settle(page);
         const afterTops = await page.evaluate(TOPS);
-        for (const k of Object.keys(before)) assert.ok(Math.abs(afterTops[k] - before[k]) <= 4, `${k} moved at ${width}: ${before[k]} -> ${afterTops[k]}`);
+        // On phone the loaded card may be shorter than the loading one (no floor), so only what sits
+        // above it and the map's size must hold; the map is below the fold there on first load.
+        const keys = width <= 640 ? ['title', 'month', 'caveat', 'card', 'mapW', 'mapH'] : Object.keys(before);
+        for (const k of keys) assert.ok(Math.abs(afterTops[k] - before[k]) <= 4, `${k} moved at ${width}: ${before[k]} -> ${afterTops[k]}`);
         assert.equal(await page.evaluate(`!document.querySelector('.ol-map-wait, .ol-card.ol-sk, .ol-wait')`), true, 'placeholder gone');
         assert.deepEqual(page.problems, []);
       } finally {
@@ -2370,7 +2373,7 @@ test('area warnings (gate V9 rule W, gate V10 rule P): one quiet box under the c
       synthFiles.delete('/data/persistent.json');
       if (files.masked) synthFiles.set('/data/masked.json', files.masked);
       if (files.persistent) synthFiles.set('/data/persistent.json', files.persistent);
-      for (const width of [1280, 390]) {
+      for (const width of [1280, 820, 390]) {
         // Tall enough to hold the caveat area without scrolling: scrolled captures come back blank.
         page = await browser.newPage({ width, height: 1400, downloadDir });
         try {
@@ -2432,7 +2435,7 @@ test('hotspot export: the month\'s raw FIRMS rows of the area as CSV, a link to 
   synthFiles.set('/data/manifest.json', { ...m, hotspots: { month: '2019-12', tiles: ['x12y7'], fields, count: rows.length } });
   synthFiles.set('/data/hotspots/x12y7.json', { schema: 1, month: '2019-12', fields, rows });
   try {
-    for (const width of [1280, 390]) {
+    for (const width of [1280, 820, 390]) {
       for (const scheme of ['light', 'dark']) {
         page = await open(width, hash, synthBase);
         try {
