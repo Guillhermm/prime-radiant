@@ -77,7 +77,7 @@ test('bboxText names hemispheres and drops trailing zeros', () => {
 });
 
 test('example ribbon: density class of each month median, no median is no data', () => {
-  const r = ribbonModel([{ month: 1, median: null }, { month: 2, median: 100 }], 1000);
+  const r = ribbonModel([{ month: 1, median: null }, { month: 2, median: 100 }], 128000);
   assert.deepEqual(r.map((x) => x.bin), ['nodata', 4]);
 });
 

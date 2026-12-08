@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { cellCenter } from '../core/grid.js';
+import { cellAreaKm2, cellCenter } from '../core/grid.js';
 import { monthIndex } from '../core/months.js';
 import { validateOverview, validateRegionMask } from '../core/schema.js';
 import { seriesForAoi } from '../core/aggregate.js';
@@ -22,8 +22,6 @@ import { tilesForBbox } from '../core/tiles.js';
 import { regionMasks } from '../core/regions.js';
 import { createPlaces } from './places.js';
 
-/** Side of a 0.1 deg cell on the meridian, km (0.1 x 111.32). */
-export const CELL_KM = 0.1 * 111.32;
 export const HOTSPOTS = 10;
 export const COUNTRY_HOTSPOTS = 3;
 export const MIN_APART_DEG = 3;
@@ -149,7 +147,7 @@ export const regionsOf = (manifest, source, masks, tilesFor, domain = null) => {
     for (const [j, runs] of Object.entries(mask.rows)) {
       const n = runs.reduce((a, [x0, x1]) => a + (lookup ? lookup.count(x0, x1, Number(j), Number(j)) : x1 - x0 + 1), 0);
       cells += n;
-      area += n * CELL_KM ** 2 * Math.cos(((Number(j) + 0.5) / 10 - 90) * Math.PI / 180);
+      area += n * cellAreaKm2(Number(j));
     }
     out.push({ id: mask.id, name: mask.name, country: mask.country, value, cells, area_km2: Math.round(area), res: mask.res, bbox: mask.bbox });
   }

@@ -97,7 +97,7 @@ export const EXPORT_ITEMS = [
 ];
 
 /**
- * The calendar of the current area and period as a PNG file. `what` is {cells, aoiCells, series,
+ * The calendar of the current area and period as a PNG file. `what` is {cells, aoiKm2, series,
  * title, bbox, manifest, synthetic, generated, url}; `rasterize` turns the model into a Blob (tests).
  */
 // Months from the near-real-time products also cite those products (gate V8, C1).
@@ -108,7 +108,7 @@ const citationFor = (manifestCitation, cells) => {
 
 export const imageExport = async (what, { rasterize = (m) => toPng(renderSvg(m)) } = {}) => {
   const model = imageModel({
-    cells: what.cells, aoiCells: what.aoiCells, title: what.title, bbox: what.bbox, synthetic: what.synthetic, url: what.url,
+    cells: what.cells, aoiKm2: what.aoiKm2, title: what.title, bbox: what.bbox, synthetic: what.synthetic, url: what.url,
     dataVersion: what.manifest.dataVersion, citation: citationFor(what.manifest.citation, what.cells), generated: what.generated ?? new Date().toISOString().slice(0, 10),
   });
   return { filename: exportFilename(what.series, { ext: 'png', area: what.title }), mime: 'image/png', blob: await rasterize(model) };

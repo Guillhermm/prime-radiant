@@ -566,7 +566,7 @@ test('example, apply, docked panel follows arrow keys, Method drawer and CSV exp
     const pngs = (await readdir(downloadDir)).filter((f) => f.endsWith('.png'));
     assert.deepEqual(pngs, ['prime-radiant-fixture-area-tile-x17y13-2023-03-2023-06.png']);
     const model = imageModel({
-      cells: result.cells, aoiCells: result.aoiCells, title: 'Fixture area (tile x17y13)', bbox: result.bbox,
+      cells: result.cells, aoiKm2: result.aoiKm2, title: 'Fixture area (tile x17y13)', bbox: result.bbox,
       dataVersion: m.dataVersion, citation: m.citation, synthetic: false, generated: '2026-11-15', url: await page.evaluate('location.href'),
     });
     assert.deepEqual(pngHeader(await readFile(join(downloadDir, pngs[0]))), pngSize(model));

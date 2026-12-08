@@ -17,6 +17,10 @@ test('formatCount groups thousands, formatDensity trims', () => {
   assert.equal(formatDensity(3.54), '3.5');
   assert.equal(formatDensity(4), '4');
   assert.equal(formatDensity(37.6), '38');
+  assert.equal(formatDensity(0), '0');
+  assert.deepEqual([1 / 32, 1 / 8, 1 / 2, 2, 8].map(formatDensity), ['0.03', '0.13', '0.5', '2', '8']);
+  assert.equal(formatDensity(0.0042), '0.004');
+  assert.equal(formatDensity(0.996), '1', 'two decimals round up to 1');
 });
 
 test('monthLabel', () => assert.equal(monthLabel(2020, 9), 'September 2020'));

@@ -75,7 +75,7 @@ export const verdictModel = ({ cells, allCells = cells, kpis, typical = [] }) =>
 const tag = () => h('span', { class: 'tag', text: 'Preview' });
 
 /**
- * mount(container, {cells, allCells, kpis, typical, aoiCells, onHover(cell|null), onSelect(cell)}).
+ * mount(container, {cells, allCells, kpis, typical, aoiKm2, onHover(cell|null), onSelect(cell)}).
  * Returns {update(next), select(sel|null), destroy()}.
  */
 export const mount = (container, deps) => {
@@ -86,7 +86,7 @@ export const mount = (container, deps) => {
   container.replaceChildren(h('section', { class: 'verdict', 'aria-label': 'Key figures' }, heroCard, radiantCard, factsCard));
 
   const radiantDeps = () => ({
-    cells: d.cells, aoiCells: d.aoiCells,
+    cells: d.cells, aoiKm2: d.aoiKm2,
     onHover: (c) => d.onHover?.(c), onSelect: (c) => d.onSelect?.(c),
     tooltip: (c) => `${monthLabel(c.year, c.month).replace(/^(\w{3})\w*/, '$1')} · ${formatCount(c.value)}`,
   });

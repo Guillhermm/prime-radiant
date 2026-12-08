@@ -14,7 +14,7 @@ const cells = [
   cell(2003, 2, 40, { status: 'partial' }),
 ];
 const input = {
-  cells, aoiCells: 100, title: 'Pantanal', bbox: [-58.2, -20.1, -55, -15.3], dataVersion: 'v2026-11',
+  cells, aoiKm2: 12800, title: 'Pantanal', bbox: [-58.2, -20.1, -55, -15.3], dataVersion: 'v2026-11',
   citation: 'NASA FIRMS MODIS and VIIRS active fire archive.', synthetic: false, generated: '2026-11-15',
 };
 const texts = (m) => m.items.filter((i) => i.el === 'text').map((i) => i.text);
@@ -47,7 +47,7 @@ test('title, period, area, unit, data version and citation are on the image', ()
   assert.match(t, /^Pantanal$/m);
   assert.match(t, /Fire-cell-days per month, June 2002 to February 2003/);
   assert.match(t, /Area: 20\.1°S–15\.3°S · 58\.2°W–55°W/, 'the chip\'s bbox format');
-  assert.match(t, /fire-cell-days per 1,000 grid cells/);
+  assert.match(t, /fire-cell-days per 1,000 km²/);
   assert.match(t, /Data: v2026-11 · Exported 2026-11-15 · Unit: fire-cell-days/);
   assert.match(t, /NASA FIRMS MODIS and VIIRS active fire archive\./);
   assert.ok(!t.includes(synthNote), 'real data carries no synthetic notice');
@@ -135,6 +135,6 @@ test('provisional months: grid bracket, Radiant arc, key, the footer line and th
   assert.ok(texts(m).some((t) => t.startsWith('Mar–May 2003: Provisional (NRT): will be replaced by standard processing')));
   assert.equal(imageModel(input).items.filter((i) => i.a?.['data-mark'] === 'provisional' || i.a?.['data-line'] === 'provisional').length, 0);
   let seen = null;
-  await imageExport({ cells: withNrt, aoiCells: 100, title: 'P', bbox: input.bbox, manifest: { dataVersion: 'v', citation: 'FIRMS.' }, series: { start: '2002-06', values: [1] }, generated: '2026-11-21' }, { rasterize: (model) => { seen = model; return new Blob(['x']); } });
+  await imageExport({ cells: withNrt, aoiKm2: 100, title: 'P', bbox: input.bbox, manifest: { dataVersion: 'v', citation: 'FIRMS.' }, series: { start: '2002-06', values: [1] }, generated: '2026-11-21' }, { rasterize: (model) => { seen = model; return new Blob(['x']); } });
   assert.ok(texts(seen).join(' ').includes('MCD14DL'), 'the citation names the NRT products');
 });

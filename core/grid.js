@@ -42,6 +42,12 @@ export function cellsPerSide(res = RES) {
   return (TILE_DEG * MICRO) / stepFor(res);
 }
 
+/**
+ * Area in km2 of a cell in global row `row` (0 at lat -90) at `res`: (res x 111.32 km)^2 x cos(center
+ * latitude), the spherical approximation of gates V6 and V11.
+ */
+export const cellAreaKm2 = (row, res = RES) => (res * 111.32) ** 2 * Math.cos((((row + 0.5) * res) - 90) * Math.PI / 180);
+
 /** Index (row/10 * 10 + col/10, both floored) of the 1 deg cell holding a 0.1 deg cell, inside its 10 deg tile. */
 export function coarseCellOf(cell) {
   const per = cellsPerSide(RES);

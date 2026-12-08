@@ -31,17 +31,17 @@ test('a sector path is a closed shape with two arcs', () => {
 });
 
 test('model: one slice per month with data, null months draw nothing, classes from the density bins', () => {
-  const m = radiantModel(cells, { aoiCells: 1000 });
+  const m = radiantModel(cells, { aoiKm2: 128000 });
   assert.deepEqual(m.years, [2001, 2002, 2003]);
   assert.equal(m.slices.length, 35);
   assert.ok(!m.slices.some((s) => s.year === 2002 && s.month === 2));
   const jan01 = m.slices.find((s) => s.year === 2001 && s.month === 1);
   assert.equal(jan01.ring, 0);
-  assert.equal(jan01.bin, 2, '10 fire-cell-days in 1,000 cells is a density of 10: class 4-15');
+  assert.equal(jan01.bin, 2, '10 fire-cell-days over 128,000 km² is a density of 0.08: class 0.03–0.13');
   assert.equal(m.labels.length, 12);
   assert.equal(m.labels[0].text, 'J');
   assert.ok(m.labels[0].x > 0 && m.labels[0].y < 0, 'January label sits just right of 12 o clock');
-  assert.equal(radiantModel(cells, { aoiCells: 1000, labels: false }).labels.length, 0);
+  assert.equal(radiantModel(cells, { aoiKm2: 1000, labels: false }).labels.length, 0);
 });
 
 test('selection outlines the cell and its month spoke; a year outside the rings gives null', () => {
@@ -57,7 +57,7 @@ test('accessible label names the first and last ring', () => {
 });
 
 test('compact Radiant drops ring hairlines and narrows the spoke gap', () => {
-  const pathOf = (o) => radiantModel(cells, { aoiCells: 1000, ...o }).slices.find((x) => x.year === 2001 && x.month === 1).d;
+  const pathOf = (o) => radiantModel(cells, { aoiKm2: 1000, ...o }).slices.find((x) => x.year === 2001 && x.month === 1).d;
   const [ri, ro] = ringRadii(0, 3, { ...RADIANT, hairline: COMPACT.hairline });
   const [a0, a1] = monthAngles(1, COMPACT.gap);
   assert.equal(pathOf({ compact: true }), sectorPath(ri, ro, a0, a1));
@@ -66,7 +66,7 @@ test('compact Radiant drops ring hairlines and narrows the spoke gap', () => {
 });
 
 test('zero is drawn as the empty class, null is not drawn at all', () => {
-  const m = radiantModel([{ year: 2001, month: 1, value: 0 }, { year: 2001, month: 2, value: null }], { aoiCells: 1000 });
+  const m = radiantModel([{ year: 2001, month: 1, value: 0 }, { year: 2001, month: 2, value: null }], { aoiKm2: 1000 });
   assert.equal(m.slices.length, 1);
   assert.equal(m.slices[0].month, 1);
   assert.equal(m.slices[0].bin, 0);
@@ -74,8 +74,8 @@ test('zero is drawn as the empty class, null is not drawn at all', () => {
 
 test('classOf recolors slices (the anomaly ramp on the Anomalies tab); the default is the density class', () => {
   const two = [{ year: 2024, month: 1, value: 5, rank: 0.95 }, { year: 2024, month: 2, value: 0, rank: 0.1 }];
-  assert.ok(radiantModel(two, { aoiCells: 100 }).slices.every((s) => s.cls.startsWith('rb rb-')));
-  const m = radiantModel(two, { aoiCells: 100, classOf: (c) => `rd-${Math.floor(c.rank * 10)}` });
+  assert.ok(radiantModel(two, { aoiKm2: 100 }).slices.every((s) => s.cls.startsWith('rb rb-')));
+  const m = radiantModel(two, { aoiKm2: 100, classOf: (c) => `rd-${Math.floor(c.rank * 10)}` });
   assert.deepEqual(m.slices.map((s) => s.cls), ['rd-9', 'rd-1']);
 });
 
@@ -89,8 +89,8 @@ test('placeholderCells covers every month of the record, across years', () => {
 
 test('the placeholder model has the final geometry: same years and slices as the data', () => {
   const span = placeholderCells({ from: '2000-11', to: '2002-02' });
-  const ph = radiantModel(span, { aoiCells: 1, classOf: () => PLACEHOLDER_CLASS });
-  const real = radiantModel(span.map((c) => ({ ...c, value: 5 })), { aoiCells: 10 });
+  const ph = radiantModel(span, { aoiKm2: 1, classOf: () => PLACEHOLDER_CLASS });
+  const real = radiantModel(span.map((c) => ({ ...c, value: 5 })), { aoiKm2: 10 });
   assert.deepEqual(ph.years, real.years);
   assert.deepEqual(ph.slices.map((s) => s.d), real.slices.map((s) => s.d));
   assert.ok(ph.slices.every((s) => s.cls === 'rb rb-ph'));
@@ -124,5 +124,5 @@ test('provisional arc: one per run of NRT months with data, 2 units outside the 
   assert.equal(provisionalWords([nrt(2025, 12), nrt(2026, 1)]), 'Dec 2025–Jan 2026 provisional');
   assert.equal(provisionalWords([{ ...nrt(2026, 10), value: null }]), '', 'a month without data draws no arc');
   assert.equal(provisionalArcs([nrt(2026, 2), nrt(2026, 4)]).length, 2, 'a gap splits the arc');
-  assert.deepEqual(radiantModel(cs, { aoiCells: 10 }).arcs, arcs);
+  assert.deepEqual(radiantModel(cs, { aoiKm2: 10 }).arcs, arcs);
 });

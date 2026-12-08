@@ -56,15 +56,15 @@ export const rankText = (rank) => (typeof rank === 'number'
   : 'no percentile rank (baseline too short)');
 
 /** Screen reader and hover text: the calendar label plus percentile rank and the flag. */
-export const anomalyLabel = (cell, aoiCells) => {
-  const base = cellLabel(cell, aoiCells);
+export const anomalyLabel = (cell, aoiKm2) => {
+  const base = cellLabel(cell, aoiKm2);
   if (cell.value === null) return base;
   const parts = [base, rankText(cell.rank)];
   if (typeof cell.rank === 'number' && cell.flagged) parts.push('flagged');
   return parts.join(', ');
 };
 
-export const anomalyCellModel = (m, aoiCells) => {
+export const anomalyCellModel = (m, aoiKm2) => {
   const { cell } = m;
   const ranked = cell.value !== null && typeof cell.rank === 'number';
   const cls = ranked ? divClass(cell.rank) : null;
@@ -72,19 +72,19 @@ export const anomalyCellModel = (m, aoiCells) => {
     ...m,
     div: cls,
     cls: cell.value === null ? 'nodata' : ranked ? `div-${cls}` : 'div-norank',
-    label: anomalyLabel(cell, aoiCells),
+    label: anomalyLabel(cell, aoiKm2),
     text: ranked ? extremeWord(cell.rank) ?? ordinal(Math.round(cell.rank * 100)) : '',
     // The phone's two-character cells: L and H for the extremes, so no cell reads "0" or "100".
     short: ranked ? ({ 0: 'L', 1: 'H' })[cell.rank] ?? String(Math.round(cell.rank * 100)) : '',
     flagged: ranked && cell.flagged === true,
-    bin: binClass(cell.value, aoiCells),
+    bin: binClass(cell.value, aoiKm2),
   };
 };
 
 /** Same shape as calendar-grid gridModel, with each cell colored by rank. */
-export const anomalyGridModel = (cells, { aoiCells }) => {
-  const model = gridModel(cells, { aoiCells });
-  return { ...model, rows: model.rows.map((r) => ({ ...r, cells: r.cells.map((m) => (m ? anomalyCellModel(m, aoiCells) : null)) })) };
+export const anomalyGridModel = (cells, { aoiKm2 }) => {
+  const model = gridModel(cells, { aoiKm2 });
+  return { ...model, rows: model.rows.map((r) => ({ ...r, cells: r.cells.map((m) => (m ? anomalyCellModel(m, aoiKm2) : null)) })) };
 };
 
 // Only an exact 0 or 1 is the lowest or highest of its month; a rank that merely rounds there is not.
@@ -150,11 +150,11 @@ const NAV_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', '
 const cellClass = (m) => ['cal-cell', m.cls, m.flagged && 'is-flagged', m.estimated && 'is-estimated', m.partial && 'is-partial'].filter(Boolean).join(' ');
 
 /**
- * mount(container, {cells, aoiCells, synthetic, onSelect, onClose}). Same contract as calendar-grid.mount;
- * `cells` carry rank and flagged. Returns {update({cells, aoiCells}), focus(), setTable(on), showYear(year), destroy()}.
+ * mount(container, {cells, aoiKm2, synthetic, onSelect, onClose}). Same contract as calendar-grid.mount;
+ * `cells` carry rank and flagged. Returns {update({cells, aoiKm2}), focus(), setTable(on), showYear(year), destroy()}.
  */
 export const mount = (container, deps) => {
-  let { cells, aoiCells } = deps;
+  let { cells, aoiKm2 } = deps;
   let model;
   let pos = null;
   let table = null;
@@ -182,7 +182,7 @@ export const mount = (container, deps) => {
 
   const buildGrid = () => {
     nodes.clear();
-    model = anomalyGridModel(cells, { aoiCells });
+    model = anomalyGridModel(cells, { aoiKm2 });
     pos = pos && model.rows[pos.row]?.cells[pos.col] ? pos : initialPosition(model);
     const header = h('div', { role: 'row', class: 'cal-row cal-head' },
       h('div', { role: 'columnheader', class: 'cal-year', 'aria-label': 'Year' }),
@@ -237,7 +237,7 @@ export const mount = (container, deps) => {
 
   buildGrid();
   return {
-    update: (next) => { ({ cells, aoiCells } = { cells, aoiCells, ...next }); buildGrid(); if (tableOn) buildTable(); },
+    update: (next) => { ({ cells, aoiKm2 } = { cells, aoiKm2, ...next }); buildGrid(); if (tableOn) buildTable(); },
     focus: () => pos && nodes.get(key(pos.row, pos.col))?.focus(),
     setTable,
     showYear: (year) => {
