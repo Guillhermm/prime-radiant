@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decades, INSET, MIN_POINTS, pointText, scatterChart, scatterLabel, scatterPoints, scatterSubtitle, scatterTable, tickText } from './sensors-scatter.js';
+import { decades, INSET, MIN_POINTS, pointText, samePoints, scatterChart, scatterLabel, scatterPoints, scatterSubtitle, scatterTable, tickText } from './sensors-scatter.js';
 
 const pt = (month, modis, viirs, fitted = true) => ({ month, modis, viirs, fitted });
 const scatter = { points: [pt('2020-08', 3100, 4620), pt('2020-09', 12, 30), pt('2011-08', 500, 900, false), pt('2021-01', 12, 20)], zeros: 2, line: null };
@@ -53,4 +53,12 @@ test('chart: square, each axis from the decade at or below its smallest value, e
 test('empty state: the subtitle keeps only the zeros', () => {
   assert.equal(scatterSubtitle({ from: '2012-01', to: '2025-12' }, 7, { empty: true }), '7 months with a zero not shown.');
   assert.equal(scatterSubtitle(null, 0, { empty: true }), '');
+});
+
+test('samePoints: a repaint with the same months keeps the keyboard position, new data does not', () => {
+  const a = [{ month: '2020-01', modis: 1, viirs: 2 }, { month: '2020-02', modis: 3, viirs: 4 }];
+  assert.equal(samePoints(a, a.map((p) => ({ ...p }))), true);
+  assert.equal(samePoints(a, a.slice(0, 1)), false);
+  assert.equal(samePoints(a, [a[0], { ...a[1], viirs: 5 }]), false);
+  assert.equal(samePoints([], []), true);
 });
