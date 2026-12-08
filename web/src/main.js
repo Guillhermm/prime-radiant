@@ -252,7 +252,7 @@ export const MOUNTS = {
       const input = t ? liveInput({ result: r, live, share: t.share, type0: t.type0 }) : { reason: LIVE_REASONS.unavailable, fetched_at: null };
       dot(input);
       if (ctl) ctl.update({ input });
-      else ctl = liveView.mount(el, { input, hrefFor: (e) => serializeHash({ ...store.get(), region: null, shape: null, bbox: e.bbox, name: e.name, view: 'live' }) });
+      else ctl = liveView.mount(el, { input });
     };
     data.subscribe(paint);
     paint(data.get());
