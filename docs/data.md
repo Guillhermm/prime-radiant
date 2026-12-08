@@ -260,7 +260,7 @@ an area instead of all of them (`core/schema.js` `validateGlobalLevel`).
 
 ### Hotspot export of the last complete month (`hotspots/`)
 
-`pipeline/build.js` writes the individual FIRMS detections of one month, for researchers who want rows rather than counts (`pipeline/hotspots.js`). The month is `manifest.last_month`, or the month before it when a sensor whose coverage ends in `last_month` has it partial (a build in mid-April exports March). One file per 10 deg tile with the archive's tile ids, `hotspots/x{tx}y{ty}.json`:
+`pipeline/build.js` writes the individual FIRMS detections of one month, for researchers who want rows rather than counts (`pipeline/hotspots.js`). The month is the last complete calendar month of the input: `manifest.last_month` when the newest row is on its last day, else the month before (a build in mid-April exports March). A sensor partial that month, such as S-NPP in 2026-11, just has fewer rows. One file per 10 deg tile with the archive's tile ids, `hotspots/x{tx}y{ty}.json`:
 
 ```json
 {"schema":1,"month":"2026-10","fields":["latitude","longitude","acq_date","acq_time","sensor","satellite","confidence","frp","daynight","type","product"],"rows":[

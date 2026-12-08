@@ -25,16 +25,18 @@ export function productOf(file) {
 }
 
 /**
- * The month to export: the manifest's last month, or the one before it when some sensor whose
- * coverage ends there has it partial (a build in mid-April exports March).
+ * The month to export: the last complete calendar month of the input. That is the manifest's last
+ * month when the newest row read is on its last day, else the month before (a build in mid-April
+ * exports March). A sensor partial that month (an outage, or S-NPP's end on 2026-11-02) simply has
+ * fewer rows.
  */
-export function hotspotMonth(manifest) {
+export const hotspotMonth = (manifest, lastDay) => {
   const last = manifest.last_month;
-  const open = Object.entries(manifest.coverage).some(([s, c]) => c?.[1] === last && manifest.partial_months?.[s]?.includes(last));
-  if (!open) return last;
   const [y, m] = last.split('-').map(Number);
+  const end = `${last}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+  if (lastDay && lastDay >= end) return last;
   return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
-}
+};
 
 const num = (s) => (s === undefined || s === '' || !Number.isFinite(Number(s)) ? null : Number(s));
 
@@ -56,6 +58,7 @@ export function createHotspots() {
   const buffers = new Map(); // file -> lines waiting to be appended
   let buffered = 0;
   let floor = ''; // the oldest kept month once KEPT_MONTHS are held
+  let lastDay = ''; // the newest UTC day read, exported sensors only
   const flush = () => {
     for (const [file, lines] of buffers) fs.appendFileSync(file, lines.join(''));
     buffers.clear();
@@ -65,6 +68,7 @@ export function createHotspots() {
     /** Keeps the row of a record. Other satellites (NOAA-21) are not exported. */
     add(rec, product) {
       if (!SENSOR_OF[rec.satellite]) return;
+      if (rec.utcDay > lastDay) lastDay = rec.utcDay;
       const month = rec.utcDay.slice(0, 7);
       let kept = months.get(month);
       if (!kept) {
@@ -100,7 +104,7 @@ export function createHotspots() {
      */
     finish(manifest, outDir) {
       flush();
-      const month = hotspotMonth(manifest);
+      const month = hotspotMonth(manifest, lastDay);
       const from = path.join(dir, month);
       const ids = (fs.existsSync(from) ? fs.readdirSync(from) : []).map((n) => n.replace(/\.tsv$/, '')).sort(compareTileIds);
       let count = 0;

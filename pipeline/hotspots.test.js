@@ -16,11 +16,12 @@ test('productOf: NRT by file or folder name, else SP', () => {
   assert.equal(productOf('raw/internet/data.csv'), 'SP');
 });
 
-test('hotspotMonth: the last month, or the one before it while a sensor ending there has it partial', () => {
-  const m = (partial, last = '2026-04') => ({ last_month: last, coverage: { modis: ['2000-11', last], viirs: ['2012-01', '2026-03'], noaa20: null }, partial_months: { modis: partial, viirs: ['2026-04'], noaa20: [] } });
-  assert.equal(hotspotMonth(m([])), '2026-04', 'viirs ended in March: its partial April is not its');
-  assert.equal(hotspotMonth(m(['2026-04'])), '2026-03');
-  assert.equal(hotspotMonth(m(['2026-01'], '2026-01')), '2025-12', 'year boundary');
+test('hotspotMonth: the last month when the input reaches its last day, else the month before', () => {
+  const m = (last) => ({ last_month: last });
+  assert.equal(hotspotMonth(m('2026-11'), '2026-11-30'), '2026-11', 'complete: exported even though S-NPP is partial in it');
+  assert.equal(hotspotMonth(m('2026-04'), '2026-04-15'), '2026-03', 'mid-April exports March');
+  assert.equal(hotspotMonth(m('2026-01'), '2026-01-05'), '2025-12', 'year boundary');
+  assert.equal(hotspotMonth(m('2024-02'), '2024-02-29'), '2024-02', 'leap February');
 });
 
 test('hotspotRow: field order, rounding, MODIS numeric and VIIRS letter confidence, null where absent', () => {
@@ -44,7 +45,7 @@ test('collector keeps only the newest months, drops NOAA-21, dedupes preferring 
   h.add(rec({ satellite: 'NOAA21' }), 'SP');
   h.add(rec({ utcDay: '2026-03-10' }), 'NRT'); // same detection from an NRT file
   h.add(rec({ utcDay: '2026-03-10' }), 'SP');
-  h.add(rec({ utcDay: '2026-03-10', lon: 100.5 }), 'SP');
+  h.add(rec({ utcDay: '2026-03-31', lon: 100.5 }), 'SP'); // the input reaches the end of March
   const dir = outDir();
   const block = h.finish(march, dir);
   assert.deepEqual(block, { month: '2026-03', tiles: ['x17y13', 'x28y13'], fields: HOTSPOT_FIELDS, count: 3 });
