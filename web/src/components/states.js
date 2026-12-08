@@ -58,7 +58,7 @@ export const stateModel = (state, { presets = [], region = null } = {}) => {
     case 'loading':
       return { kind: 'loading', role: 'status', busy: true, lines: ['Loading fire data for this area'], chips: [], action: null };
     case 'error':
-      return { kind: 'error', role: 'alert', busy: false, title: 'Could not load fire data', lines: [`Could not load ${state.what ?? 'the data'}.`, state.hint ?? 'Check your connection and try again. Your area and dates are kept.'], chips: [], action: { id: 'retry', label: 'Try again' } };
+      return { kind: 'error', role: 'alert', busy: false, title: 'Could not load fire data', lines: [`Could not load ${state.what ?? 'the data'}.`, state.hint ?? 'Check your connection and try again. Your area and dates are kept.', ...(state.detail ? [`File: ${state.detail}`] : [])], chips: [], action: { id: 'retry', label: 'Try again' } };
     case 'live-unavailable':
       return { kind: 'live-unavailable', role: 'status', busy: false, lines: [state.reason ?? liveStatus(state.fetchedAt, state.now).text, 'The calendar keeps working.'], chips: [], action: null };
     default:
@@ -87,9 +87,9 @@ export const errorState = (err, { offline = false } = {}) => {
     return { kind: 'error', what: 'the data tiles', hint: 'This area is not saved for offline use. Try again when you are back online.' };
   }
   if (err?.kind === 'invalid' || err?.kind === 'parse') {
-    return { kind: 'error', what: 'the data files, they failed validation', hint: 'No numbers are shown from files that fail validation. Try again, or try another area.' };
+    return { kind: 'error', what: 'the data files, they failed validation', hint: 'No numbers are shown from files that fail validation. Try again, or try another area.', detail: err.url };
   }
-  return { kind: 'error', what: 'the data tiles' };
+  return { kind: 'error', what: 'the data tiles', ...(err?.url ? { detail: err.url } : {}) };
 };
 
 /** "Nov 2000" for "2000-11"; null for none. */
