@@ -1,6 +1,7 @@
 import { enabledViews } from '../views.js';
 import { h } from './h.js';
 import { icon, mark } from './icons.js';
+import { METHOD_URL, NATURAL_EARTH_CREDIT, NOTICE_URL, REPO_URL } from '../../../core/citation.js';
 
 export const tabsModel = (views, activeId) => enabledViews(views)
   .map((v) => ({ id: v.id, label: v.label, selected: v.id === activeId }));
@@ -49,8 +50,7 @@ export const heroModel = ({ view, bbox, region = null, name = null, from, to }, 
 // One result group per view; a disabled view's group stays hidden.
 export const GROUP_IDS = ['calendar', 'sensors', 'anomalies', 'hindcast', 'live'];
 
-// NOTICE and LICENSE live in the repo root and are not deployed (.vercelignore), so they are
-// plain text here, not links.
+// NOTICE and docs/ are not deployed (.vercelignore), so the footer links to them on GitHub.
 export const FOOTER = {
   name: 'Prime Radiant',
   tagline: 'One fire calendar from two satellite records: MODIS since 2000 and VIIRS since 2012, harmonized month by month.',
@@ -63,11 +63,14 @@ export const FOOTER = {
   attributions: [
     'Fire data: NASA FIRMS (LANCE, ESDIS), provided as is.',
     'Map: © OpenStreetMap contributors.',
-    'Leaflet (BSD-2-Clause). Fira Sans and Fira Code (SIL Open Font License). Details in NOTICE.',
+    `${NATURAL_EARTH_CREDIT} Leaflet (BSD-2-Clause). Fira Sans and Fira Code (SIL Open Font License).`,
   ],
   links: [
     { text: 'NASA FIRMS', href: 'https://firms.modaps.eosdis.nasa.gov/' },
     { text: 'OpenStreetMap copyright', href: 'https://www.openstreetmap.org/copyright' },
+    { text: 'Method', href: METHOD_URL },
+    { text: 'Notices (NOTICE)', href: NOTICE_URL },
+    { text: 'Source code on GitHub', href: REPO_URL },
   ],
 };
 

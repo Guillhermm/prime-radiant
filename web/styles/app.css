@@ -142,7 +142,10 @@ a { color: inherit; text-underline-offset: 0.2em; }
 .tab[data-view="home"] .tab-ic .icon { inline-size: 1.125rem; block-size: 1.125rem; }
 .tab[data-view="home"] .tab-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tab-dot { display: inline-block; margin-inline-end: 0.1rem; inline-size: 0.4375rem; block-size: 0.4375rem; border-radius: 50%; background: var(--color-fire); }
-@media (prefers-reduced-motion: no-preference) { .tab-dot { animation: dot-pulse 2s ease-in-out infinite; } }
+@media (prefers-reduced-motion: no-preference) {
+  .tab-dot { animation: dot-pulse 2s ease-in-out infinite; }
+  @media (max-width: 40rem) { .tab-dot::before { animation: dot-pulse 2s ease-in-out infinite; } }
+}
 @keyframes dot-pulse { 50% { opacity: 0.6; } }
 .tab-tag { padding: 0 0.375rem; border: 1px solid currentColor; border-radius: var(--radius-pill); font-size: 0.625rem; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.8; }
 .topbar-actions { margin-inline-start: auto; display: flex; align-items: center; gap: 0.5rem; }
@@ -680,6 +683,11 @@ html.sheet-open, html.drawer-open { overflow: hidden; }
   .tab-ic, .tab[data-view="home"] .tab-ic { display: grid; place-items: center; inline-size: 3.5rem; max-inline-size: 100%; block-size: 1.875rem; border-radius: var(--radius-pill); }
   .tab-ic .icon { inline-size: 1.25rem; block-size: 1.25rem; }
   .tab[aria-selected="true"] .tab-ic { background: var(--color-accent-soft); color: var(--color-accent); }
+  /* The freshness dot takes the icon's place, so a tab stays two rows: indicator, label. */
+  .tab:has(> .tab-dot:not([hidden])) .tab-ic { display: none; }
+  .tab-dot { display: grid; place-items: center; inline-size: 3.5rem; max-inline-size: 100%; block-size: 1.875rem; margin: 0; border-radius: var(--radius-pill); background: none; animation: none; }
+  .tab-dot::before { content: ""; inline-size: 0.625rem; block-size: 0.625rem; border-radius: 50%; background: var(--color-fire); }
+  .tab[aria-selected="true"] .tab-dot { background: var(--color-accent-soft); }
   .tab-tag { display: none; }
   body { padding-block-end: calc(4.25rem + env(safe-area-inset-bottom, 0px)); }
   .main-col { padding: 1rem 1rem 0; }

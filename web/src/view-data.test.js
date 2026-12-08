@@ -90,6 +90,19 @@ test('csv meta is core.toCsv\'s header: bbox, method, R and K, data version, dom
   assert.ok(Array.isArray(m.flags));
 });
 
+test('csv meta: global domain, share link, method link, acknowledgment, Natural Earth credit, current product DOIs', () => {
+  const r = result();
+  const legacy = 'We acknowledge the use of data and/or imagery from NASA\'s Fire Information for Resource Management System (FIRMS), part of NASA\'s Land, Atmosphere Near real-time Capability for Earth observations (LANCE) and NASA\'s Earth Science Data and Information System (ESDIS). Products: MODIS Collection 6.1 active fire (Giglio et al. 2016, doi:10.1016/j.rse.2016.02.054); VIIRS 375 m active fire, S-NPP and NOAA-20 (Schroeder et al. 2014, doi:10.1016/j.rse.2013.12.008). Standard (archive) products MCD14ML and VNP14IMGT/VJ114IMGT; no product DOI found for them.';
+  const g = csvMeta({ ...r, manifest: { ...r.manifest, domain: undefined, citation: legacy } }, { url: 'https://x/#aoi=bbox:-60,-10,-50,-5&view=calendar' });
+  assert.equal(g.domain, 'global');
+  assert.equal(g.url, 'https://x/#aoi=bbox:-60%2C-10%2C-50%2C-5&view=calendar');
+  assert.match(g.methodUrl, /github\.com\/Guillhermm\/prime-radiant\/blob\/main\/docs\/method\.md$/);
+  assert.match(g.acknowledgment, /^We acknowledge the use of data/);
+  assert.match(g.credits, /Natural Earth \(public domain\)/);
+  assert.match(g.citation, /doi:10\.5067\/FIRMS\/MODIS\/MCD14ML.*doi:10\.5067\/VIIRS\/VNP14IMG\.002.*doi:10\.5067\/VIIRS\/VJ114IMG\.002/);
+  assert.doesNotMatch(g.citation, /no product DOI|We acknowledge/, 'acknowledgment has its own line');
+});
+
 test('a synthetic-* dataVersion marks the manifest synthetic', () => {
   assert.equal(isSyntheticManifest({ dataVersion: 'synthetic-20261114' }), true);
   assert.equal(isSyntheticManifest(manifest), false);

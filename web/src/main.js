@@ -453,7 +453,7 @@ export const start = async (root = document.getElementById('app')) => {
     getFile: () => {
       const r = data.get().result;
       if (!r) return null;
-      const what = { series: r.series, cells: r.cells, sensors: slicedSensors(r), meta: csvMeta(r, { aoi: titleOf(store.get()) }) };
+      const what = { series: r.series, cells: r.cells, sensors: slicedSensors(r), meta: csvMeta(r, { aoi: titleOf(store.get()), url: location.href }) };
       const file = csvExport(store.get().view === 'sensors' ? 'sensors' : 'calendar', what);
       const region = r.region && regionOf(r.region.id);
       const { shape } = store.get();
@@ -464,7 +464,7 @@ export const start = async (root = document.getElementById('app')) => {
     getImage: () => {
       const r = data.get().result;
       if (!r) return null;
-      return { cells: r.cells, aoiCells: r.aoiCells, series: r.series, bbox: r.bbox, manifest: r.manifest, title: titleOf(store.get()) };
+      return { cells: r.cells, aoiCells: r.aoiCells, series: r.series, bbox: r.bbox, manifest: r.manifest, title: titleOf(store.get()), url: location.href };
     },
   });
 
@@ -568,7 +568,7 @@ export const start = async (root = document.getElementById('app')) => {
     if (st !== 'ready') return;
     detail.close({ restore: false });
     detail.update({ aoiCells: result.aoiCells });
-    drawer.update({ manifest: result.manifest });
+    drawer.update({ manifest: result.manifest, caveats: result.caveats });
     paintNote(result);
     strip.update({ staticSources: result.staticSources });
     slots.version.textContent = `Data: ${result.manifest.dataVersion}`;
@@ -674,6 +674,7 @@ export const start = async (root = document.getElementById('app')) => {
     if (s.region) lastRegion = s.region;
     else if (s.bbox) { lastArea = s.bbox; lastName = s.name; lastRegion = null; }
     if (!hasArea(s) && hasArea(lastQuery)) closeAll();
+    if (!hasArea(s)) drawer.update({ caveats: null });
     const next = hashOf(s);
     if (location.hash !== next) location.hash = next;
     render(s);

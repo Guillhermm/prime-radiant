@@ -1,5 +1,9 @@
 import { seriesForAoi, seriesForLevels, harmonize, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount, MAX_FINE_CELLS, maskedShare, maskedShareWarns, maskedInBbox } from '../../core/index.js';
 import { caveatsFor, NRT_CITATION } from '../../core/caveats.js';
+import { FIRMS_ACKNOWLEDGMENT, METHOD_URL, NATURAL_EARTH_CREDIT, currentCitation } from '../../core/citation.js';
+
+// The acknowledgment has its own header line, so the citation line does not repeat it.
+const withoutAcknowledgment = (text) => (typeof text === 'string' ? text.replace(FIRMS_ACKNOWLEDGMENT, '').trim() : text);
 import { createMask } from '../../core/domain.js';
 import { KNOWN_PARTIAL_MONTHS } from '../../core/baseline.js';
 import { typicalYear } from './stats.js';
@@ -163,16 +167,22 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
 };
 
 /** Header for core.toCsv. `generated` is the export day, passed in so the file stays deterministic. */
-export const csvMeta = (r, { generated = new Date().toISOString().slice(0, 10), aoi = '' } = {}) => ({
+export const csvMeta = (r, { generated = new Date().toISOString().slice(0, 10), aoi = '', url = '' } = {}) => ({
   aoi,
   bbox: r.bbox,
   method: r.harmonized.series.method,
   R: r.harmonized.R ? { ...r.harmonized.R, fit: r.harmonized.fit } : r.harmonized.R,
   K: r.harmonized.K,
   dataVersion: r.manifest.dataVersion,
-  domain: r.manifest.domain ? `${r.manifest.domain.id} ${r.manifest.domain.version}` : '',
+  // A build without a domain clip covers the whole world.
+  domain: r.manifest.domain ? `${r.manifest.domain.id} ${r.manifest.domain.version}` : 'global',
   generated,
-  citation: r.allCells.some((c) => c.provisional) ? `${r.manifest.citation ?? ''} ${NRT_CITATION}`.trim() : r.manifest.citation,
+  citation: withoutAcknowledgment(r.allCells.some((c) => c.provisional) ? `${currentCitation(r.manifest.citation) ?? ''} ${NRT_CITATION}`.trim() : currentCitation(r.manifest.citation)),
+  // The CSV header turns commas into `;`; %2C keeps the share link working (URLSearchParams decodes it).
+  url: url.replaceAll(',', '%2C'),
+  methodUrl: METHOD_URL,
+  acknowledgment: FIRMS_ACKNOWLEDGMENT,
+  credits: NATURAL_EARTH_CREDIT,
   nrt: { ...nrtOf(r.manifest), harmonized: r.allCells.filter((c) => c.provisional).map(cellMonth) },
   caveats: r.caveats.map((c) => c.id),
   flags: r.harmonized.series.flags ?? [],

@@ -77,7 +77,7 @@ function bboxText(b) {
  * @param {{aoi?: string, bbox?: number[], sensors?: string[], method?: {id: string, version: number},
  *   R?: object|null, K?: object|null, dataVersion?: string, domain?: string, generated?: string,
  *   citation?: string, caveats?: string[], flags?: {month: string|null, flag: string}[],
- *   nrt?: Record<string, string[]>}} [meta]
+ *   nrt?: Record<string, string[]>, url?: string, methodUrl?: string, acknowledgment?: string, credits?: string}} [meta]
  *   `nrt` lists, per series id (modis, viirs, noaa20, harmonized), the months that come from near-real-time
  *   products; the `product` column is NRT there and SP elsewhere, and the header carries the provisional caveat.
  *   `flags` are the harmonized series flags, used for the calendar flags column.
@@ -97,6 +97,9 @@ export function toCsv(kind, data, meta = {}) {
     ['R', ratioText(meta.R)], ['K', ratioText(meta.K)], ['data version', meta.dataVersion ?? ''],
     ['domain', meta.domain ?? ''], ['generated', meta.generated ?? ''], ['citation', meta.citation ?? ''],
     ['caveats', (meta.caveats ?? []).join(' ')],
+    // Optional provenance lines, written only when given.
+    ...[['app url', meta.url], ['method notes', meta.methodUrl], ['acknowledgment', meta.acknowledgment], ['credits', meta.credits]]
+      .filter(([, v]) => v),
   ].map(([k, v]) => metaLine(k, v));
 
   let rows;

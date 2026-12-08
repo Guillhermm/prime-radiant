@@ -1,6 +1,6 @@
 import { binClass, density, NODATA } from '../bins.js';
 import { caveat } from '../../../core/caveats.js';
-import { INSTRUMENT, satelliteSpans } from '../satellites.js';
+import { INSTRUMENT, NOT_USED, satelliteSpans } from '../satellites.js';
 import { SOURCE_TEXT, PROVISIONAL_TAG } from './calendar-grid.js';
 import { PROVISIONAL_NRT } from '../../../core/caveats.js';
 import { BIG_FIRE_CAVEAT } from '../sensors-model.js';
@@ -63,13 +63,20 @@ export const cellCaveats = (cell, areaCaveats = []) => {
 
 const ym = (s) => `${MONTH_ABBR[Number(s.slice(5, 7)) - 1]} ${s.slice(0, 4)}`;
 
-/** Satellites flying in month `when` ("YYYY-MM"), per family, from the manifest; nothing invented. */
+/** Satellites flying in month `when` ("YYYY-MM"), per family, from the manifest plus NOT_USED; nothing invented. */
 export const satellitesInOrbit = (manifest, when) => {
   const out = [];
   for (const s of satelliteSpans(manifest).filter((x) => x.from <= when && when <= x.to)) {
     const family = s.family === 'noaa20' ? 'viirs' : s.family;
     const row = out.find((r) => r.family === family) ?? out[out.push({ family, label: INSTRUMENT[family], names: [] }) - 1];
     row.names.push(`${s.name} since ${ym(s.from)}`);
+  }
+  // Only beside satellites the data covers that month, so past the record nothing is listed.
+  if (out.length) {
+    for (const s of NOT_USED.filter((x) => x.from <= when)) {
+      const row = out.find((r) => r.family === s.family) ?? out[out.push({ family: s.family, label: INSTRUMENT[s.family], names: [] }) - 1];
+      row.names.push(`${s.name} since ${ym(s.from)} (data not used)`);
+    }
   }
   return out.map(({ names, ...r }) => ({ ...r, text: names.join(', ') }));
 };
@@ -208,7 +215,7 @@ export const detailModel = (cell, { aoiCells, layer = 'counts', cells = [cell], 
     value: formatCount(cell.value),
     unit: 'fire-cell-days',
     bin: binClass(cell.value, aoiCells),
-    density: d === null ? null : `${formatDensity(d)} per 1,000 cells`,
+    density: d === null ? null : `${formatDensity(d)} per 1,000 grid cells`,
     provenance: provenanceText(cell),
     compare,
     noMedian: compare ? null : NO_MEDIAN,

@@ -7,17 +7,17 @@ import { medianPool, PROVISIONAL_ARIA, PROVISIONAL_CAPTION, provisionalRun, prov
 const c = (year, month, value, o = {}) => ({ year, month, value, status: value === null ? 'no-data' : 'observed', estimated: false, ...o });
 
 test('cellLabel carries month, full value, density, status', () => {
-  assert.equal(cellLabel(c(2020, 9, 12450), 327000), 'September 2020, 12,450 fire-cell-days, density 38 per 1,000 cells, observed');
+  assert.equal(cellLabel(c(2020, 9, 12450), 327000), 'September 2020, 12,450 fire-cell-days, density 38 per 1,000 grid cells, observed');
 });
 
 test('cellLabel names estimated values for their source (V1 fix F4), partial months and low confidence; no data is not a number', () => {
-  assert.equal(cellLabel(c(2012, 10, 10, { status: 'partial', estimated: true }), 10000), 'October 2012, 10 fire-cell-days, density 1 per 1,000 cells, partial month, sensor outage, estimated');
+  assert.equal(cellLabel(c(2012, 10, 10, { status: 'partial', estimated: true }), 10000), 'October 2012, 10 fire-cell-days, density 1 per 1,000 grid cells, partial month, sensor outage, estimated');
   assert.equal(cellLabel(c(2005, 9, 25.4, { status: 'harmonized', estimated: true, source: { id: 'modis' }, flags: ['low-confidence'] }), 10000),
-    'September 2005, 25 fire-cell-days, density 2.5 per 1,000 cells, estimated, scaled to VIIRS-equivalent (MODIS × R), low confidence');
+    'September 2005, 25 fire-cell-days, density 2.5 per 1,000 grid cells, estimated, scaled to VIIRS-equivalent (MODIS × R), low confidence');
   assert.match(cellLabel(c(2027, 1, 9, { status: 'harmonized', estimated: true, source: { id: 'noaa20' } }), 10000), /scaled to VIIRS-equivalent \(NOAA-20 × K\)$/);
   assert.equal(cellModel(c(2005, 9, 25.4), 10000).text, '25', 'estimated fractions show as whole counts');
   assert.equal(cellLabel(c(1999, 1, null), 10000), 'January 1999, no data');
-  assert.match(cellLabel(c(2012, 1, 0), 10000), /0 fire-cell-days, density 0 per 1,000 cells/);
+  assert.match(cellLabel(c(2012, 1, 0), 10000), /0 fire-cell-days, density 0 per 1,000 grid cells/);
 });
 
 test('cellModel bin, abbreviated text and marks', () => {

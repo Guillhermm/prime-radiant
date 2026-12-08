@@ -541,9 +541,10 @@ test('example, apply, docked panel follows arrow keys, Method drawer and CSV exp
     });
     const { manifest: m, tiles, domain } = await source.load(state.bbox);
     const result = buildResult({ bbox: state.bbox, from: state.from, to: state.to, manifest: m, tiles, domain });
-    const expected = csvExport('calendar', { series: result.series, cells: result.cells, meta: csvMeta(result, { aoi: 'Fixture area (tile x17y13)' }) }).text;
+    const expected = csvExport('calendar', { series: result.series, cells: result.cells, meta: csvMeta(result, { aoi: 'Fixture area (tile x17y13)', url: await page.evaluate('location.href') }) }).text;
     assert.equal(actual, expected);
     assert.match(actual, /\r\n2023,6,10,partial,false,,SP\r\n$/);
+    assert.match(actual, /\r\n# app url: http:\/\/[^\r]*#aoi=bbox:-10%2C40%2C0%2C50&[^\r]*view=calendar/, 'the share link, commas kept as %2C');
 
     // Menu keys: Down and End reach the image item, Escape closes and returns focus to Export.
     await settle(page);
@@ -564,7 +565,7 @@ test('example, apply, docked panel follows arrow keys, Method drawer and CSV exp
     assert.deepEqual(pngs, ['prime-radiant-fixture-area-tile-x17y13-2023-03-2023-06.png']);
     const model = imageModel({
       cells: result.cells, aoiCells: result.aoiCells, title: 'Fixture area (tile x17y13)', bbox: result.bbox,
-      dataVersion: m.dataVersion, citation: m.citation, synthetic: false, generated: '2026-11-15',
+      dataVersion: m.dataVersion, citation: m.citation, synthetic: false, generated: '2026-11-15', url: await page.evaluate('location.href'),
     });
     assert.deepEqual(pngHeader(await readFile(join(downloadDir, pngs[0]))), pngSize(model));
     assert.deepEqual(page.problems, []);
@@ -757,6 +758,21 @@ test('Home resets everything: bare hash, panel closed, hero shown, its own histo
       assert.deepEqual(page.problems, []);
     } finally { await page.close(); }
   }
+});
+
+test('phone bottom bar (390px): the Live freshness dot takes the icon\'s place, so the tab keeps two rows', { skip }, async () => {
+  const page = await open(390, '?preview=1', synthBase);
+  try {
+    await openExample(page);
+    await page.until(`(() => { const d = document.querySelector('#tab-live .tab-dot'); return d && !d.hidden; })()`, 'freshness dot on');
+    const rows = `[...document.querySelector('#tab-live').children].filter((e) => e.getClientRects().length && !e.classList.contains('sr-only')).map((e) => e.className)`;
+    assert.deepEqual(await page.evaluate(rows), ['tab-dot', 'tab-label'], 'dot, then label: no icon row');
+    const heights = await page.evaluate(`[...document.querySelectorAll('.tabs [role=tab]')].map((t) => Math.round(t.getBoundingClientRect().height))`);
+    assert.equal(new Set(heights).size, 1, `every tab the same height (${heights})`);
+    const box = (sel) => `(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; })()`;
+    assert.deepEqual(await page.evaluate(box('#tab-live .tab-dot')), await page.evaluate(box('#tab-calendar .tab-ic')), 'the dot sits where the other icons sit');
+    assert.match(await page.evaluate(`document.querySelector('#tab-live').textContent`), /Live.*updated in the last 48 hours/, 'the name still states the live state');
+  } finally { await page.close(); }
 });
 
 test('phone (360px): Live and Sensors tables scroll inside their card, never the page', { skip }, async () => {
@@ -2261,7 +2277,7 @@ test('static-source warning (gate V9 rule W): a second caveat line when masked.j
       page = await open(width, hash, synthBase);
       try {
         await page.until(`${staticLine} !== null`, `the static-source line at ${width}`);
-        assert.match(await page.evaluate(staticLine), /^Persistent industrial heat sources are common here \(\d+% of past detections were removed\)\. Near-real-time months may count new sources as fire\.$/);
+        assert.match(await page.evaluate(staticLine), /^Persistent industrial heat sources are common here \(\d+% of past detections were removed\)\. Sources that appeared after 2025 may be counted as fire, in standard as well as near-real-time months\.$/);
         assert.equal(await page.evaluate(`(() => { const [a, b] = document.querySelectorAll('.caveat .caveat-line'); return b.getBoundingClientRect().top >= a.getBoundingClientRect().bottom; })()`), true, 'under the caveat line');
         assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true);
         assert.deepEqual(page.problems, []);

@@ -44,7 +44,7 @@ export const regionList = ({ regions, sort, year, synthetic = false, scopeName, 
   const head = h('div', { class: 'rl-head', 'aria-hidden': 'true' },
     h('span', { text: 'Region' }),
     h('span', { class: sort === 'total' ? 'is-sorted' : '', text: 'Total' }),
-    h('span', { class: sort === 'density' ? 'is-sorted' : '', text: 'Density' }));
+    h('span', { class: sort === 'density' ? 'is-sorted' : '', text: 'Per 1,000 km²' }));
   const allZero = regions.every((r) => r.value === 0);
   const footnote = sort === 'density' && ranked.some((x) => x.small && x.density != null) ? h('p', { class: 'rl-foot', text: REGION_COPY.footnote(minCells) }) : null;
   const el = h('div', { class: 'rl', 'data-sort': sort },

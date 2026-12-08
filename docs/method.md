@@ -74,7 +74,9 @@ not checked end to end), **assumption** (a choice the team made) or **unverified
   opened. Observed counts, no harmonization factor.
 - Density is per km2, not per cell: `area_km2` is the sum over the region's in-domain 0.1 degree
   cells of (0.1 x 111.32 km)^2 x cos(center latitude), and the app shows fire-cell-days per
-  1,000 km2. It is our own measure (INPE publishes totals only).
+  1,000 km2. It is our own measure (INPE publishes totals only). The calendar's color density is a
+  different unit, fire-cell-days per 1,000 grid cells of the area (`web/src/bins.js`), which shrinks in
+  ground area with cos(latitude); the app writes the unit out wherever either density shows.
 - Gate V6 (2026-11-17, accepted with caveats): membership and the per-km2 divisor are the changes above;
   a minimum size for ranking (100 cells) and the one-year, one-sensor basis are app-side caveats.
 

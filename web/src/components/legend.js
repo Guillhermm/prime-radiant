@@ -8,7 +8,7 @@ export const ESTIMATED_NOTE = 'All values in this range are estimated.';
 
 /** `provisional`: the range holds a near-real-time month, so the bracket gets a key. */
 export const legendModel = ({ provisional = false } = {}) => ({
-  bins: BINS.map((b) => ({ id: b.id, label: b.label, text: b.id === 0 ? 'No detections (0)' : `${b.label} per 1,000 cells` })),
+  bins: BINS.map((b) => ({ id: b.id, label: b.label, text: b.id === 0 ? 'No detections (0)' : `${b.label} per 1,000 grid cells` })),
   nodata: 'No data (sensor not operating)',
   marks: [
     { id: 'estimated', label: 'Estimated value' },

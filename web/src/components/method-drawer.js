@@ -1,5 +1,6 @@
 import { UNIT_SENTENCE } from './legend.js';
-import { caveat, catalog } from '../../../core/caveats.js';
+import { caveat, caveatsFor } from '../../../core/caveats.js';
+import { FIRMS_ACKNOWLEDGMENT, METHOD_URL, currentCitation } from '../../../core/citation.js';
 import { HARMONIZE_METHOD } from '../../../core/harmonize.js';
 import { INSTRUMENT, satelliteSpans } from '../satellites.js';
 import { MONTH_ABBR } from '../format.js';
@@ -9,8 +10,6 @@ import { icon, mark, svgEl } from './icons.js';
 import { trapTab } from './focus-trap.js';
 import { MIN_DENSITY_CELLS } from '../regions.js';
 
-// Acknowledgment wording is FIRMS' standard text; the manifest does not carry it yet.
-export const LANCE_ACKNOWLEDGMENT = "We acknowledge the use of data and/or imagery from NASA's Fire Information for Resource Management System (FIRMS) (https://earthdata.nasa.gov/firms), part of NASA's Earth Science Data and Information System (ESDIS).";
 
 const FAMILY_LABEL = { modis: 'MODIS', viirs: 'VIIRS S-NPP', noaa20: 'VIIRS NOAA-20' };
 
@@ -19,9 +18,14 @@ export const statusText = (gates) => (caveat('not-validated', gates).preliminary
   ? 'Status: preliminary. The method has not passed the science review yet.'
   : 'Status: validated by the science team (gate V1, November 2026), with the caveats below. Near-real-time data is not validated yet.');
 
-/** Drawer content from the manifest; any missing manifest field is skipped, never invented. */
-export const methodModel = (manifest, { gates } = {}) => {
+/**
+ * Drawer content from the manifest; any missing manifest field is skipped, never invented.
+ * `caveats` are the open area's (view-data's caveatsFor); without an area, the ones the build implies.
+ */
+export const methodModel = (manifest, { gates, caveats = null } = {}) => {
   manifest ??= {};
+  const citation = currentCitation(manifest.citation) ?? null;
+  const general = caveatsFor(null, { gates, domain: manifest.domain ?? null, global: !manifest.domain });
   const sats = satelliteSpans(manifest);
   const sensors = [];
   for (const [family, span] of Object.entries(manifest.coverage ?? {})) {
@@ -34,15 +38,18 @@ export const methodModel = (manifest, { gates } = {}) => {
     preliminary: caveat('not-validated', gates).preliminary,
     status: statusText(gates),
     method: `${HARMONIZE_METHOD.id}, version ${HARMONIZE_METHOD.version}`,
-    unit: `Unit: fire-cell-day, one grid cell with at least one detection on one UTC day. ${UNIT_SENTENCE}`,
+    unit: `Unit: fire-cell-day, one grid cell with at least one detection on one UTC day. ${UNIT_SENTENCE} A grid cell covers less ground toward the poles, so this density is not per km².`,
     summary: 'The harmonized series is VIIRS S-NPP where it operates and MODIS scaled to VIIRS-equivalent by a ratio R elsewhere, marked estimated. After S-NPP, NOAA-20 scaled by a ratio K continues it.',
     grid: 'Assumption: detections are binned into a 0.1 degree grid (about 11 km at the equator), coarser than either sensor pixel at nadir.',
     sensors,
     domain: manifest.domain ? `Data domain: ${manifest.domain.id}, version ${manifest.domain.version}. Areas outside it have no data, never zero.` : null,
     version: manifest.dataVersion ?? null,
-    citation: manifest.citation ?? null,
-    acknowledgment: manifest.acknowledgment ?? LANCE_ACKNOWLEDGMENT,
-    caveats: catalog(gates).filter((c) => c.kind === 'caveat'),
+    citation,
+    // The pipeline's citation opens with the FIRMS acknowledgment; it is not repeated.
+    acknowledgment: citation?.includes('We acknowledge') ? null : (manifest.acknowledgment ?? FIRMS_ACKNOWLEDGMENT),
+    caveatsTitle: caveats ? 'Caveats for this area' : 'Caveats',
+    caveats: (caveats ?? general).filter((c) => c.kind === 'caveat'),
+    methodUrl: METHOD_URL,
     lead: 'MODIS has watched for fires since 2000. VIIRS took over with finer pixels in 2012. They count fires differently, so the app scales MODIS to VIIRS-equivalent before drawing the calendar.',
     steps: STEPS,
     synthetic: syntheticModel(manifest),
@@ -63,7 +70,7 @@ export const REGIONS_CREDIT = 'Region boundaries: Natural Earth admin-1 (public 
 export const REGIONS_NOTE = [
   "A region is a state or province from Natural Earth's admin-1 boundaries. We do not count fires inside the exact border: we count the 0.1° grid squares (about 11 km) that make up the region, and a square belongs to the region that holds its center.",
   'Near a border, a few fires on one side may be counted on the other. Some coastal and border squares belong to no state, so the states do not add up to Brazil.',
-  `Density is fire-cell-days per 1,000 km² of the region's area inside the data domain. It is our own measure: INPE publishes state totals only. Regions with fewer than ${MIN_DENSITY_CELLS} squares show a density but are not ranked by it.`,
+  `Density is fire-cell-days per 1,000 km² of the region's area inside the data domain. It is our own measure: INPE publishes state totals only. It is not the calendar's color density, which is per 1,000 grid cells of the area. Regions with fewer than ${MIN_DENSITY_CELLS} squares show a density but are not ranked by it.`,
 ];
 
 /** One line on drawn areas (circle, triangle, polygon, lasso): the states' rule (gate V6). */
@@ -129,15 +136,16 @@ const timelineSvg = (t) => {
 /**
  * mount(container, {manifest, trigger, themeMount(el)}). `trigger` is the slot that receives the
  * Method button. A modal dialog per the APG: focus to the title, Tab trapped, Escape and the scrim
- * close it, focus returns to the trigger. Returns {open(returnTo?), close(), update({manifest}), destroy()}.
+ * close it, focus returns to the trigger. Returns {open(returnTo?), close(), update({manifest, caveats}), destroy()}.
  */
 export const mount = (container, deps) => {
   let manifest = deps.manifest;
+  let caveats = null;
   let returnTo = null;
   let isOpen = false;
 
   const build = () => {
-    const m = methodModel(manifest);
+    const m = methodModel(manifest, { caveats });
     const t = timelineModel(manifest);
     const section = (title, ...body) => h('section', { class: 'drawer-section' }, h('h3', { text: title }), ...body);
     const title = h('h2', { id: 'drawer-title', tabindex: '-1', text: 'Two satellite records, one calendar' });
@@ -154,7 +162,7 @@ export const mount = (container, deps) => {
       h('p', { class: 'note', text: `${m.status} Method: ${m.method}.` }),
       section('Unit', h('p', { text: m.unit }), h('p', { text: m.grid })),
       m.sensors.length > 0 && section('Sensor dates', h('ul', {}, m.sensors.map((s) => h('li', {}, h('strong', { text: `${s.label} ` }), s.text)))),
-      section('Caveats', h('ul', {}, m.caveats.map((c) => h('li', {}, h('strong', { text: `${c.short} ` }), c.long, c.preliminary ? h('span', { class: 'tag', text: 'Preliminary' }) : null)))),
+      section(m.caveatsTitle, h('ul', {}, m.caveats.map((c) => h('li', {}, h('strong', { text: `${c.short} ` }), c.long, c.preliminary ? h('span', { class: 'tag', text: 'Preliminary' }) : null)))),
       // The mark's key sits apart from the data sections so its colors are not read as a scale.
       h('section', { class: 'drawer-section logo-section' }, h('h3', { text: 'The logo' }),
         h('div', { class: 'flame-key' }, mark('mark mark-key'), h('div', {},
@@ -166,7 +174,8 @@ export const mount = (container, deps) => {
       deps.hasRegions?.() && h('section', { class: 'drawer-section', id: 'method-regions' },
         h('h3', { tabindex: '-1', text: 'Regions' }), ...REGIONS_NOTE.map((t) => h('p', { text: t }))),
       h('section', { class: 'drawer-section', id: 'method-drawn' }, h('h3', { tabindex: '-1', text: 'Drawn areas' }), h('p', { text: DRAWN_AREA_NOTE })),
-      section('Data', m.version && h('p', { class: 'mono', text: `Data version: ${m.version}` }), m.domain && h('p', { text: m.domain }), m.citation && h('p', { text: m.citation }), h('p', { text: m.acknowledgment }),
+      section('Data', m.version && h('p', { class: 'mono', text: `Data version: ${m.version}` }), m.domain && h('p', { text: m.domain }), m.citation && h('p', { text: m.citation }), m.acknowledgment && h('p', { text: m.acknowledgment }),
+        h('p', {}, h('a', { href: m.methodUrl, rel: 'noopener noreferrer', target: '_blank', text: 'Full method (docs/method.md on GitHub)' })),
         deps.hasRegions?.() && h('p', { text: REGIONS_CREDIT }),
         m.synthetic && h('p', { class: 'synth-note', text: `${m.synthetic.label}. ${m.synthetic.sentence}` })),
       section('Theme', theme));
@@ -219,7 +228,11 @@ export const mount = (container, deps) => {
   return {
     open,
     close,
-    update: (next) => { manifest = next.manifest ?? manifest; },
+    // `caveats: null` (no area open) falls back to the build's general caveats.
+    update: (next) => {
+      manifest = next.manifest ?? manifest;
+      if ('caveats' in next) caveats = next.caveats;
+    },
     destroy: () => { close(); deps.trigger?.replaceChildren(); },
   };
 };

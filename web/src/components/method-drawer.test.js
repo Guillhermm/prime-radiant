@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DRAWN_AREA_NOTE, LANCE_ACKNOWLEDGMENT, REGIONS_CREDIT, REGIONS_NOTE, STEPS, TIMELINE, methodModel, statusText, timelineModel } from './method-drawer.js';
-import { NO_GATES } from '../../../core/caveats.js';
+import { DRAWN_AREA_NOTE, REGIONS_CREDIT, REGIONS_NOTE, STEPS, TIMELINE, methodModel, statusText, timelineModel } from './method-drawer.js';
+import { NO_GATES, caveat } from '../../../core/caveats.js';
+import { CITATION, FIRMS_ACKNOWLEDGMENT } from '../../../core/citation.js';
 
 const manifest = {
   dataVersion: 'v1', citation: 'FIRMS cite', last_month: '2025-12',
@@ -18,7 +19,9 @@ test('model carries unit, grid assumption, sensor dates, domain, citation and ac
   assert.deepEqual(m.sensors[0], { label: 'MODIS', text: '2000-11 to 2025-12 (Terra from 2000-11, Aqua from 2002-07)' });
   assert.match(m.domain, /ne10m-brazil, version 5\.1\.2/);
   assert.equal(m.citation, 'FIRMS cite');
-  assert.equal(m.acknowledgment, LANCE_ACKNOWLEDGMENT);
+  assert.equal(m.acknowledgment, FIRMS_ACKNOWLEDGMENT, 'a citation without the acknowledgment gets it added');
+  assert.equal(methodModel({ ...manifest, citation: CITATION }).acknowledgment, null, 'never twice');
+  assert.match(m.methodUrl, /github\.com\/Guillhermm\/prime-radiant\/blob\/main\/docs\/method\.md/);
   assert.equal(m.version, 'v1');
   assert.equal(m.method, 'ratio-of-sums, version 1');
 });
@@ -27,10 +30,23 @@ test('gate V1 passed: no Preliminary badge, a validated status, core caveats wit
   const m = methodModel(manifest);
   assert.equal(m.preliminary, false);
   assert.match(m.status, /validated by the science team \(gate V1/);
-  assert.equal(m.caveats.length, 10);
-  assert.deepEqual(m.caveats.filter((c) => c.preliminary).map((c) => c.id), ['nrt-unfiltered']);
+  assert.ok(!m.caveats.some((c) => c.id === 'not-validated'), 'no "not yet validated" caveat next to a validated status');
+  assert.ok(methodModel(manifest, { gates: NO_GATES }).caveats.some((c) => c.id === 'not-validated'));
   assert.equal(methodModel(manifest, { gates: NO_GATES }).preliminary, true);
   assert.match(statusText(NO_GATES), /preliminary/);
+});
+
+test('caveats: only those the build implies without an area, the area\'s own when one is open', () => {
+  const clipped = methodModel(manifest).caveats.map((c) => c.id);
+  assert.ok(clipped.includes('domain-only') && !clipped.includes('global-extent'));
+  assert.ok(!clipped.some((id) => ['regional-ratio', 'nrt-unfiltered', 'estimated-before-viirs'].includes(id)), 'area-specific items wait for an area');
+  const global = methodModel({ ...manifest, domain: undefined }).caveats.map((c) => c.id);
+  assert.ok(global.includes('global-extent') && !global.includes('domain-only'));
+  const area = [caveat('unit-fire-cell-days'), caveat('regional-ratio'), caveat('anomaly-rule')];
+  const m = methodModel(manifest, { caveats: area });
+  assert.deepEqual(m.caveats.map((c) => c.id), ['unit-fire-cell-days', 'regional-ratio'], 'kind caveat only');
+  assert.equal(m.caveatsTitle, 'Caveats for this area');
+  assert.equal(methodModel(manifest).caveatsTitle, 'Caveats');
 });
 
 test('manifest acknowledgment wins and absent fields are skipped', () => {

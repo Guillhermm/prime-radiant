@@ -59,6 +59,10 @@ test('footer names the authors with accents, the Apache-2.0 notice and the three
   assert.doesNotMatch(JSON.stringify(FOOTER), /all rights reserved/i);
   assert.equal(FOOTER.attributions.length, 3);
   assert.ok(FOOTER.attributions.some((a) => a.includes('OpenStreetMap contributors')));
+  assert.ok(FOOTER.attributions.some((a) => a.includes('Natural Earth (public domain)')));
+  assert.doesNotMatch(JSON.stringify(FOOTER.attributions), /Details in NOTICE/, 'NOTICE is not deployed: it is a GitHub link');
+  const hrefs = FOOTER.links.map((l) => l.href);
+  for (const f of ['', '/blob/main/NOTICE', '/blob/main/docs/method.md']) assert.ok(hrefs.includes(`https://github.com/Guillhermm/prime-radiant${f}`));
 });
 
 test('Home and every view have a bottom-bar icon, and the footer links are https', () => {

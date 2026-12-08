@@ -116,6 +116,13 @@ is partial because it starts on the 4th.
 `manifest.acquisition_days` (`{Terra: {"YYYY-MM": n}, Aqua, SNPP, NOAA20}`) lists the
 counts; it is optional and the schema does not require it.
 
+`manifest.citation` is `CITATION` from `core/citation.js`: the FIRMS acknowledgment, the algorithm papers
+(Giglio et al. 2016, Schroeder et al. 2014) and the product DOIs: MODIS MCD14ML
+(doi:10.5067/FIRMS/MODIS/MCD14ML); the FIRMS VIIRS archive has no DOI of its own, so its upstream products
+VNP14IMG (doi:10.5067/VIIRS/VNP14IMG.002) and VJ114IMG (doi:10.5067/VIIRS/VJ114IMG.002) are named. All three
+resolved on doi.org on 2026-12-08. Manifests built before then end with "no product DOI found for them"; the
+app swaps that sentence for the current one (`currentCitation`).
+
 Assumption: the input is the full archive of the satellite over the whole region the
 files cover (country or global), so a day with zero records in the whole input means the
 satellite did not acquire. A real acquisition day with no detection anywhere in the input

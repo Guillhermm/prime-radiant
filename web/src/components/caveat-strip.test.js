@@ -22,5 +22,5 @@ test('static-source line: only when the area warns (gate V9 rule W)', () => {
   assert.equal(staticLine(null), null);
   assert.equal(staticLine({ share: 0.3, warn: false }), null);
   assert.equal(staticLine({ share: 0.214, warn: true }),
-    'Persistent industrial heat sources are common here (21% of past detections were removed). Near-real-time months may count new sources as fire.');
+    'Persistent industrial heat sources are common here (21% of past detections were removed). Sources that appeared after 2025 may be counted as fire, in standard as well as near-real-time months.');
 });

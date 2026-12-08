@@ -15,7 +15,7 @@ test('observed cell: value, density, provenance, no median says so instead of a 
   const m = detailModel(obs, { aoiCells: 1000 });
   assert.equal(m.title, 'September 2012');
   assert.equal(m.value, '1,204');
-  assert.equal(m.density, '1,204 per 1,000 cells');
+  assert.equal(m.density, '1,204 per 1,000 grid cells');
   assert.equal(m.provenance, 'VIIRS S-NPP, observed');
   assert.equal(m.compare, null);
   assert.equal(m.noMedian, NO_MEDIAN);
@@ -98,7 +98,8 @@ test('anomaly layer adds percentile rank and flag; counts layer does not', () =>
 test('satellites in orbit come from the manifest and the month', () => {
   assert.deepEqual(satellitesInOrbit(manifest, '2001-05').map((s) => s.text), ['Terra since Nov 2000']);
   assert.deepEqual(satellitesInOrbit(manifest, '2026-11'), [], 'past the coverage nothing is listed');
-  assert.deepEqual(satellitesInOrbit(manifest, '2024-09').map((s) => [s.label, s.text]), [['MODIS', 'Terra since Nov 2000, Aqua since Jul 2002'], ['VIIRS', 'S-NPP since Jan 2012, NOAA-20 since Apr 2018']]);
+  assert.deepEqual(satellitesInOrbit(manifest, '2024-09').map((s) => [s.label, s.text]), [['MODIS', 'Terra since Nov 2000, Aqua since Jul 2002'], ['VIIRS', 'S-NPP since Jan 2012, NOAA-20 since Apr 2018, NOAA-21 since Nov 2022 (data not used)']]);
+  assert.doesNotMatch(satellitesInOrbit(manifest, '2022-10').map((s) => s.text).join(), /NOAA-21/, 'not before its launch');
   assert.deepEqual(satellitesInOrbit(manifest, '1999-01'), []);
   assert.deepEqual(satellitesInOrbit(null, '2024-09'), []);
 });

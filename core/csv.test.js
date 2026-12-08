@@ -134,3 +134,11 @@ test('R window in the header is the fitted span when given', () => {
   const out = toCsv('calendar', cells, { ...meta, R: { ...meta.R, fit: { from: '2012-02', to: '2021-12' } } });
   assert.match(out, /# R: .*window=2012-02\.\.2021-12/);
 });
+
+test('optional provenance lines appear only when given, after the caveats', () => {
+  const plain = toCsv('calendar', [], {}).split('\r\n');
+  assert.ok(!plain.some((l) => /^# (app url|method notes|acknowledgment|credits):/.test(l)));
+  const lines = toCsv('calendar', [], { url: 'https://x/#aoi=bbox:1%2C2%2C3%2C4', methodUrl: 'https://m', acknowledgment: 'Ack.', credits: 'NE.' }).split('\r\n');
+  const at = lines.findIndex((l) => l.startsWith('# caveats:'));
+  assert.deepEqual(lines.slice(at + 1, at + 5), ['# app url: https://x/#aoi=bbox:1%2C2%2C3%2C4', '# method notes: https://m', '# acknowledgment: Ack.', '# credits: NE.']);
+});
