@@ -410,6 +410,8 @@ Caveat fields, written so the app never hard-codes a month (`core/schema.js` `va
 
 ## Area API gap fill, 2026-01-01 to 2026-10-31 (2026-11-17)
 
+The `publish-data` workflow no longer fixes the years: `tools/fetch-country.mjs --to latest` finds the newest year whose three yearly zips exist (HEAD per file; FIRMS answers 404 for an unpublished year, observed 2026-12-08 for 2026 and 2027), and the area API fills from January of the next year to the last complete month into `raw/area`. The dates and the `raw/area-2026` paths below are the 2026 backfill and the local Brazil refresh.
+
 `node tools/fetch-area.mjs --from 2026-01-01 --to 2026-10-31` fills the gap after the 2025 country files from the FIRMS area API
 (`MAP_KEY` from the environment or `.env`, never logged or written). Five-day windows over the Brazil domain bbox (the server
 answered "Invalid day range. Expects [1..5]" to 10), SP where it exists, else NRT: MODIS SP to 2026-08-31, VIIRS SP (S-NPP and

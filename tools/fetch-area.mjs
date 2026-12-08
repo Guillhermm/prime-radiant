@@ -1,6 +1,6 @@
 // Fills the archive gap after the yearly country files with the FIRMS area API (needs MAP_KEY in the
 // environment or in .env; the key is never logged, written or left in an error message).
-//   node tools/fetch-area.mjs --from 2026-01-01 --to 2026-10-31 [--out raw/area-2026] [--delay 1500]
+//   node tools/fetch-area.mjs --from 2026-01-01 --to 2026-10-31 [--out raw/area] [--delay 1500]
 //       [--world | --bbox w,s,e,n]   (default: the Brazil domain box)
 // Pacing: before each request the key's transaction count is read from /mapserver/mapkey_status; when the
 // request (estimated at TX_PER_DAY_WORLD per day and product for the whole world, 1 per day otherwise)
@@ -201,7 +201,7 @@ export const domainBbox = async (file = 'pipeline/domain/brazil.geojson') => {
 };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { values } = parseArgs({ options: { from: { type: 'string' }, to: { type: 'string' }, out: { type: 'string', default: 'raw/area-2026' }, delay: { type: 'string', default: '1500' }, world: { type: 'boolean', default: false }, bbox: { type: 'string' } } });
+  const { values } = parseArgs({ options: { from: { type: 'string' }, to: { type: 'string' }, out: { type: 'string', default: 'raw/area' }, delay: { type: 'string', default: '1500' }, world: { type: 'boolean', default: false }, bbox: { type: 'string' } } });
   const delay = Number(values.delay);
   if (!validDate(values.from) || !validDate(values.to) || values.from > values.to || !(delay >= 0)) {
     console.error('fetch-area: --from and --to are required, as real YYYY-MM-DD dates, from <= to; --delay is milliseconds >= 0');
