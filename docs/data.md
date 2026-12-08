@@ -116,6 +116,13 @@ is partial because it starts on the 4th.
 `manifest.acquisition_days` (`{Terra: {"YYYY-MM": n}, Aqua, SNPP, NOAA20}`) lists the
 counts; it is optional and the schema does not require it.
 
+`manifest.citation` is `CITATION` from `core/citation.js`: the FIRMS acknowledgment, the algorithm papers
+(Giglio et al. 2016, Schroeder et al. 2014) and the product DOIs: MODIS MCD14ML
+(doi:10.5067/FIRMS/MODIS/MCD14ML); the FIRMS VIIRS archive has no DOI of its own, so its upstream products
+VNP14IMG (doi:10.5067/VIIRS/VNP14IMG.002) and VJ114IMG (doi:10.5067/VIIRS/VJ114IMG.002) are named. All three
+resolved on doi.org on 2026-12-08. Manifests built before then end with "no product DOI found for them"; the
+app swaps that sentence for the current one (`currentCitation`).
+
 Assumption: the input is the full archive of the satellite over the whole region the
 files cover (country or global), so a day with zero records in the whole input means the
 satellite did not acquire. A real acquisition day with no detection anywhere in the input
@@ -234,6 +241,38 @@ the full global build itself has not been run yet. The Brazil build through the 
 The build also writes `global.json`, the whole-world fallback level (method 4.3) computed with
 `core/aggregate.js` from the 1 deg tiles, so the app loads only the coarse tiles of the ring around
 an area instead of all of them (`core/schema.js` `validateGlobalLevel`).
+
+## Version index (`versions.json`)
+
+`pipeline/publish.js` writes `versions.json` at the bucket root (`max-age=300`) on every archive publish, before the root manifest switch. It lists the archive versions kept in `v/` (the live one and the previous one), newest first (by `generated_at`):
+
+```json
+[{ "dataVersion": "202611151751", "generated_at": "2026-11-15T17:51:00Z", "last_month": "2026-10", "nrt_months": { "modis": [], "viirs": [], "noaa20": ["2026-10"] } }]
+```
+
+`nrt_months` is the manifest's per-sensor object, or `null` when the manifest has none. `core/schema.js` `validateVersions` checks the shape. Each publish merges the new manifest into the previous file; if the file is missing or invalid it is rebuilt from the `v/*/manifest.json` files in the bucket (invalid manifests skipped). Entries whose version is no longer in the bucket are dropped, so every entry is fetchable at `data/v/{dataVersion}/`. The app does not read it yet (planned: citation links).
+
+### Persistent cells for the per-area warning (`persistent.json`, gate V10 rule P)
+
+`pipeline/build.js` writes `persistent.json` on every build, mask or not (`pipeline/persistent.js`; the manifest lists it as `persistent: {file, from, to, rule}`, validated by `validatePersistent`, uploaded and checked by `publish.js` with the rest of the build). The window is the last 12 months of the build, `manifest.last_month` and the 11 before it, NRT months included. It holds `{schema, dataVersion, unit: "fire-cell-days", from, to, rule, series, cells: [[x, y, fcd]]}` with the 0.1 deg cell index of `masked.json` (`x = floor((lon + 180) / 0.1)`, `y = floor((lat + 90) / 0.1)`), only for flagged cells. Rule (`core/persistent.js`, thresholds as in `docs/gates/V10.md`): per month, share = fire-cell-days / acquisition days, taken as the minimum over the sensors with at least 20 acquisition days that month (S-NPP key `SNPP`, NOAA-20 key `NOAA20`); a month counts at share 0.25 or more; a cell is flagged with at least 10 counting months that cover Dec-Feb, Mar-May, Jun-Aug and Sep-Nov. A missing tile row is 0 inside a sensor's 20+ day months.
+
+`fcd` and the area total use one series, given per window month in `series`: S-NPP where it has 20 or more acquisition days, else NOAA-20, else `null` (the month adds nothing). So `fcd` is the cell's sum of that series over the window, and the app sums the same series over the area's tiles for the denominator. The app calls `persistentInBbox(doc, bbox)` (`{cells, fcd}`, cell centers inside the bbox; areas above the fine cap use it too, the list is short), then `persistentShare(fcd, total)` and `persistentWarns(cells)` (`core/persistent.js`). The web app loads it like `masked.json` and shows the line (`web/src/view-data.js` `persistentSources`, `docs/ux.md`).
+
+### Hotspot export of the last complete month (`hotspots/`)
+
+`pipeline/build.js` writes the individual FIRMS detections of one month, for researchers who want rows rather than counts (`pipeline/hotspots.js`). The month is the last complete calendar month of the input: `manifest.last_month` when the newest row is on its last day, else the month before (a build in mid-April exports March). A sensor partial that month, such as S-NPP in 2026-11, just has fewer rows. `build.js --hotspots-month YYYY-MM` names the month up front (the publish workflow passes the last complete month): only that month's rows are spilled to the temporary folder, which keeps a global build from writing every year's newest months, and the month is exported only when the input reaches its last day, else nothing is exported and the reason is logged. One file per 10 deg tile with the archive's tile ids, `hotspots/x{tx}y{ty}.json`:
+
+```json
+{"schema":1,"month":"2026-10","fields":["latitude","longitude","acq_date","acq_time","sensor","satellite","confidence","frp","daynight","type","product"],"rows":[
+[-3.049,-39.9295,"2026-10-01","0412","viirs","SNPP","n",1.5,"N",null,"NRT"]
+]}
+```
+
+The manifest gets `hotspots: {month, tiles: [ids], fields, count}` (absent when the month has no rows); `core/schema.js` `validateManifest` and `validateHotspots` check it, and `pipeline/publish.js` validates every listed tile, checks that the rows add up to `count`, and uploads them under the version like the tiles. Fields: `sensor` is `modis`, `viirs` or `noaa20`; `satellite` is `Terra`, `Aqua`, `SNPP` or `NOAA20` (NOAA-21 rows are not exported, as they are not binned); `acq_time` is `HHMM` UTC; `confidence` as in the file (MODIS 0-100, VIIRS `l`/`n`/`h`); `frp` in MW, 1 decimal; latitude and longitude with 4 decimals; `daynight` `D`/`N`; `product` is `SP` (archive and standard processing) or `NRT`, from the source file or folder name (`*nrt*`).
+
+These are raw rows. The static-source mask is not applied and `type` is kept (0 vegetation fire, 1 other static land source, 2 offshore, 3 volcano), so a row can be one the tiles dropped; filter on `type` and the static-source mask method (gate G2) to reproduce the tile counts. The bbox and domain of the build still clip the rows. `type` is `null` for NRT rows: the raw NRT files have none, and the area API NRT files carry a placeholder 0 that `tools/fetch-area.mjs` adds so the build can read them. A detection read from both an SP and an NRT file is kept once, as SP. There is no deduplication of other kinds: two overpasses of one place are two rows.
+
+Memory: the main pass appends each row to a temporary folder (one file per month and tile, only the newest three months, since the export month is known when the input ends), and the export reads one tile at a time. A 256 MB heap limit builds the sample below. Size, measured on the Brazil area API files (`raw/area-2026`, NRT months, bbox -74.02,-33.75,-28.87,5.27, 2026-10): 559,810 rows in 25 tiles, 44.2 MB as written, 5.2 MB gzip (-9), about 9 bytes per row compressed. A global month at that ratio is about 30 MB gzip for roughly 3.3 million rows; the global figure is an extrapolation, not measured. Build peak RSS on the sample went from 361 MB to 491 MB. The web app does not read these files yet: planned (the UI link and download).
 
 ## Overview for the place picker (overview.json)
 

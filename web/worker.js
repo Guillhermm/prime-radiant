@@ -1,4 +1,4 @@
-import { SHELL_CACHE, DATA_CACHE, shellUrls, routeFor, staleCaches } from './src/sw-lib.js';
+import { SHELL_CACHE, DATA_CACHE, shellUrls, routeFor, staleCaches, networkFirst, shellResponse } from './src/sw-lib.js';
 
 const scope = self.registration.scope;
 
@@ -19,30 +19,10 @@ self.addEventListener('message', (event) => {
   if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
-const networkFirst = async (request) => {
-  const cache = await caches.open(DATA_CACHE);
-  try {
-    const res = await fetch(request);
-    if (res.ok) cache.put(request, res.clone());
-    return res;
-  } catch (err) {
-    const hit = await cache.match(request);
-    if (hit) return hit;
-    throw err;
-  }
-};
-
-const shellResponse = async (request) => {
-  const cache = await caches.open(SHELL_CACHE);
-  const hit = await cache.match(request, { ignoreSearch: true });
-  const refresh = fetch(request).then((res) => { if (res.ok) cache.put(request.url.split('?')[0], res.clone()); return res; });
-  if (hit) { refresh.catch(() => {}); return hit; }
-  return refresh;
-};
-
 self.addEventListener('fetch', (event) => {
   const route = routeFor(event.request, scope);
-  if (route === 'network-first') event.respondWith(networkFirst(event.request));
-  else if (route === 'shell') event.respondWith(shellResponse(event.request));
+  const deps = (name) => caches.open(name).then((cache) => ({ cache, fetch: (r) => fetch(r), waitUntil: (p) => { try { event.waitUntil(p); } catch { /* event already settled */ } } }));
+  if (route === 'network-first') event.respondWith(deps(DATA_CACHE).then((d) => networkFirst(event.request, d)));
+  else if (route === 'shell') event.respondWith(deps(SHELL_CACHE).then((d) => shellResponse(event.request, d)));
   // 'network-only' and 'bypass': no respondWith, the browser fetches as usual and nothing is stored.
 });

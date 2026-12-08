@@ -70,7 +70,7 @@ test('static sources (gate V9 rule W): the item only when asked, the warning in 
   assert.ok(caveatsFor({ series: {} }, { staticSources: true }).some((c) => c.id === 'static-sources' && !c.preliminary));
   assert.match(caveat('static-sources').long, /5% or more .*\(at least 10 fire-cell-days\)/);
   assert.equal(staticSourcesWarning(0.056),
-    'Persistent industrial heat sources are common here (6% of past detections were removed). Near-real-time months may count new sources as fire.');
+    'Persistent industrial heat sources are common here (6% of past detections were removed). Sources that appeared after 2025 may be counted as fire, in standard as well as near-real-time months.');
   assert.match(staticSourcesWarning(0.998), /\(99% of past/);
   assert.match(staticSourcesWarning(1), /\(100% of past/);
 });

@@ -8,15 +8,15 @@
  *
  * Bucket layout: v/{dataVersion}/... holds one build, immutable; manifest.json at the root
  * names the live one. The root manifest is written last, after every versioned key is listed
- * back, so the switch is atomic for readers. Only the current and the previous version are
- * kept. Logs carry keys and counts, never credentials or request URLs.
+ * back, so the switch is atomic for readers. Only the new and the previous archive version are kept
+ * (KEEP_ARCHIVE_VERSIONS); versions.json at the root indexes them. live/v/ keeps the current and the previous version. Logs carry keys and counts, never credentials or request URLs.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, createHmac } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { validateManifest, validateTile, validateDomain, validateMasked, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile } from '../core/schema.js';
+import { validateManifest, validateTile, validateDomain, validateMasked, validatePersistent, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile, validateVersions, validateHotspots } from '../core/schema.js';
 
 export const IMMUTABLE = 'public, max-age=31536000, immutable';
 export const ROOT_CACHE = 'public, max-age=300';
@@ -121,7 +121,7 @@ const walk = (dir, rel = '') => fs.readdirSync(path.join(dir, rel), { withFileTy
 
 /**
  * Reads a build directory and validates it with core's schema: the manifest, both tile levels of
- * every manifest tile, the domain when the manifest names one, and overview.json and places.json when present. Throws on the first file that
+ * every manifest tile, the hotspot tiles when the manifest lists them, the domain when the manifest names one, and overview.json and places.json when present. Throws on the first file that
  * fails, with every error of that file.
  * @returns {{manifest: object, files: string[]}} files relative to `dir`, POSIX separators
  */
@@ -141,12 +141,24 @@ export const loadBuild = (dir) => {
       check(rel, validateTile(read(rel), { manifest, res }));
     }
   }
+  if (manifest.hotspots) {
+    let rows = 0;
+    for (const id of manifest.hotspots.tiles) {
+      const rel = `hotspots/${id}.json`;
+      if (!files.includes(rel)) throw new Error(`publish: ${rel} is listed in the manifest but missing`);
+      const h = read(rel);
+      check(rel, validateHotspots(h, { tile: id, manifest }));
+      rows += h.rows.length;
+    }
+    if (rows !== manifest.hotspots.count) throw new Error(`publish: hotspots hold ${rows} rows but the manifest says ${manifest.hotspots.count}`);
+  }
   if (manifest.domain) {
     if (!files.includes(manifest.domain.file)) throw new Error(`publish: ${manifest.domain.file} is named in the manifest but missing`);
     check(manifest.domain.file, validateDomain(read(manifest.domain.file)));
   }
   if (files.includes('overview.json')) check('overview.json', validateOverview(read('overview.json')));
   if (files.includes('masked.json')) check('masked.json', validateMasked(read('masked.json')));
+  if (files.includes('persistent.json')) check('persistent.json', validatePersistent(read('persistent.json')));
   if (files.includes('places.json')) check('places.json', validatePlaces(read('places.json')));
   if (files.includes('global.json')) check('global.json', validateGlobalLevel(read('global.json'), { manifest }));
   return { manifest, files };
@@ -162,14 +174,47 @@ const pool = async (items, n, fn) => {
   }));
 };
 
-/** Versions to keep: the new one and the previous live one (or, re-publishing it, the newest other). */
+const versionEntry = (m) => ({ dataVersion: m.dataVersion, generated_at: m.generated_at, last_month: m.last_month, nrt_months: m.nrt_months ?? null });
+
+/**
+ * The new versions.json: the previous one (or, when it is missing or invalid, one rebuilt from the
+ * v/ manifests in the bucket) plus this build, deduplicated, newest first, limited to the versions in `keep` when given.
+ */
+export const updateVersions = async (r2, manifest, keep = null) => {
+  const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
+  const old = parse(await r2.get('versions.json'));
+  let entries = old && !validateVersions(old).length ? old : null;
+  if (!entries) {
+    entries = [];
+    for (const p of (await r2.list('v/', { delimiter: '/' })).prefixes) {
+      const m = parse(await r2.get(`${p}manifest.json`));
+      if (m && !validateManifest(m).length) entries.push(versionEntry(m));
+    }
+  }
+  const byVersion = new Map(entries.map((x) => [x.dataVersion, x]));
+  byVersion.set(manifest.dataVersion, versionEntry(manifest));
+  const out = [...byVersion.values()].filter((x) => !keep || keep.has(x.dataVersion)).sort((a, b) => (a.generated_at === b.generated_at ? (a.dataVersion < b.dataVersion ? 1 : -1) : a.generated_at < b.generated_at ? 1 : -1));
+  const errors = validateVersions(out);
+  if (errors.length) throw new Error(`publish: versions.json fails validation: ${errors[0].code} ${errors[0].path}`);
+  return out;
+};
+
+/** About 0.61 GB each (build 202612080210): only the live version and the one before it, for a rollback. */
+export const KEEP_ARCHIVE_VERSIONS = 2;
+
+/** Archive versions to keep: the newest `n` (names are UTC timestamps, so they sort by age), always with the new and the previous live one. */
+export const archiveKeep = (current, previous, present, n = KEEP_ARCHIVE_VERSIONS) => new Set([
+  ...[...new Set([...present, current])].sort().reverse().slice(0, n), current, ...(previous ? [previous] : []),
+]);
+
+/** Live versions to keep: the new one and the previous live one (or, re-publishing it, the newest other). */
 export const keepVersions = (current, previous, present) => {
   const prev = previous && previous !== current ? previous : present.filter((v) => v !== current).sort().at(-1);
   return new Set([current, prev].filter(Boolean));
 };
 
 /**
- * Upload, verify, switch, prune. Returns a summary; with `dryRun` nothing is sent.
+ * Upload, verify, index, switch, prune archive versions past the newest KEEP_ARCHIVE_VERSIONS. Returns a summary; with `dryRun` nothing is sent.
  * @param {{dir: string, env: object, fetchFn?: typeof fetch, dryRun?: boolean, log?: (s: string) => void}} o
  */
 export const publish = async ({ dir, env, fetchFn = fetch, dryRun = false, log = console.log }) => {
@@ -198,18 +243,22 @@ export const publish = async ({ dir, env, fetchFn = fetch, dryRun = false, log =
   if (missing.length) throw new Error(`publish: ${missing.length} keys missing after upload (first: ${missing[0]}); the live manifest was not changed`);
   log(`publish: ${expected.length} keys verified`);
 
+  const present = (await r2.list('v/', { delimiter: '/' })).prefixes.map((p) => p.slice(2, -1));
+  const keep = archiveKeep(version, previous, present);
+  const index = await updateVersions(r2, manifest, keep);
+  await r2.put('versions.json', JSON.stringify(index), { contentType: TYPES['.json'], cacheControl: ROOT_CACHE });
+  log(`publish: versions.json lists ${index.length} versions`);
+
   await r2.put('manifest.json', root, { contentType: TYPES['.json'], cacheControl: ROOT_CACHE });
   log(`publish: manifest.json now points at ${prefix}`);
 
-  const present = (await r2.list('v/', { delimiter: '/' })).prefixes.map((p) => p.slice(2, -1));
-  const keep = keepVersions(version, previous, present);
   const drop = present.filter((v) => !keep.has(v));
   for (const v of drop) {
     const { keys } = await r2.list(`v/${v}/`);
     await pool(keys, CONCURRENCY, (k) => r2.del(k));
-    log(`publish: removed v/${v}/ (${keys.length} keys)`);
+    log(`publish: removed v/${v}/ (${keys.length} keys), past the newest ${KEEP_ARCHIVE_VERSIONS}`);
   }
-  return { version, previous, kept: [...keep], removed: drop, sent: true };
+  return { version, previous, versions: index.map((x) => x.dataVersion), removed: drop, sent: true };
 };
 
 /**

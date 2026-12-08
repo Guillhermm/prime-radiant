@@ -12,11 +12,12 @@ const opts = { domainFile: path.join(root, 'domain', 'box.geojson'), inputs, mon
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'pr-build-'));
 const read = (...p) => fs.readFileSync(path.join(...p), 'utf8');
 const rels = ['manifest.json', 'domain.json', 'tiles/0.1/x17y13.json', 'tiles/1/x17y13.json'];
+const goldenRels = [...rels, 'hotspots/x17y13.json'];
 
 test('fixture CSVs build to the golden files, byte for byte', async () => {
   const out = tmp();
   await build({ ...opts, outDir: out });
-  for (const r of rels) assert.equal(read(out, r), read(root, 'golden', r), r);
+  for (const r of goldenRels) assert.equal(read(out, r), read(root, 'golden', r), r);
 });
 test('golden tiles equal the hand-kept fixture tiles', () => {
   for (const r of rels.slice(1)) assert.equal(read(root, 'golden', r), read(root, r));

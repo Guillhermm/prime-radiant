@@ -49,7 +49,7 @@ let current = null;
 
 /**
  * Shows one toast at the bottom right (bottom center on phone), replacing any toast on screen.
- * kind 'error' goes to the alert region and stays longer. Hover or focus pauses the countdown and
+ * kind 'error' goes to the alert region and stays longer; 'info' (work under way) has the info icon. Hover or focus pauses the countdown and
  * its progress bar; the close button dismisses it. Returns {dismiss()}.
  */
 export const show = (message, { kind = 'success', ms = TOAST[kind] ?? TOAST.success } = {}) => {
@@ -59,7 +59,7 @@ export const show = (message, { kind = 'success', ms = TOAST[kind] ?? TOAST.succ
   bar.style.setProperty('--toast-ms', `${ms}ms`);
   const close = h('button', { type: 'button', class: 'toast-close', 'aria-label': 'Dismiss' }, icon('close'));
   const el = h('div', { class: `toast toast-${kind}` },
-    icon(kind === 'error' ? 'warning' : 'check', 'toast-icon'), h('span', { class: 'toast-msg', text: message }), close, bar);
+    icon({ error: 'warning', info: 'info' }[kind] ?? 'check', 'toast-icon'), h('span', { class: 'toast-msg', text: message }), close, bar);
   // Closing removes the focused button, so focus goes back where it came from instead of to <body>.
   let returnTo = null;
   const dismiss = () => {

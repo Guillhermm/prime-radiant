@@ -3,6 +3,7 @@
  *   node pipeline/build.js --in raw/country --in raw/firms-2026 --out data/ [--bbox w,s,e,n]
  *     [--domain pipeline/domain/brazil.geojson] [--admin1 pipeline/domain/brazil-admin1.geojson]
  *     [--products raw/area-2026/products.json]  (writes nrt_months to the manifest)
+ *     [--hotspots-month YYYY-MM]  (spill only that month's hotspot rows; nothing is exported when the input ends before its last day)
  * With --domain, records outside the polygon are dropped (clipped_by_domain) after the bbox
  * prefilter and domain.json is written next to the manifest. Coverage still counts them.
  * Archive files only: NRT records (no `type` field) are skipped and counted. One year at a
@@ -10,6 +11,8 @@
  * a year is dropped once its files are binned. Files with no year in either come last.
  * A first pass over the same files builds the static-source mask (pipeline/static-mask.js); type-0
  * records in a masked cell are dropped and counted as static_masked. `staticMask: false` skips it.
+ * The same pass keeps the individual records (any type, no mask) of the last complete month for
+ * the hotspot export (pipeline/hotspots.js): hotspots/x{tx}y{ty}.json and manifest.hotspots.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,6 +30,8 @@ import { regionOf, writeOverview } from './overview.js';
 import { createPlaces } from './places.js';
 import { writePlaces } from './gazetteer.js';
 import { writeGlobalLevel } from './levels.js';
+import { buildPersistent, persistentInfo } from './persistent.js';
+import { createHotspots, productOf } from './hotspots.js';
 import { createMaskedTally, MASKED_WINDOW } from './masked.js';
 import { createMaskBuilder, maskKey, serializeMask, STATIC_MASK } from './static-mask.js';
 
@@ -51,9 +56,9 @@ export function inBbox([w, s, e, n], lon, lat) {
 
 /**
  * @param {{inputs: string[], outDir: string, bbox?: number[], month0?: string, dataVersion?: string,
- *   generatedAt?: string, baseUrl?: string, domainFile?: string, admin1File?: string, staticMask?: boolean, productsFile?: string}} o
+ *   generatedAt?: string, baseUrl?: string, domainFile?: string, admin1File?: string, staticMask?: boolean, productsFile?: string, hotspotsMonth?: string}} o
  */
-export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVersion, generatedAt = new Date().toISOString(), baseUrl = 'data/', domainFile, admin1File, staticMask = true, productsFile }) {
+export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVersion, generatedAt = new Date().toISOString(), baseUrl = 'data/', domainFile, admin1File, staticMask = true, productsFile, hotspotsMonth }) {
   const t0 = performance.now();
   if (bbox) checkBbox(bbox);
   let clipper, domainBox, domainInfo, region = null;
@@ -99,18 +104,29 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
   const maskedTally = createMaskedTally(into.dedupe);
   const store = createStore();
   const coverage = createCoverage();
+  const hotspots = createHotspots({ month: hotspotsMonth });
   const reader = { read: 0, accepted: 0, rejected: {} };
   let clipped = 0;
   let clippedByDomain = 0;
   for (const y of order) {
     for (const f of groups.get(y)) {
       const rs = newStats();
+      const product = productOf(f);
+      rs.allTypes = true; // every type is read for the hotspot rows; the tiles still take type 0 only
+      rs.detail = true;
       rs.seen = (sat, day, hasType) => { if (hasType && day.slice(0, 7) >= month0) coverage.addDay(sat, day); };
       const tap = async function* () {
         for await (const rec of readFirms(f, rs)) {
+          if (rec.hasType && rec.type !== 0) {
+            rs.accepted--;
+            rs.rejected.type_excluded = (rs.rejected.type_excluded ?? 0) + 1;
+            if (inArea(rec)) hotspots.add(rec, product);
+            continue;
+          }
           if (rec.hasType && rec.utcDay.slice(0, 7) >= month0) coverage.add(rec);
           if (bbox && !inBbox(bbox, rec.lon, rec.lat)) { clipped++; continue; }
           if (clipper && !(inBbox(domainBox, rec.lon, rec.lat) && clipper.contains(rec.lon, rec.lat))) { clippedByDomain++; continue; }
+          hotspots.add(rec, product);
           if (mask && rec.hasType && mask.has(maskKey(rec.lat, rec.lon))) { staticMasked++; maskedTally.add(rec); continue; }
           yield rec;
         }
@@ -148,14 +164,18 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
     dataVersion: dataVersion ?? generatedAt.slice(0, 10).replaceAll('-', ''),
     masked: mask ? { file: 'masked.json', sensor: 'viirs', from: MASKED_WINDOW.from, to: MASKED_WINDOW.to } : undefined,
   });
+  manifest.persistent = persistentInfo(manifest);
   const written = writeTileSet(tileIds, countsFor, coverageIndexes(manifest), outDir);
   fs.mkdirSync(outDir, { recursive: true });
+  const exported = hotspots.finish(manifest, outDir);
+  if (exported) manifest.hotspots = exported;
   if (clipper) fs.writeFileSync(path.join(outDir, 'domain.json'), `${JSON.stringify(clipper.domain)}\n`);
   // The live job applies the same mask to near-real-time records, which carry no type.
   if (mask) {
     fs.writeFileSync(path.join(outDir, 'static-mask.json'), serializeMask(mask));
     fs.writeFileSync(path.join(outDir, 'masked.json'), `${JSON.stringify(maskedTally.result(manifest.dataVersion))}\n`);
   }
+  fs.writeFileSync(path.join(outDir, 'persistent.json'), `${JSON.stringify(buildPersistent(manifest, tileIds.map((id) => [id, countsFor(id)])))}\n`);
   fs.writeFileSync(path.join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   const admin1 = admin1File ? JSON.parse(fs.readFileSync(admin1File, 'utf8')) : null;
   const places = admin1 ? createPlaces(admin1) : null;
@@ -171,6 +191,7 @@ export async function build({ inputs, outDir, bbox, month0 = '2000-01', dataVers
     manifest,
     stats: {
       detections_in: reader.read, accepted: reader.accepted, rejected: reader.rejected, clipped_by_bbox: clipped, clipped_by_domain: clippedByDomain,
+      hotspots: exported && { month: exported.month, tiles: exported.tiles.length, rows: exported.count },
       static_masked: staticMasked, masked_cell_days: maskedTally.total(), static_mask: maskStats && { ...STATIC_MASK, ...maskStats },
       skipped: into.stats.skipped, bin_rejected: into.stats.rejected, duplicates: into.stats.duplicates,
       fire_cell_days: fcd, tiles: written.stats,
@@ -190,7 +211,7 @@ function joinBbox(argv) {
 async function main() {
   const { values } = parseArgs({ args: joinBbox(process.argv.slice(2)), options: {
     in: { type: 'string', multiple: true }, out: { type: 'string' }, bbox: { type: 'string' },
-    domain: { type: 'string' }, admin1: { type: 'string' }, 'no-static-mask': { type: 'boolean', default: false }, month0: { type: 'string' }, 'data-version': { type: 'string' }, 'base-url': { type: 'string' }, products: { type: 'string' },
+    domain: { type: 'string' }, admin1: { type: 'string' }, 'no-static-mask': { type: 'boolean', default: false }, month0: { type: 'string' }, 'data-version': { type: 'string' }, 'base-url': { type: 'string' }, products: { type: 'string' }, 'hotspots-month': { type: 'string' },
   } });
   if (!values.in?.length || !values.out) {
     console.error('usage: node pipeline/build.js --in <dir|file> [--in ...] --out <dir> [--bbox w,s,e,n] [--domain file.geojson] [--month0 YYYY-MM]');
@@ -199,7 +220,7 @@ async function main() {
   const bbox = values.bbox ? values.bbox.split(',').map(Number) : undefined;
   const { stats } = await build({
     inputs: values.in, outDir: values.out, bbox, month0: values.month0,
-    domainFile: values.domain, admin1File: values.admin1, staticMask: !values['no-static-mask'], dataVersion: values['data-version'], baseUrl: values['base-url'], productsFile: values.products,
+    domainFile: values.domain, admin1File: values.admin1, staticMask: !values['no-static-mask'], dataVersion: values['data-version'], baseUrl: values['base-url'], productsFile: values.products, hotspotsMonth: values['hotspots-month'],
   });
   console.log(JSON.stringify(stats, null, 2));
 }

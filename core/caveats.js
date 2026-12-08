@@ -17,7 +17,7 @@ export const PROVISIONAL_NRT = 'Provisional (NRT): will be replaced by standard 
  */
 export const staticSourcesWarning = (share) => {
   const pct = Math.min(Math.round(share * 100), share < 1 ? 99 : 100);
-  return `Persistent industrial heat sources are common here (${pct}% of past detections were removed). Near-real-time months may count new sources as fire.`;
+  return `Persistent industrial heat sources are common here (${pct}% of past detections were removed). Sources that appeared after 2025 may be counted as fire, in standard as well as near-real-time months.`;
 };
 
 // DOIs as in pipeline/live.js LIVE_CITATION (verified in NASA CMR, gate V3); core cannot import pipeline.
@@ -44,7 +44,7 @@ const DEFS = [
   ['not-validated', 'caveat', 'Method not yet validated (preliminary).',
     'The harmonization method has not passed the science gate (V1). Numbers are preliminary.'],
   ['domain-only', 'caveat', 'Data cover the domain outline only.',
-    'Data cover only the domain the build was clipped to (a Natural Earth 10m outline, v5.1.2; the Method drawer names it). Areas outside read as no data; border cells hold only detections inside the outline, so they undercount.'],
+    'Data cover only the domain the build was clipped to (a Natural Earth 10m outline, v5.1.2; the About drawer names it). Areas outside read as no data; border cells hold only detections inside the outline, so they undercount.'],
   ['global-extent', 'caveat', 'Outside Brazil: checked with caveats.',
     'The method was first validated for Brazil (gate V1) and then checked worldwide (gates G1 and G2, 2026-11-15). Gas flares, volcanoes and industrial heat sources are removed with FIRMS source types and multi-year persistence; some flares may remain, and a spot about 1 km across that burns on 10 or more days a year, in two years, is dropped. The MODIS to VIIRS ratio was not checked region by region, and a ratio taken from the whole world is shown as low confidence. Counts are per 0.1 degree cell, whose area shrinks toward the poles, so do not compare areas at different latitudes. Days are UTC days.'],
   // anomaly caveats (gate V2 A6), added when anomaly results are present

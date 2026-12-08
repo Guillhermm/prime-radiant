@@ -46,7 +46,7 @@ export const cellLabel = (cell, aoiCells) => {
   if (cell.value === null) return `${when}, no data`;
   const parts = [when, `${formatCount(cell.value)} fire-cell-days`];
   const d = density(cell.value, aoiCells);
-  if (d !== null) parts.push(`density ${formatDensity(d)} per 1,000 cells`);
+  if (d !== null) parts.push(`density ${formatDensity(d)} per 1,000 grid cells`);
   parts.push(STATUS_TEXT[cell.status] ?? cell.status);
   if (cell.estimated) parts.push(SOURCE_TEXT[cell.source?.id] ?? 'estimated');
   if (cell.flags?.includes('low-confidence')) parts.push('low confidence');

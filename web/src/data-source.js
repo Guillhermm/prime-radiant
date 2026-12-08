@@ -1,4 +1,4 @@
-import { validateManifest, validateTile, validateDomain, validateRegionMask, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile, validateMasked } from '../../core/schema.js';
+import { validateManifest, validateTile, validateDomain, validateRegionMask, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile, validateMasked, validatePersistent, validateHotspots } from '../../core/schema.js';
 import { tilesForBbox, cellCount, fallbackLevels, MAX_FINE_CELLS } from '../../core/index.js';
 import { createDomain } from '../../core/domain.js';
 import { parseTileId } from '../../core/grid.js';
@@ -46,6 +46,15 @@ export const domainUrl = (manifest, root = '') => {
 
 /** URL of masked.json (gate V9 rule W), next to the tiles; validateManifest pins its name. Null when the build has none. */
 export const maskedUrl = (manifest, root = '') => (manifest.masked ? `${baseOf(manifest, root)}${manifest.masked.file}` : null);
+
+/** URL of persistent.json (gate V10 rule P), next to the tiles. Null when the build has none. */
+export const persistentUrl = (manifest, root = '') => (manifest.persistent ? `${baseOf(manifest, root)}persistent.json` : null);
+
+/** URL of one 10 degree tile of the month's raw hotspot rows, hotspots/x{tx}y{ty}.json under the base. */
+export const hotspotUrl = (manifest, id, root = '') => {
+  parseTileId(id);
+  return `${baseOf(manifest, root)}hotspots/${id}.json`;
+};
 
 /** URL of overview.json, next to the tiles under the manifest's base_url. */
 export const overviewUrl = (manifest, root = '') => `${baseOf(manifest, root)}overview.json`;
@@ -103,7 +112,8 @@ export const tilesNeeded = (bbox, manifest, domain = null, { ringOnly = false } 
  * for places.json, fetched once and cached for the session, the failure included. `domain()` resolves
  * to the validated domain file (null without one) and rejects like load() does.
  * `load(bbox)` aborts the previous load, fetches the needed tiles (at most `concurrency` at a
- * time), validates each with core's schema and returns `{manifest, domain, tiles: {fine, coarse}, ids, staticRemoved}` (masked.json or null).
+ * time), validates each with core's schema and returns `{manifest, domain, tiles: {fine, coarse}, ids, staticRemoved, persistent}`
+ * (masked.json and persistent.json, each null when the build has none or it fails).
  * The manifest, the domain and validated tiles are cached for the session; a failed or aborted
  * fetch is not.
  */
@@ -211,6 +221,38 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     return staticPromise;
   };
 
+  // persistent.json the same way (gate V10): a warning only, so any failure is null.
+  let persistentPromise = null;
+  const persistent = (m) => {
+    persistentPromise ??= (async () => {
+      try {
+        const url = persistentUrl(m, root);
+        if (!url) return null;
+        const f = await getJson(url);
+        return validatePersistent(f).length || f.from !== m.persistent.from || f.to !== m.persistent.to ? null : f;
+      } catch {
+        return null;
+      }
+    })();
+    return persistentPromise;
+  };
+
+  // The month's raw hotspot rows for the export: only the tiles asked for, never cached by the app nor
+  // by the service worker, which bypasses hotspots/ (a tile can hold many thousand rows and is read once). Rejects with a DataSourceError like a tile.
+  const hotspots = async (ids) => {
+    const m = await manifest();
+    const info = m.hotspots;
+    if (!info) throw new DataSourceError('invalid', 'this build has no hotspot rows');
+    const listed = new Set(info.tiles);
+    return Promise.all(ids.filter((t) => listed.has(t)).map(async (id) => {
+      const url = hotspotUrl(m, id, root);
+      const doc = await getJson(url);
+      const errors = validateHotspots(doc, { tile: id, manifest: m });
+      if (errors.length) throw new DataSourceError('invalid', `hotspots ${id}: ${errors[0].message}`, { url, errors });
+      return doc;
+    }));
+  };
+
   const fetchTile = async (m, res, id, signal) => {
     const key = `${res}/${id}`;
     if (tileCache.has(key)) return tileCache.get(key);
@@ -258,13 +300,14 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     try {
       const m = await manifest();
       const removed = staticRemoved(m);
+      const flagged = persistent(m);
       const [d, global, region] = await Promise.all([domain(m), globalLevel(m), getMask(m, signal)]);
       if (signal.aborted) throw new DataSourceError('aborted', 'superseded by a newer query');
       const need = tilesNeeded(region.bbox, m, d, { ringOnly: global !== null });
       const own = new Set(need.fine);
       const extra = regionTiles(region, m).filter((tid) => !own.has(tid)).map((tid) => ['fine', 0.1, tid]);
       const tiles = await fetchJobs(m, [...jobsFor(need), ...extra], { fine: {}, coarse: {} }, signal);
-      return { manifest: m, domain: d, global, tiles, ids: need, region, mask: region, res: 0.1, bbox: region.bbox, staticRemoved: await removed };
+      return { manifest: m, domain: d, global, tiles, ids: need, region, mask: region, res: 0.1, bbox: region.bbox, staticRemoved: await removed, persistent: await flagged };
     } catch (err) {
       ctrl.abort();
       throw err;
@@ -293,11 +336,12 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     try {
       const m = await manifest();
       const removed = staticRemoved(m);
+      const flagged = persistent(m);
       const [d, global] = await Promise.all([domain(m), globalLevel(m)]);
       if (signal.aborted) throw new DataSourceError('aborted', 'superseded by a newer query');
       const need = tilesNeeded(bbox, m, d, { ringOnly: global !== null });
       const tiles = await fetchJobs(m, jobsFor(need), { fine: {}, coarse: {} }, signal);
-      return { manifest: m, domain: d, global, tiles, ids: need, staticRemoved: await removed };
+      return { manifest: m, domain: d, global, tiles, ids: need, staticRemoved: await removed, persistent: await flagged };
     } catch (err) {
       ctrl.abort(); // stops the sibling workers
       throw err;
@@ -338,5 +382,5 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     }
   };
 
-  return { manifest, overview, places, live, domain: async () => domain(await manifest()), load, loadRegion, loadShape, regionMask, cancel: () => current?.abort() };
+  return { manifest, overview, places, live, hotspots, domain: async () => domain(await manifest()), load, loadRegion, loadShape, regionMask, cancel: () => current?.abort() };
 };

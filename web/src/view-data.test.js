@@ -90,6 +90,19 @@ test('csv meta is core.toCsv\'s header: bbox, method, R and K, data version, dom
   assert.ok(Array.isArray(m.flags));
 });
 
+test('csv meta: global domain, share link, method link, acknowledgment, Natural Earth credit, current product DOIs', () => {
+  const r = result();
+  const legacy = 'We acknowledge the use of data and/or imagery from NASA\'s Fire Information for Resource Management System (FIRMS), part of NASA\'s Land, Atmosphere Near real-time Capability for Earth observations (LANCE) and NASA\'s Earth Science Data and Information System (ESDIS). Products: MODIS Collection 6.1 active fire (Giglio et al. 2016, doi:10.1016/j.rse.2016.02.054); VIIRS 375 m active fire, S-NPP and NOAA-20 (Schroeder et al. 2014, doi:10.1016/j.rse.2013.12.008). Standard (archive) products MCD14ML and VNP14IMGT/VJ114IMGT; no product DOI found for them.';
+  const g = csvMeta({ ...r, manifest: { ...r.manifest, domain: undefined, citation: legacy } }, { url: 'https://x/#aoi=bbox:-60,-10,-50,-5&view=calendar' });
+  assert.equal(g.domain, 'global');
+  assert.equal(g.url, 'https://x/#aoi=bbox:-60%2C-10%2C-50%2C-5&view=calendar');
+  assert.match(g.methodUrl, /github\.com\/Guillhermm\/prime-radiant\/blob\/main\/docs\/method\.md$/);
+  assert.match(g.acknowledgment, /^We acknowledge the use of data/);
+  assert.match(g.credits, /Natural Earth \(public domain\)/);
+  assert.match(g.citation, /doi:10\.5067\/FIRMS\/MODIS\/MCD14ML.*doi:10\.5067\/VIIRS\/VNP14IMG\.002.*doi:10\.5067\/VIIRS\/VJ114IMG\.002/);
+  assert.doesNotMatch(g.citation, /no product DOI|We acknowledge/, 'acknowledgment has its own line');
+});
+
 test('a synthetic-* dataVersion marks the manifest synthetic', () => {
   assert.equal(isSyntheticManifest({ dataVersion: 'synthetic-20261114' }), true);
   assert.equal(isSyntheticManifest(manifest), false);
@@ -230,4 +243,39 @@ test('NRT months are provisional anywhere in a global build: the label follows t
     assert.equal(c.provisional, true, String(bbox));
     assert.ok(r.caveats.some((x) => x.id === 'nrt-provisional') && r.caveats.some((x) => x.id === 'global-extent'), String(bbox));
   }
+});
+
+// persistent.json over the fixture months: one flagged cell in BOX (6 fire-cell-days), one far outside.
+const PERSIST = { schema: 1, dataVersion: 'fixture-1', unit: 'fire-cell-days', from: '2022-07', to: '2023-06', rule: 'test',
+  series: [null, null, null, null, null, null, 'viirs', 'viirs', 'viirs', 'noaa20', 'noaa20', 'noaa20'], cells: [[1755, 1355, 6], [100, 1600, 50]] };
+
+test('persistent sources (gate V10 rule P): flagged cells in the area, their share of the per-month series total', async () => {
+  const { validatePersistent } = await import('../../core/schema.js');
+  assert.deepEqual(validatePersistent(PERSIST), []);
+  const r = result({ persistent: PERSIST });
+  const sum = (id, from, to) => r.sensors[id].values.slice(from, to).reduce((a, v) => a + (v ?? 0), 0);
+  const at = (ym) => (Number(ym.slice(0, 4)) - Number(r.sensors.viirs.start.slice(0, 4))) * 12 + Number(ym.slice(5, 7)) - Number(r.sensors.viirs.start.slice(5, 7));
+  const total = sum('viirs', at('2023-01'), at('2023-04')) + sum('noaa20', at('2023-04'), at('2023-07'));
+  assert.ok(total >= 6, `fixture total ${total}`);
+  assert.deepEqual(r.persistentSources, { cells: 1, fcd: 6, total, share: 6 / total, warn: true });
+  assert.equal(result().persistentSources, null, 'no persistent.json, no line');
+  const empty = result({ persistent: { ...PERSIST, cells: [[100, 1600, 50]] } }).persistentSources;
+  assert.equal(empty.cells, 0);
+  assert.equal(empty.warn, false, 'no flagged cell in the area');
+});
+
+test('persistent sources: a mask counts its own cells, a bbox across the antimeridian both sides; no series, no share', async () => {
+  const { persistentSources } = await import('./view-data.js');
+  const sensors = { viirs: { start: '2022-07', values: Array(12).fill(10) }, noaa20: { start: '2022-07', values: Array(12).fill(5) } };
+  const mask = { res: 0.1, rows: { 1355: [[1755, 1755]] } };
+  assert.deepEqual(persistentSources(PERSIST, { bbox: BOX, mask, sensors }), { cells: 1, fcd: 6, total: 45, share: 6 / 45, warn: true });
+  const coarseMask = { res: 1, rows: { 1350: [[1750, 1759]] } };
+  assert.equal(persistentSources(PERSIST, { bbox: BOX, mask: coarseMask, sensors }).cells, 1, 'a coarse mask holds the fine cell');
+  const anti = { ...PERSIST, cells: [[0, 1505, 4], [3599, 1505, 6]] };
+  assert.equal(persistentSources(anti, { bbox: [179, 60, -179, 61], sensors }).fcd, 10);
+  const off = { viirs: { start: '2022-07', values: Array(12).fill(null) }, noaa20: { start: '2022-07', values: Array(12).fill(null) } };
+  assert.deepEqual([off, ].map((o) => persistentSources(PERSIST, { bbox: BOX, mask, sensors: o })).map((r) => [r.warn, r.share]), [[true, null]], 'no operating sensor: the line stays, without a share');
+  const tiny = { viirs: { start: '2022-07', values: Array(12).fill(0) }, noaa20: { start: '2022-07', values: Array(12).fill(1) } };
+  const over = persistentSources(PERSIST, { bbox: BOX, mask, sensors: tiny });
+  assert.deepEqual([over.warn, over.share], [true, null], 'flagged count above the total: the line stays, no wrong share');
 });

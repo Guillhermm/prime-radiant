@@ -16,3 +16,9 @@ export const satelliteSpans = (manifest) => FAMILIES.flatMap((family) => {
     return { family, name, from: era > cov[0] ? era : cov[0], to: cov[1] };
   });
 });
+
+/**
+ * Satellites in orbit whose data the app does not use, so a list of satellites in orbit is complete.
+ * NOAA-21 (JPSS-2, VIIRS) launched 2022-11-10 (NOAA NESDIS); its FIRMS data is skipped (pipeline/live.js).
+ */
+export const NOT_USED = [{ family: 'viirs', name: 'NOAA-21', from: '2022-11' }];

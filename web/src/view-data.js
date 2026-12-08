@@ -1,5 +1,9 @@
-import { seriesForAoi, seriesForLevels, harmonize, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount, MAX_FINE_CELLS, maskedShare, maskedShareWarns, maskedInBbox } from '../../core/index.js';
+import { seriesForAoi, seriesForLevels, harmonize, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount, MAX_FINE_CELLS, maskedShare, maskedShareWarns, maskedInBbox, persistentInBbox, persistentShare, persistentWarns } from '../../core/index.js';
 import { caveatsFor, NRT_CITATION } from '../../core/caveats.js';
+import { FIRMS_ACKNOWLEDGMENT, METHOD_URL, NATURAL_EARTH_CREDIT, currentCitation } from '../../core/citation.js';
+
+// The acknowledgment has its own header line, so the citation line does not repeat it.
+const withoutAcknowledgment = (text) => (typeof text === 'string' ? text.replace(FIRMS_ACKNOWLEDGMENT, '').trim() : text);
 import { createMask } from '../../core/domain.js';
 import { KNOWN_PARTIAL_MONTHS } from '../../core/baseline.js';
 import { typicalYear } from './stats.js';
@@ -111,15 +115,58 @@ export const staticSources = (removedFile, { bbox, mask = null, viirs }) => {
 };
 
 /**
+ * Gate V10 rule P over an area: the flagged cells of persistent.json (`doc`) in it and their share
+ * of the area's fire-cell-days over the file's 12 months, summed in the file's own per-month series
+ * (`doc.series`: viirs, noaa20 or null) from the area's raw sensor series. The area is the region or
+ * shape mask when given (its own cells), else the cells whose center is in the bbox. Resolves to
+ * {cells, fcd, total, share, warn} (`warn` once a flagged cell is in the area; `share` is null
+ * without a total or when it disagrees), or null without the file.
+ */
+export const persistentSources = (doc, { bbox, mask = null, sensors }) => {
+  if (!doc) return null;
+  let cells = 0;
+  let fcd = 0;
+  if (mask) {
+    const m = createMask(mask);
+    for (const [x, y, v] of doc.cells) {
+      if (mask.res === 1 ? m.has(Math.floor(x / 10), Math.floor(y / 10)) : m.has(x, y)) { cells++; fcd += v; }
+    }
+  } else {
+    const [w, s, e, n] = bbox;
+    for (const p of w <= e ? [bbox] : [[w, s, 180, n], [-180, s, e, n]]) {
+      const got = persistentInBbox(doc, p);
+      cells += got.cells;
+      fcd += got.fcd;
+    }
+  }
+  let total = null;
+  doc.series.forEach((id, i) => {
+    const series = id && sensors[id];
+    if (!series) return;
+    const v = series.values[monthIdx(monthAt(doc.from, i)) - monthIdx(series.start)];
+    if (v !== null && v !== undefined) total = (total ?? 0) + v;
+  });
+  let share = null;
+  try {
+    share = persistentShare(fcd, total);
+  } catch {
+    // The flagged cells hold more than the area total only when the two sums disagree on the
+    // area's edge: the line is still shown, without the share sentence, rather than a wrong share.
+  }
+  return { cells, fcd, total, share, warn: persistentWarns(cells) };
+};
+
+/**
  * Everything the result views need, from the loaded tiles and the committed query. Every
  * number is core's: harmonize over the fallback levels, baseline, toCalendar and kpis. Cells
  * are core's CalendarCells plus view fields: `source` (what supplied the value), `medianYears`
  * (the years core.baseline used for its median), `provisional` (the product that supplied the
  * value is NRT) and `provisionalSensors` ({modis, viirs, noaa20}: which raw products of the month
  * are NRT). The result has `nrt` ({modis, viirs, noaa20} month lists) and `provisional` (any shown
- * month with a value is NRT). `staticRemoved` is masked.json, when the build has one (`staticSources`).
+ * month with a value is NRT). `staticRemoved` is masked.json, when the build has one (`staticSources`),
+ * and `persistent` persistent.json (`persistentSources`).
  */
-export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, global = null, mask = null, staticRemoved = null }) => {
+export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, global = null, mask = null, staticRemoved = null, persistent = null }) => {
   // A region's mask narrows the area level to its cells; the fallback levels keep their boxes (core).
   const opts = { ...(domain ? { domain } : {}), ...(mask ? { mask } : {}) };
   const aoi = seriesForAoi(bbox, tiles, manifest, opts);
@@ -157,22 +204,29 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
     typical: typicalYear(harmonized.series, { partialMonths }),
     kpis: kpis(harmonized, base, manifest, { from, to, sensors }),
     staticSources: statics,
+    persistentSources: persistentSources(persistent, { bbox, mask, sensors }),
     caveats: caveatsFor({ ...harmonized, anomaly: anomalySeries }, { domain: manifest.domain ?? null, global: !manifest.domain, provisional, staticSources: Boolean(statics?.warn) }),
     aoiCells,
   };
 };
 
 /** Header for core.toCsv. `generated` is the export day, passed in so the file stays deterministic. */
-export const csvMeta = (r, { generated = new Date().toISOString().slice(0, 10), aoi = '' } = {}) => ({
+export const csvMeta = (r, { generated = new Date().toISOString().slice(0, 10), aoi = '', url = '' } = {}) => ({
   aoi,
   bbox: r.bbox,
   method: r.harmonized.series.method,
   R: r.harmonized.R ? { ...r.harmonized.R, fit: r.harmonized.fit } : r.harmonized.R,
   K: r.harmonized.K,
   dataVersion: r.manifest.dataVersion,
-  domain: r.manifest.domain ? `${r.manifest.domain.id} ${r.manifest.domain.version}` : '',
+  // A build without a domain clip covers the whole world.
+  domain: r.manifest.domain ? `${r.manifest.domain.id} ${r.manifest.domain.version}` : 'global',
   generated,
-  citation: r.allCells.some((c) => c.provisional) ? `${r.manifest.citation ?? ''} ${NRT_CITATION}`.trim() : r.manifest.citation,
+  citation: withoutAcknowledgment(r.allCells.some((c) => c.provisional) ? `${currentCitation(r.manifest.citation) ?? ''} ${NRT_CITATION}`.trim() : currentCitation(r.manifest.citation)),
+  // The CSV header turns commas into `;`; %2C keeps the share link working (URLSearchParams decodes it).
+  url: url.replaceAll(',', '%2C'),
+  methodUrl: METHOD_URL,
+  acknowledgment: FIRMS_ACKNOWLEDGMENT,
+  credits: NATURAL_EARTH_CREDIT,
   nrt: { ...nrtOf(r.manifest), harmonized: r.allCells.filter((c) => c.provisional).map(cellMonth) },
   caveats: r.caveats.map((c) => c.id),
   flags: r.harmonized.series.flags ?? [],

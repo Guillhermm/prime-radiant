@@ -7,25 +7,13 @@
  */
 import { monthIndex, monthString } from '../core/months.js';
 import { familyOf, MODIS_AQUA_START } from './bin.js';
+import { CITATION } from '../core/citation.js';
 
 const SAT_SENSOR = { Terra: 'modis', Aqua: 'modis', SNPP: 'viirs', NOAA20: 'noaa20' };
 const SENSOR_OF = { modis: 'modis', modis_terra_only: 'modis', viirs: 'viirs', noaa20: 'noaa20' };
 
-// FIRMS acknowledgment text: verified online 2026-11-14 on
-// https://www.earthdata.nasa.gov/data/tools/firms (LANCE named there as the parent system).
-// Algorithm DOIs below were verified on the same page and in Crossref (reviewer, gate V1).
-// Product DOIs (reviewer, V1): NASA CMR lists DOIs only for the NRT products
-// (10.5067/FIRMS/MODIS/MCD14DL.NRT.0061, .../VIIRS/VNP14IMGT_NRT.002,
-// .../VIIRS/VJ114IMGT_NRT.002). No DOI was found for the standard archive products this
-// build uses (MCD14ML, VNP14IMGT, VJ114IMGT), so none is cited: never cite the NRT DOIs
-// for archive data.
-export const CITATION =
-  'We acknowledge the use of data and/or imagery from NASA\'s Fire Information for Resource ' +
-  'Management System (FIRMS), part of NASA\'s Land, Atmosphere Near real-time Capability for ' +
-  'Earth observations (LANCE) and NASA\'s Earth Science Data and Information System (ESDIS). ' +
-  'Products: MODIS Collection 6.1 active fire (Giglio et al. 2016, doi:10.1016/j.rse.2016.02.054); ' +
-  'VIIRS 375 m active fire, S-NPP and NOAA-20 (Schroeder et al. 2014, doi:10.1016/j.rse.2013.12.008). ' +
-  'Standard (archive) products MCD14ML and VNP14IMGT/VJ114IMGT; no product DOI found for them.';
+// Acknowledgment and product DOIs live in core/citation.js, shared with the web app.
+export { CITATION };
 
 export const SATELLITES = {
   modis: ['Terra', 'Aqua'],

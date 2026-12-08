@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, readdir, mkdtemp, rm } from 'node:fs/promises';
+import { readFile, readdir, mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -541,9 +541,10 @@ test('example, apply, docked panel follows arrow keys, Method drawer and CSV exp
     });
     const { manifest: m, tiles, domain } = await source.load(state.bbox);
     const result = buildResult({ bbox: state.bbox, from: state.from, to: state.to, manifest: m, tiles, domain });
-    const expected = csvExport('calendar', { series: result.series, cells: result.cells, meta: csvMeta(result, { aoi: 'Fixture area (tile x17y13)' }) }).text;
+    const expected = csvExport('calendar', { series: result.series, cells: result.cells, meta: csvMeta(result, { aoi: 'Fixture area (tile x17y13)', url: await page.evaluate('location.href') }) }).text;
     assert.equal(actual, expected);
     assert.match(actual, /\r\n2023,6,10,partial,false,,SP\r\n$/);
+    assert.match(actual, /\r\n# app url: http:\/\/[^\r]*#aoi=bbox:-10%2C40%2C0%2C50&[^\r]*view=calendar/, 'the share link, commas kept as %2C');
 
     // Menu keys: Down and End reach the image item, Escape closes and returns focus to Export.
     await settle(page);
@@ -564,7 +565,7 @@ test('example, apply, docked panel follows arrow keys, Method drawer and CSV exp
     assert.deepEqual(pngs, ['prime-radiant-fixture-area-tile-x17y13-2023-03-2023-06.png']);
     const model = imageModel({
       cells: result.cells, aoiCells: result.aoiCells, title: 'Fixture area (tile x17y13)', bbox: result.bbox,
-      dataVersion: m.dataVersion, citation: m.citation, synthetic: false, generated: '2026-11-15',
+      dataVersion: m.dataVersion, citation: m.citation, synthetic: false, generated: '2026-11-15', url: await page.evaluate('location.href'),
     });
     assert.deepEqual(pngHeader(await readFile(join(downloadDir, pngs[0]))), pngSize(model));
     assert.deepEqual(page.problems, []);
@@ -757,6 +758,21 @@ test('Home resets everything: bare hash, panel closed, hero shown, its own histo
       assert.deepEqual(page.problems, []);
     } finally { await page.close(); }
   }
+});
+
+test('phone bottom bar (390px): the Live freshness dot takes the icon\'s place, so the tab keeps two rows', { skip }, async () => {
+  const page = await open(390, '?preview=1', synthBase);
+  try {
+    await openExample(page);
+    await page.until(`(() => { const d = document.querySelector('#tab-live .tab-dot'); return d && !d.hidden; })()`, 'freshness dot on');
+    const rows = `[...document.querySelector('#tab-live').children].filter((e) => e.getClientRects().length && !e.classList.contains('sr-only')).map((e) => e.className)`;
+    assert.deepEqual(await page.evaluate(rows), ['tab-dot', 'tab-label'], 'dot, then label: no icon row');
+    const heights = await page.evaluate(`[...document.querySelectorAll('.tabs [role=tab]')].map((t) => Math.round(t.getBoundingClientRect().height))`);
+    assert.equal(new Set(heights).size, 1, `every tab the same height (${heights})`);
+    const box = (sel) => `(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; })()`;
+    assert.deepEqual(await page.evaluate(box('#tab-live .tab-dot')), await page.evaluate(box('#tab-calendar .tab-ic')), 'the dot sits where the other icons sit');
+    assert.match(await page.evaluate(`document.querySelector('#tab-live').textContent`), /Live.*updated in the last 48 hours/, 'the name still states the live state');
+  } finally { await page.close(); }
 });
 
 test('phone (360px): Live and Sensors tables scroll inside their card, never the page', { skip }, async () => {
@@ -2237,42 +2253,6 @@ test('top bar: no sideways scroll and every tab and action on screen from 320 to
   }
 });
 
-test('static-source warning (gate V9 rule W): a second caveat line when masked.json says so, nothing without the file', { skip }, async () => {
-  const bbox = [-58.2, -20.1, -55, -15.3];
-  const hash = `#${bboxHash(bbox)}&view=calendar`;
-  const staticLine = `(() => { const e = document.querySelector('.caveat-static'); return e && !e.hidden ? e.textContent : null; })()`;
-  let page = await open(1280, hash, synthBase);
-  try {
-    await page.until(CALENDAR_READY, 'calendar without masked.json');
-    assert.equal(await page.evaluate(staticLine), null);
-    assert.deepEqual(page.problems, [], 'no request for a file the manifest does not list');
-  } finally { await page.close(); }
-
-  const m = synthFiles.get('/data/manifest.json');
-  // One fine cell inside the area, far more than the area kept: the share is near 100%.
-  const x = Math.floor((-56.55 + 180) / 0.1);
-  const y = Math.floor((-17.55 + 90) / 0.1);
-  const masked = { schema: 1, dataVersion: m.dataVersion, sensor: 'viirs', unit: 'fire-cell-days', from: '2012-01', to: '2019-12',
-    fine: { res: 0.1, cells: [[x, y, 1e7]] }, coarse: { res: 1, cells: [[Math.floor(x / 10), Math.floor(y / 10), 1e7]] } };
-  synthFiles.set('/data/manifest.json', { ...m, masked: { file: 'masked.json', sensor: 'viirs', from: '2012-01', to: '2019-12' } });
-  synthFiles.set('/data/masked.json', masked);
-  try {
-    for (const width of [1280, 390]) {
-      page = await open(width, hash, synthBase);
-      try {
-        await page.until(`${staticLine} !== null`, `the static-source line at ${width}`);
-        assert.match(await page.evaluate(staticLine), /^Persistent industrial heat sources are common here \(\d+% of past detections were removed\)\. Near-real-time months may count new sources as fire\.$/);
-        assert.equal(await page.evaluate(`(() => { const [a, b] = document.querySelectorAll('.caveat .caveat-line'); return b.getBoundingClientRect().top >= a.getBoundingClientRect().bottom; })()`), true, 'under the caveat line');
-        assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true);
-        assert.deepEqual(page.problems, []);
-      } finally { await page.close(); }
-    }
-  } finally {
-    synthFiles.set('/data/manifest.json', m);
-    synthFiles.delete('/data/masked.json');
-  }
-});
-
 test('Outlook (gate V9 rule S): a square in a tile that failed the skill gate reads No outlook with the report\'s test years', { skip }, async () => {
   const added = outlookFiles();
   const live = added.get('/data/outlook/manifest.json');
@@ -2294,5 +2274,153 @@ test('Outlook (gate V9 rule S): a square in a tile that failed the skill gate re
     }
   } finally {
     for (const k of added.keys()) synthFiles.delete(k);
+  }
+});
+
+const SHOTS = process.env.SHOT_DIR;
+const shot = async (page, name) => { if (SHOTS) await writeFile(join(SHOTS, name), await page.screenshot()); };
+
+test('area warnings (gate V9 rule W, gate V10 rule P): one quiet box under the caveat line, a closed details on phone; nothing without the files', { skip }, async () => {
+  const bbox = [-58.2, -20.1, -55, -15.3];
+  const hash = `#${bboxHash(bbox)}&view=calendar`;
+  const shown = (sel) => `(() => { const e = document.querySelector('${sel}'); return e && !e.hidden && !e.closest('[hidden]') ? e.textContent : null; })()`;
+  let page = await open(1280, hash, synthBase);
+  try {
+    await page.until(CALENDAR_READY, 'calendar without masked.json or persistent.json');
+    assert.equal(await page.evaluate(`document.querySelector('.caveat-area').hidden`), true);
+    assert.deepEqual(page.problems, [], 'no request for a file the manifest does not list');
+  } finally { await page.close(); }
+
+  const m = synthFiles.get('/data/manifest.json');
+  const x = Math.floor((-56.55 + 180) / 0.1);
+  const y = Math.floor((-17.55 + 90) / 0.1);
+  // One fine cell far above what the area kept: the V9 share is near 100%.
+  const masked = { schema: 1, dataVersion: m.dataVersion, sensor: 'viirs', unit: 'fire-cell-days', from: '2012-01', to: '2019-12',
+    fine: { res: 0.1, cells: [[x, y, 1e7]] }, coarse: { res: 1, cells: [[Math.floor(x / 10), Math.floor(y / 10), 1e7]] } };
+  const persistent = { schema: 1, dataVersion: m.dataVersion, unit: 'fire-cell-days', from: '2019-01', to: '2019-12', rule: 'test',
+    series: Array(12).fill('viirs'), cells: [[x, y, 1], [x + 1, y, 1], [0, 0, 5]] };
+  const V9 = /^Persistent industrial heat sources are common here \(\d+% of past detections were removed\)\. Sources that appeared after 2025 may be counted as fire, in standard as well as near-real-time months\.$/;
+  const V10 = /^2 grid cells here showed heat on at least a quarter of days in 10 of the last 12 months, in every season\. That fits an industrial source \(gas flare, mine, plant\) or a long-smoldering peat fire, not a passing vegetation fire\. They hold (less than 1|\d+)% of this area's detections over the last 12 months, so recent highs here, especially outside the fire season, may come from them\.$/;
+  const cases = { v9: { masked }, v10: { persistent }, both: { masked, persistent } };
+  try {
+    for (const [name, files] of Object.entries(cases)) {
+      synthFiles.set('/data/manifest.json', { ...m,
+        ...(files.masked ? { masked: { file: 'masked.json', sensor: 'viirs', from: '2012-01', to: '2019-12' } } : {}),
+        ...(files.persistent ? { persistent: { file: 'persistent.json', from: '2019-01', to: '2019-12', rule: 'test' } } : {}) });
+      synthFiles.delete('/data/masked.json');
+      synthFiles.delete('/data/persistent.json');
+      if (files.masked) synthFiles.set('/data/masked.json', files.masked);
+      if (files.persistent) synthFiles.set('/data/persistent.json', files.persistent);
+      for (const width of [1280, 390]) {
+        // Tall enough to hold the caveat area without scrolling: scrolled captures come back blank.
+        page = await browser.newPage({ width, height: 1400, downloadDir });
+        try {
+          await page.goto(`${synthBase}/${hash}`);
+          await page.until(`(document.querySelector('.caveat-area')?.hidden === false)`, `the area box (${name}) at ${width}`);
+          await settle(page);
+          const box = `document.querySelector('.caveat-area')`;
+          assert.equal(await page.evaluate(`document.querySelectorAll('.caveat .caveat-line, .caveat .caveat-area:not([hidden])').length`), 2, 'the caveat line and one area box');
+          assert.equal(await page.evaluate(`${box}.getBoundingClientRect().top >= document.querySelector('.caveat .caveat-line').getBoundingClientRect().bottom`), true, 'under the caveat line');
+          assert.equal(await page.evaluate(`getComputedStyle(${box}).backgroundColor`), 'rgba(0, 0, 0, 0)', 'no fill');
+          if (width === 390) {
+            assert.equal(await page.evaluate(`${box}.open`), false, 'closed on phone');
+            assert.equal(await page.evaluate(`${box}.querySelector('summary').textContent`), 'Static heat sources may be counted in this area');
+            const height = await page.evaluate(`(() => { const c = document.querySelector('.caveat'); return c.getBoundingClientRect().height; })()`);
+            assert.ok(height < 200, `caveat area ${Math.round(height)} px when collapsed`);
+            if (name === 'both' && SHOTS) await mkdir(join(SHOTS, 'gate10'), { recursive: true }).then(() => shot(page, 'gate10/both-390-collapsed.png'));
+            await page.click('.caveat-area summary');
+            await page.until(`${box}.open`, 'the summary opens it');
+            if (name === 'both') await shot(page, 'gate10/both-390-open.png');
+          } else {
+            assert.equal(await page.evaluate(`${box}.open && getComputedStyle(${box}.querySelector('summary')).display === 'none'`), true, 'open, no summary on desktop');
+            if (name === 'both') await shot(page, 'gate10/both-1280.png');
+          }
+          const v9 = await page.evaluate(shown('.caveat-static'));
+          const v10 = await page.evaluate(shown('.caveat-persistent'));
+          if (files.masked) assert.match(v9, V9); else assert.equal(v9, null);
+          if (files.persistent) assert.match(v10, V10); else assert.equal(v10, null);
+          assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true);
+          assert.deepEqual(page.problems, []);
+        } finally { await page.close(); }
+      }
+    }
+  } finally {
+    synthFiles.set('/data/manifest.json', m);
+    synthFiles.delete('/data/masked.json');
+    synthFiles.delete('/data/persistent.json');
+  }
+});
+
+test('hotspot export: the month\'s raw FIRMS rows of the area as CSV, a link to the FIRMS archive, hidden without hotspot rows', { skip }, async () => {
+  const bbox = [-58.2, -20.1, -55, -15.3];
+  const hash = `#${bboxHash(bbox)}&view=calendar`;
+  const item = `document.querySelector('.export-menu [data-id="hotspots"]')`;
+  let page = await open(1280, hash, synthBase);
+  try {
+    await page.until(CALENDAR_READY, 'calendar');
+    await settle(page);
+    await page.click('.export-button');
+    await page.until(`document.querySelector('.export-menu').matches(':popover-open')`, 'menu open');
+    assert.equal(await page.evaluate(`${item}.hidden && document.querySelector('.export-link').hidden`), true, 'no hotspots in the manifest: no item, no link');
+    assert.deepEqual(page.problems, []);
+  } finally { await page.close(); }
+
+  const fields = ['latitude', 'longitude', 'acq_date', 'acq_time', 'sensor', 'satellite', 'confidence', 'frp', 'daynight', 'type', 'product'];
+  const m = synthFiles.get('/data/manifest.json');
+  // 100,000 rows in the area's tile, a quarter of them inside the box, plus one NRT row inside.
+  const rows = Array.from({ length: 100000 }, (_, i) => [i % 4 ? -10.5 : -17.55, i % 4 ? -51.5 : -56.55, '2019-12-03', '0412', 'viirs', 'SNPP', 'n', 2.5, 'N', i % 8 ? null : 2, 'SP']);
+  rows.push([-17.45, -56.45, '2019-12-30', '1700', 'noaa20', 'NOAA20', 'h', 9, 'D', null, 'NRT']);
+  synthFiles.set('/data/manifest.json', { ...m, hotspots: { month: '2019-12', tiles: ['x12y7'], fields, count: rows.length } });
+  synthFiles.set('/data/hotspots/x12y7.json', { schema: 1, month: '2019-12', fields, rows });
+  try {
+    for (const width of [1280, 390]) {
+      for (const scheme of ['light', 'dark']) {
+        page = await open(width, hash, synthBase);
+        try {
+          await page.emulateMedia([{ name: 'prefers-color-scheme', value: scheme }]);
+          await page.until(CALENDAR_READY, `calendar at ${width}`);
+          await settle(page);
+          await page.click('.export-button');
+          await page.until(`document.querySelector('.export-menu').matches(':popover-open') && !${item}.hidden`, 'menu with the hotspot item');
+          await settle(page);
+          await shot(page, `export-menu-${width}-${scheme}.png`);
+          assert.equal(await page.evaluate(`${item}.textContent`), 'Hotspots, December 2019 (CSV)');
+          assert.equal(await page.evaluate(`document.querySelector('.export-menu [data-id="csv"]').textContent`), 'This view (CSV)');
+          assert.deepEqual(await page.evaluate(`(() => { const a = document.querySelector('.export-link'); return [a.textContent, a.href, a.target, a.rel, a.getAttribute('role')]; })()`),
+            ['Full hotspot archive at NASA FIRMS (opens in a new tab)', 'https://firms.modaps.eosdis.nasa.gov/download/', '_blank', 'noopener noreferrer', 'menuitem']);
+          assert.equal(await page.evaluate(`(() => { const r = document.querySelector('.export-menu').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })()`), true, `menu inside the viewport at ${width}`);
+          await page.press('End');
+          assert.equal(await page.evaluate(`document.activeElement?.classList.contains('export-link')`), true, 'End reaches the link');
+          await page.press('ArrowUp');
+          assert.equal(await page.evaluate(`document.activeElement?.dataset.id`), 'hotspots');
+          if (width !== 1280 || scheme !== 'light') { await page.press('Escape'); continue; }
+          const before = new Set(await readdir(downloadDir));
+          // Frame gaps while the rows are filtered and written: the page must keep painting.
+          await page.evaluate(`window.__gaps = []; (() => { let t = performance.now(); const tick = (n) => { window.__gaps.push(n - t); t = n; if (window.__gaps.length < 2000) requestAnimationFrame(tick); }; requestAnimationFrame(tick); })()`);
+          await page.press('Enter');
+          let file;
+          for (let i = 0; i < 100 && !file; i++) { file = (await readdir(downloadDir)).find((f) => f.endsWith('.csv') && !before.has(f)); if (!file) await wait(100); }
+          assert.ok(file, 'a CSV is saved');
+          assert.match(file, /^prime-radiant-hotspots-.*-2019-12\.csv$/);
+          const lines = (await readFile(join(downloadDir, file), 'utf8')).split('\r\n');
+          const head = lines.indexOf(fields.join(','));
+          assert.equal(lines.length - head - 2, 25001, 'the rows inside the box, header and final CRLF aside');
+          assert.equal(lines[0].startsWith('# '), true, 'synthetic note first');
+          assert.match(lines.find((l) => l.startsWith('# rows:')), /raw FIRMS hotspot rows for December 2019; one per detection; 25001 rows/);
+          assert.ok(lines.some((l) => l.startsWith('# static sources: the static-source mask is not applied')));
+          assert.ok(lines.some((l) => l.startsWith('# provisional:')));
+          assert.match(lines.find((l) => l.startsWith('# citation:')), /VJ114IMGT/, 'an NRT row brings the NRT products into the citation');
+          assert.ok(lines.includes('-17.45,-56.45,2019-12-30,1700,noaa20,NOAA20,h,9,D,,NRT'));
+          await page.until(`document.querySelector('.toast-msg')?.textContent.endsWith('25,001 rows')`, 'the toast gives the row count');
+          const worst = await page.evaluate(`Math.max(...window.__gaps.slice(1))`);
+          assert.ok(worst < 400, `longest frame gap ${Math.round(worst)} ms`);
+          console.log(`# hotspot export, 100,001 rows: longest frame gap ${Math.round(worst)} ms`);
+          assert.deepEqual(page.problems, []);
+        } finally { await page.close(); }
+      }
+    }
+  } finally {
+    synthFiles.set('/data/manifest.json', m);
+    synthFiles.delete('/data/hotspots/x12y7.json');
   }
 });

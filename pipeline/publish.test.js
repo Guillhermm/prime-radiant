@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { IMMUTABLE, ROOT_CACHE, keepVersions, publish, publishLive, publishOutlook, publishedManifest, rollback, sign, signingKey } from './publish.js';
+import { validateVersions } from '../core/schema.js';
+import { IMMUTABLE, KEEP_ARCHIVE_VERSIONS, ROOT_CACHE, archiveKeep, keepVersions, publish, publishLive, publishOutlook, publishedManifest, rollback, sign, signingKey } from './publish.js';
 
 const ENV = { R2_ACCOUNT_ID: 'a'.repeat(32), R2_ACCESS_KEY_ID: 'AKID-TEST', R2_SECRET_ACCESS_KEY: 'secret-test-value', R2_BUCKET: 'prime-radiant-data' };
 const fixture = (rel) => fs.readFileSync(new URL(`../fixtures/${rel}`, import.meta.url));
@@ -53,6 +54,26 @@ const fakeR2 = (seed = {}) => {
   return { store, calls, fetchFn };
 };
 
+test('publish validates hotspot tiles, uploads them with the version and refuses a count that does not match', async () => {
+  const withHotspots = (count) => {
+    const dir = makeBuild();
+    const block = { ...JSON.parse(fixture('golden/manifest.json')).hotspots, count };
+    fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')), hotspots: block }));
+    fs.mkdirSync(path.join(dir, 'hotspots'));
+    fs.writeFileSync(path.join(dir, 'hotspots', 'x17y13.json'), fixture('golden/hotspots/x17y13.json'));
+    return dir;
+  };
+  const out = await publish({ dir: withHotspots(33), env: ENV, dryRun: true, log: () => {} });
+  assert.ok(out.keys.includes('v/20261115/hotspots/x17y13.json'));
+  await assert.rejects(publish({ dir: withHotspots(32), env: ENV, dryRun: true, log: () => {} }), /hotspots hold 33 rows but the manifest says 32/);
+  const missing = withHotspots(33);
+  fs.rmSync(path.join(missing, 'hotspots', 'x17y13.json'));
+  await assert.rejects(publish({ dir: missing, env: ENV, dryRun: true, log: () => {} }), /hotspots\/x17y13.json is listed in the manifest but missing/);
+  const bad = withHotspots(33);
+  fs.writeFileSync(path.join(bad, 'hotspots', 'x17y13.json'), fixture('golden/hotspots/x17y13.json').toString().replace('"modis"', '"goes"'));
+  await assert.rejects(publish({ dir: bad, env: ENV, dryRun: true, log: () => {} }), /hotspots\/x17y13.json fails validation: BAD_SENSOR/);
+});
+
 test('SigV4 matches the AWS documentation examples (IAM ListUsers, S3 GET with Range)', () => {
   const secret = 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY';
   assert.equal(signingKey(secret, '20150830', 'us-east-1', 'iam').toString('hex'), 'c4afb1cc5771d871763a393e44b703571b55cc28424d1a5e86da6ed3c154a4b9');
@@ -74,12 +95,12 @@ test('publish uploads every file under v/{version}/, verifies, then writes the r
   const logs = [];
   const out = await publish({ dir: makeBuild(), env: ENV, fetchFn: r2.fetchFn, log: (s) => logs.push(s) });
   const puts = r2.calls.filter((c) => c.method === 'PUT');
-  assert.deepEqual(puts.map((c) => c.key).sort(), ['manifest.json', 'v/20261115/domain.json', 'v/20261115/manifest.json', 'v/20261115/tiles/0.1/x17y13.json', 'v/20261115/tiles/1/x17y13.json']);
+  assert.deepEqual(puts.map((c) => c.key).sort(), ['manifest.json', 'v/20261115/domain.json', 'v/20261115/manifest.json', 'v/20261115/tiles/0.1/x17y13.json', 'v/20261115/tiles/1/x17y13.json', 'versions.json']);
   assert.equal(puts.at(-1).key, 'manifest.json', 'root manifest last');
   const lastPut = r2.calls.findIndex((c) => c.method === 'PUT' && c.key === 'manifest.json');
   assert.ok(r2.calls.slice(0, lastPut).some((c) => c.query.includes('prefix=v%2F20261115%2F')), 'the version is listed back before the switch');
   for (const c of puts) {
-    assert.equal(c.headers['cache-control'], c.key === 'manifest.json' ? ROOT_CACHE : IMMUTABLE);
+    assert.equal(c.headers['cache-control'], c.key === 'manifest.json' || c.key === 'versions.json' ? ROOT_CACHE : IMMUTABLE);
     assert.equal(c.headers['content-type'], 'application/json');
   }
   const root = JSON.parse(r2.store.get('manifest.json').body);
@@ -89,19 +110,66 @@ test('publish uploads every file under v/{version}/, verifies, then writes the r
   assert.ok(logs.every((l) => !l.includes(ENV.R2_SECRET_ACCESS_KEY) && !l.includes(ENV.R2_ACCOUNT_ID) && !/https?:/.test(l)), 'logs carry no secret, account or URL');
 });
 
-test('pruning keeps the new version and the previous live one; a published version is never rewritten', async () => {
+test('the publish keeps the new and the previous archive version; a published version is never rewritten', async () => {
   const seed = { 'manifest.json': JSON.stringify({ dataVersion: '20261101' }) };
   for (const v of ['20261001', '20261015', '20261101']) seed[`v/${v}/manifest.json`] = '{}';
   const r2 = fakeR2(seed);
   const out = await publish({ dir: makeBuild(), env: ENV, fetchFn: r2.fetchFn, log: () => {} });
-  assert.deepEqual(out.kept.sort(), ['20261101', '20261115']);
-  assert.deepEqual(out.removed, ['20261001', '20261015']);
   assert.deepEqual([...r2.store.keys()].filter((k) => k.startsWith('v/')).map((k) => k.split('/')[1]).filter((v, i, a) => a.indexOf(v) === i).sort(), ['20261101', '20261115']);
+  assert.deepEqual(out.removed.sort(), ['20261001', '20261015']);
+  assert.equal(out.previous, '20261101');
 
   const before = r2.store.size;
   await assert.rejects(publish({ dir: makeBuild(), env: ENV, fetchFn: r2.fetchFn, log: () => {} }), /v\/20261115\/ is already published/);
   assert.equal(r2.store.size, before, 'nothing sent');
   assert.deepEqual(keepVersions('c', null, ['a', 'b', 'c']), new Set(['c', 'b']));
+});
+
+const entry = (dataVersion, generated_at) => ({ dataVersion, generated_at, last_month: '2026-10', nrt_months: null });
+
+test('versions.json: previous entries plus the new one, newest first, written before the root switch', async () => {
+  const old = [entry('20261101', '2026-11-01T00:00:00Z'), entry('20261001', '2026-10-01T00:00:00Z')];
+  const r2 = fakeR2({ 'versions.json': JSON.stringify(old), 'manifest.json': JSON.stringify({ dataVersion: '20261101' }), 'v/20261101/manifest.json': '{}', 'v/20261001/manifest.json': '{}' });
+  await publish({ dir: makeBuild(), env: ENV, fetchFn: r2.fetchFn, log: () => {} });
+  const idx = JSON.parse(r2.store.get('versions.json').body);
+  assert.deepEqual(idx.map((x) => x.dataVersion), ['20261115', '20261101'], 'a pruned version leaves the index');
+  assert.deepEqual(Object.keys(idx[0]), ['dataVersion', 'generated_at', 'last_month', 'nrt_months']);
+  assert.equal(idx[0].last_month, JSON.parse(fixture('manifest.json')).last_month);
+  assert.equal(r2.store.get('versions.json').headers['cache-control'], ROOT_CACHE);
+  const puts = r2.calls.filter((c) => c.method === 'PUT').map((c) => c.key);
+  assert.ok(puts.indexOf('versions.json') < puts.indexOf('manifest.json'));
+});
+
+test('versions.json missing or corrupt: rebuilt from the v/ manifests', async () => {
+  const pm = (v, at) => JSON.stringify(publishedManifest({ ...JSON.parse(fixture('manifest.json')), dataVersion: v, generated_at: at }));
+  for (const bad of [undefined, '{not json', '{"a":1}']) {
+    const seed = { 'manifest.json': '{}', 'v/20261001/manifest.json': pm('20261001', '2026-10-01T00:00:00Z'), 'v/20261101/manifest.json': pm('20261101', '2026-11-01T00:00:00Z'), 'v/20260901/manifest.json': '{}' };
+    if (bad !== undefined) seed['versions.json'] = bad;
+    const r2 = fakeR2(seed);
+    await publish({ dir: makeBuild(), env: ENV, fetchFn: r2.fetchFn, log: () => {} });
+    assert.deepEqual(JSON.parse(r2.store.get('versions.json').body).map((x) => x.dataVersion), ['20261115', '20261101'], 'rebuilt from the valid manifests, limited to the kept versions');
+  }
+});
+
+test('versions.json: a failed verification writes neither it nor the root manifest', async () => {
+  const r2 = fakeR2();
+  const dropList = async (url, init) => {
+    const res = await r2.fetchFn(url, init);
+    if (init.method === 'GET' && new URL(url).searchParams.get('prefix') === 'v/20261115/') return { ok: true, status: 200, text: async () => '<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>' };
+    return res;
+  };
+  await assert.rejects(publish({ dir: makeBuild(), env: ENV, fetchFn: dropList, log: () => {} }), /keys missing/);
+  assert.equal(r2.store.has('versions.json'), false);
+  assert.equal(r2.store.has('manifest.json'), false);
+});
+
+test('validateVersions accepts the index and names each bad entry', () => {
+  assert.deepEqual(validateVersions([entry('a', '2026-11-01T00:00:00Z')]), []);
+  assert.deepEqual(validateVersions([{ ...entry('a', '2026-11-01T00:00:00Z'), nrt_months: { modis: [], viirs: [], noaa20: ['2026-10'] } }]), []);
+  const codes = (v) => validateVersions(v).map((e) => e.code);
+  assert.deepEqual(codes({}), ['NOT_ARRAY']);
+  assert.deepEqual(codes([entry('a', 'x'), entry('a', '2026-11-01T00:00:00Z')]), ['BAD_GENERATED_AT', 'DUPLICATE_VERSION']);
+  assert.deepEqual(codes([{ ...entry('a/b', '2026-11-01T00:00:00Z'), last_month: '2026-13', nrt_months: { modis: [] } }]), ['BAD_DATA_VERSION', 'BAD_LAST_MONTH', 'BAD_NRT_MONTHS']);
 });
 
 test('leftovers of a failed upload (no versioned manifest) are overwritten by the next try', async () => {
@@ -148,6 +216,7 @@ test('rollback copies a kept version\'s manifest to the root', async () => {
   await rollback({ version: '20261101', env: ENV, fetchFn: r2.fetchFn, log: () => {} });
   assert.equal(r2.store.get('manifest.json').body, old);
   assert.equal(r2.store.get('manifest.json').headers['cache-control'], ROOT_CACHE);
+  assert.equal(r2.store.get('v/20261101/manifest.json').body, old);
   await assert.rejects(rollback({ version: '20250101', env: ENV, fetchFn: r2.fetchFn, log: () => {} }), /not in the bucket/);
 });
 
@@ -222,4 +291,18 @@ test('outlook publish: a manifest tile that is missing fails validation; dry run
   assert.equal(dry.sent, false);
   assert.equal(dry.keys.at(-1), 'outlook/manifest.json');
   assert.equal(r2.calls.length, 0);
+});
+
+test('archive versions past the newest KEEP_ARCHIVE_VERSIONS are pruned, never the new or the previous live one', async () => {
+  const old = Array.from({ length: 13 }, (_, i) => `202501${String(i + 10).padStart(2, '0')}`);
+  const seed = { 'manifest.json': JSON.stringify({ dataVersion: '20250110' }) };
+  for (const v of old) seed[`v/${v}/manifest.json`] = '{}';
+  const r2 = fakeR2(seed);
+  const out = await publish({ dir: makeBuild(), env: ENV, fetchFn: r2.fetchFn, log: () => {} });
+  const left = [...new Set([...r2.store.keys()].filter((k) => k.startsWith('v/')).map((k) => k.split('/')[1]))].sort();
+  assert.equal(KEEP_ARCHIVE_VERSIONS, 2);
+  assert.deepEqual(left, ['20250110', '20250122', '20261115'], 'the newest two plus the previous live one');
+  assert.equal(out.removed.length, 11);
+  assert.ok(JSON.parse(r2.store.get('versions.json').body).every((x) => left.includes(x.dataVersion)), 'versions.json lists only kept versions');
+  assert.deepEqual(archiveKeep('d', 'a', ['a', 'b', 'c'], 2), new Set(['d', 'c', 'a']));
 });

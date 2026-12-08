@@ -77,3 +77,38 @@ test('a region adds its area and boundary lines after the bbox line, commas esca
   assert.equal(out[at + 2], '# boundary: 0.1 degree squares; 9031 cells; each square assigned to the region holding its center');
   assert.ok(out.slice(0, at + 3).every((l) => l.startsWith('#')));
 });
+
+const HS_FIELDS = ['latitude', 'longitude', 'acq_date', 'acq_time', 'sensor', 'satellite', 'confidence', 'frp', 'daynight', 'type', 'product'];
+const HS_INFO = { month: '2026-11', tiles: ['x17y13'], fields: HS_FIELDS, count: 3 };
+const hsRow = (lat, lon, product = 'SP') => [lat, lon, '2026-11-03', '0412', 'VIIRS', 'N', 'n', 3.1, 'N', null, product];
+const hsDoc = (rows) => ({ schema: 1, month: '2026-11', fields: HS_FIELDS, rows });
+
+test('hotspot export: the area tiles only, the shared provenance header, area lines, the NRT citation only with NRT rows', async () => {
+  const { hotspotExport, hotspotFilename, hotspotSavedMessage, noHotspotsMessage } = await import('./export-menu.js');
+  const { NRT_CITATION } = await import('../../../core/caveats.js');
+  const asked = [];
+  const fetchDocs = async (ids) => { asked.push(...ids); return [hsDoc([hsRow(45, -5), hsRow(10, 10)])]; };
+  const what = { info: HS_INFO, bbox: [-10, 40, 0, 50], meta: { ...meta, aoi: 'Pará, Brazil' }, areaLines: [['area', 'region BR-PA, Pará']] };
+  const out = await hotspotExport(what, { fetchDocs, yieldFn: async () => {} });
+  assert.deepEqual(asked, ['x17y13']);
+  assert.equal(out.rows, 1);
+  assert.equal(out.filename, 'prime-radiant-hotspots-para-brazil-2026-11.csv');
+  assert.equal(out.filename, hotspotFilename('2026-11', 'Pará, Brazil'));
+  const lines = (await out.blob.text()).split('\r\n');
+  const at = lines.findIndex((l) => l.startsWith('# aoi bbox'));
+  assert.equal(lines[at + 1], '# area: region BR-PA; Pará');
+  for (const k of ['data version', 'generated', 'citation', 'acknowledgment', 'credits', 'rows', 'static sources', 'provisional']) assert.ok(lines.some((l) => l.startsWith(`# ${k}:`)), k);
+  for (const k of ['unit', 'method', 'R', 'K', 'caveats']) assert.ok(!lines.some((l) => l.startsWith(`# ${k}:`)), `no ${k} line`);
+  assert.ok(!lines.find((l) => l.startsWith('# citation:')).includes('MCD14DL'), 'no NRT products without NRT rows');
+  assert.equal(lines[lines.indexOf(HS_FIELDS.join(',')) + 1], '45,-5,2026-11-03,0412,VIIRS,N,n,3.1,N,,SP');
+
+  const nrt = await hotspotExport({ ...what, synthetic: true }, { fetchDocs: async () => [hsDoc([hsRow(45, -5, 'NRT')])], yieldFn: async () => {} });
+  const text = await nrt.blob.text();
+  assert.match(text.split('\r\n')[0], /^# /, 'synthetic note first');
+  assert.ok(text.split('\r\n').find((l) => l.startsWith('# citation:')).includes(NRT_CITATION.replaceAll(',', ';').slice(0, 40)));
+
+  assert.deepEqual(await hotspotExport(what, { fetchDocs: async () => [hsDoc([hsRow(10, 10)])], yieldFn: async () => {} }), { rows: 0 });
+  assert.equal(hotspotSavedMessage('f.csv', 12345), 'CSV saved: f.csv, 12,345 rows');
+  assert.equal(hotspotSavedMessage('f.csv', 1), 'CSV saved: f.csv, 1 row');
+  assert.equal(noHotspotsMessage('2026-11'), 'No hotspots in this area in November 2026.');
+});

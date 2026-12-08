@@ -453,18 +453,28 @@ export const start = async (root = document.getElementById('app')) => {
     getFile: () => {
       const r = data.get().result;
       if (!r) return null;
-      const what = { series: r.series, cells: r.cells, sensors: slicedSensors(r), meta: csvMeta(r, { aoi: titleOf(store.get()) }) };
+      const what = { series: r.series, cells: r.cells, sensors: slicedSensors(r), meta: csvMeta(r, { aoi: titleOf(store.get()), url: location.href }) };
       const file = csvExport(store.get().view === 'sensors' ? 'sensors' : 'calendar', what);
       const region = r.region && regionOf(r.region.id);
       const { shape } = store.get();
       if (r.masked && !r.region && shape) return { ...file, text: withRegionLines(file.text, shapeCsvLines(shape, shapeMask(shape))) };
       return region?.cells != null ? { ...file, text: withRegionLines(file.text, regionCsvLines(region)) } : file;
     },
+    hotspotInfo: () => data.get().result?.manifest.hotspots ?? null,
+    getHotspots: () => {
+      const r = data.get().result;
+      if (!r?.manifest.hotspots) return null;
+      const region = r.region && regionOf(r.region.id);
+      const { shape } = store.get();
+      const areaLines = r.masked && !r.region && shape ? shapeCsvLines(shape, shapeMask(shape)) : region?.cells != null ? regionCsvLines(region) : [];
+      return { info: r.manifest.hotspots, bbox: r.bbox, mask: r.masked ? areaMask : null, meta: csvMeta(r, { aoi: titleOf(store.get()), url: location.href }), areaLines };
+    },
+    fetchHotspots: (ids) => source.hotspots(ids),
     // The image is the calendar of the area and period, whichever view is open.
     getImage: () => {
       const r = data.get().result;
       if (!r) return null;
-      return { cells: r.cells, aoiCells: r.aoiCells, series: r.series, bbox: r.bbox, manifest: r.manifest, title: titleOf(store.get()) };
+      return { cells: r.cells, aoiCells: r.aoiCells, series: r.series, bbox: r.bbox, manifest: r.manifest, title: titleOf(store.get()), url: location.href };
     },
   });
 
@@ -568,9 +578,9 @@ export const start = async (root = document.getElementById('app')) => {
     if (st !== 'ready') return;
     detail.close({ restore: false });
     detail.update({ aoiCells: result.aoiCells });
-    drawer.update({ manifest: result.manifest });
+    drawer.update({ manifest: result.manifest, caveats: result.caveats });
     paintNote(result);
-    strip.update({ staticSources: result.staticSources });
+    strip.update({ staticSources: result.staticSources, persistentSources: result.persistentSources });
     slots.version.textContent = `Data: ${result.manifest.dataVersion}`;
   });
 
@@ -612,15 +622,18 @@ export const start = async (root = document.getElementById('app')) => {
   const isMissing = (err) => err?.kind === 'http' && err.status === 404;
 
   let seq = 0;
+  // The loaded region's or shape's mask, which the hotspot export filters rows with.
+  let areaMask = null;
   const run = async (s) => {
     const { from, to } = s;
     const mine = ++seq;
     if (!hasArea(s)) { source.cancel(); data.set({ status: 'idle', result: null, error: null }); return; }
     data.set({ status: 'loading', error: null });
     try {
-      const { bbox, manifest: m, tiles, domain, global, mask = null, staticRemoved } = await loadArea(s);
+      const { bbox, manifest: m, tiles, domain, global, mask = null, staticRemoved, persistent } = await loadArea(s);
       if (mine !== seq) return;
-      data.set({ status: 'ready', result: buildResult({ bbox, from, to, manifest: m, tiles, domain, global, mask, staticRemoved }), error: null });
+      areaMask = mask;
+      data.set({ status: 'ready', result: buildResult({ bbox, from, to, manifest: m, tiles, domain, global, mask, staticRemoved, persistent }), error: null });
     } catch (err) {
       if (mine !== seq || err?.kind === 'aborted') return;
       data.set({ status: 'error', error: s.region && isMissing(err) ? { kind: 'region-missing', id: s.region } : err });
@@ -674,6 +687,7 @@ export const start = async (root = document.getElementById('app')) => {
     if (s.region) lastRegion = s.region;
     else if (s.bbox) { lastArea = s.bbox; lastName = s.name; lastRegion = null; }
     if (!hasArea(s) && hasArea(lastQuery)) closeAll();
+    if (!hasArea(s)) drawer.update({ caveats: null });
     const next = hashOf(s);
     if (location.hash !== next) location.hash = next;
     render(s);

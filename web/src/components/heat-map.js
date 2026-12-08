@@ -508,7 +508,7 @@ export const hottestList = ({ overview, model, map, limit, title, titleClass, ro
     modeSeg = segmented('Show', [{ id: 'squares', label: 'Squares', on: mode === 'squares' }, { id: 'regions', label: 'Regions', on: mode === 'regions' }], (id) => setMode(id));
     sortSeg = segmented('Sort regions by', [
       { id: 'total', label: 'Total', on: sort === 'total' },
-      { id: 'density', label: 'Density', on: sort === 'density' },
+      { id: 'density', label: 'Per 1,000 km²', on: sort === 'density' },
     ], setSort);
     sortWrap = h('div', { class: 'hl-sort', hidden: mode !== 'regions' }, sortSeg.el);
     modeSeg.el.classList.add('hl-mode');
