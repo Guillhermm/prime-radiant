@@ -90,8 +90,8 @@ not checked end to end), **assumption** (a choice the team made) or **unverified
   1,000 km2: the earlier per 1,000 grid cells edges divided by 128, about an equatorial cell's
   123.9 km2, so tropical colors are unchanged. Mid and high latitudes read up to about one class
   warmer (measured: +0.02 class below 20 degrees, +0.59 at 55-65, +0.76 above 65).
-- Caveats, in the About drawer: satellites pass more often toward the poles, so short fires there are
-  more likely to be seen; without a land mask an area's km2 include water inside it.
+- Caveats, in the About drawer: satellites pass more often near the poles, so short fires there are
+  more likely to be seen; lakes and sea inside an area count toward its km2, so coastal areas read lower.
 - Gate V11 (2026-12-08, accepted with caveats): `docs/gates/V11.md`.
 
 ## 3. Eras

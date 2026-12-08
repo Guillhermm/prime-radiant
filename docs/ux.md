@@ -146,7 +146,7 @@ Zero is its own lowest class, labeled "0", only when the raw count is 0, so a qu
 
 Dark samples inferno from 0.30 to 0.96 so the lowest class shows on the deep ground (1.68:1 on the panel, above the 1.6:1 floor the tests assert); light samples 0.10 to 0.90 so the top class is not lost on white (palette 4, approved by the humans on 2026-11-14). Lightness stays strictly increasing in both themes (asserted in `tools/contrast.test.js`).
 
-The unit and the class edges passed gate V11 with caveats (`docs/gates/V11.md`): satellites pass more often toward the poles, so colors compare across latitudes with care, and without a land mask an area's km² include water. Both caveats are in the About drawer. The ramp is a presentation choice; the bin edges did not change with it.
+The unit and the class edges passed gate V11 with caveats (`docs/gates/V11.md`): satellites pass more often near the poles, so colors compare across latitudes with care, and lakes and sea inside an area count toward its km², so coastal areas read lower. Both caveats are in the About drawer. The ramp is a presentation choice; the bin edges did not change with it.
 
 ### 5.2 No data
 

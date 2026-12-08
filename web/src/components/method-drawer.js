@@ -38,7 +38,7 @@ export const methodModel = (manifest, { gates, caveats = null } = {}) => {
     preliminary: caveat('not-validated', gates).preliminary,
     status: statusText(gates),
     method: `${HARMONIZE_METHOD.id}, version ${HARMONIZE_METHOD.version}`,
-    unit: `Unit: fire-cell-day, one grid cell with at least one detection on one UTC day. ${UNIT_SENTENCE} The area is the ground area of the 0.1° grid cells it holds, so the calendar and the regions use one density.`,
+    unit: `Unit: fire-cell-day, one grid cell with at least one detection on one UTC day. ${UNIT_SENTENCE} The km² are those of the 0.1° grid squares inside the area, the same density the regions use.`,
     summary: 'The harmonized series is VIIRS S-NPP where it operates and MODIS scaled to VIIRS-equivalent by a ratio R elsewhere, marked estimated. After S-NPP, NOAA-20 scaled by a ratio K continues it.',
     grid: 'Assumption: detections are binned into a 0.1 degree grid (about 11 km at the equator), coarser than either sensor pixel at nadir.',
     sensors,
@@ -66,7 +66,7 @@ export const STEPS = [
 ];
 
 // Gate V11: per km2 is fair across cell sizes, not across overpass rates or water.
-export const DENSITY_CAVEAT = { short: 'Density across latitudes.', long: 'Satellites pass more often toward the poles, so short fires there are more likely to be seen; compare colors across latitudes with care. Without a land mask, an area\'s km² include water inside it.' };
+export const DENSITY_CAVEAT = { short: 'Colors across latitudes.', long: 'Satellites pass more often near the poles, so short fires there are more likely to be seen: compare colors across latitudes with care. Lakes and sea inside an area count toward its km², so coastal areas read lower.' };
 
 // docs/method.md 2c and gate V6; the boundary source is pipeline/domain/README.md.
 export const REGIONS_CREDIT = 'Region boundaries: Natural Earth admin-1 (public domain).';
