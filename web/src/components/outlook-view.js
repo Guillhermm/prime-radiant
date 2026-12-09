@@ -204,6 +204,8 @@ const legendEl = (month, layer) => {
   }
   return [h('ul', { class: 'hm-legend ol-legend' }, ['ol-b2', 'ol-b1', 'ol-0', 'ol-a1', 'ol-a2'].map((b, i) => item(b, COPY.bins[i])), item('ol-ns', ns)),
     h('p', { class: 'ol-legend-note', text: COPY.legendHindcast }),
+    // Gate V9 C3: the limits sentence goes wherever chances are shown; the banner no longer carries it.
+    h('p', { class: 'ol-legend-note', text: COPY.limits }),
     COPY.legendUsual(month) ? h('p', { class: 'ol-legend-note', text: COPY.legendUsual(month) }) : null];
 };
 
