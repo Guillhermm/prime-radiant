@@ -112,12 +112,12 @@ test('a synthetic-* dataVersion marks the manifest synthetic', () => {
   assert.equal(isSyntheticManifest(null), false);
 });
 
-test('synthetic Brazil record: MODIS × R before S-NPP, medians from 5 earlier years, R usable at the area', async () => {
+test('synthetic record in Brazil: MODIS × R before S-NPP, medians from 5 earlier years, R usable at the area', async () => {
   const { generate } = await import('../../tools/mock-data.mjs');
   const d = generate({ last: '2016-12', now: new Date('2026-11-14T00:00:00Z') });
-  const r = buildResult({ bbox: [-58, -20, -55, -15], from: null, to: null, manifest: d.manifest, tiles: { fine: d.tiles, coarse: d.coarse }, domain: d.domain });
+  const r = buildResult({ bbox: [-58, -20, -55, -15], from: null, to: null, manifest: d.manifest, tiles: { fine: d.tiles, coarse: d.coarse } });
   const at = (ym) => r.allCells.find((c) => `${c.year}-${String(c.month).padStart(2, '0')}` === ym);
-  assert.deepEqual([at('2001-09').value, at('2001-09').flags], [null, ['partial-domain', 'terra-only']]);
+  assert.deepEqual([at('2001-09').value, at('2001-09').flags], [null, ['terra-only']]);
   assert.equal(at('2005-09').estimated, true);
   assert.equal(at('2005-09').source.id, 'modis');
   assert.equal(at('2015-09').source.id, 'viirs');
@@ -125,7 +125,7 @@ test('synthetic Brazil record: MODIS × R before S-NPP, medians from 5 earlier y
   assert.equal(typeof at('2015-09').median, 'number');
   assert.ok(at('2015-09').medianYears.length >= 5);
   assert.ok(r.harmonized.R.value > 2 && r.harmonized.R.value < 4.5);
-  assert.equal(r.domain.partial, true, 'the box reaches into Bolivia');
+  assert.equal(r.domain.partial, false, 'a worldwide build has no domain to cross');
   assert.ok(r.typical.some((t) => t.median !== null));
 });
 
