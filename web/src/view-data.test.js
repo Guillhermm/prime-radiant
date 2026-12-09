@@ -100,6 +100,7 @@ test('csv meta: global domain, share link, method link, acknowledgment, Natural 
   assert.equal(g.domain, 'global');
   assert.equal(g.url, 'https://x/#aoi=bbox:-60%2C-10%2C-50%2C-5&view=calendar');
   assert.match(g.methodUrl, /github\.com\/Guillhermm\/prime-radiant\/blob\/main\/docs\/method\.md$/);
+  assert.equal(g.softwareDoi, 'https://doi.org/10.5281/zenodo.25025957');
   assert.match(g.acknowledgment, /^We acknowledge the use of data/);
   assert.match(g.credits, /Natural Earth \(public domain\)/);
   assert.match(g.citation, /doi:10\.5067\/FIRMS\/MODIS\/MCD14ML.*doi:10\.5067\/VIIRS\/VNP14IMG\.002.*doi:10\.5067\/VIIRS\/VJ114IMG\.002/);

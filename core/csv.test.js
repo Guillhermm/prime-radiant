@@ -137,8 +137,8 @@ test('R window in the header is the fitted span when given', () => {
 
 test('optional provenance lines appear only when given, after the caveats', () => {
   const plain = toCsv('calendar', [], {}).split('\r\n');
-  assert.ok(!plain.some((l) => /^# (app url|method notes|acknowledgment|credits):/.test(l)));
-  const lines = toCsv('calendar', [], { url: 'https://x/#aoi=bbox:1%2C2%2C3%2C4', methodUrl: 'https://m', acknowledgment: 'Ack.', credits: 'NE.' }).split('\r\n');
+  assert.ok(!plain.some((l) => /^# (app url|method notes|software doi|acknowledgment|credits):/.test(l)));
+  const lines = toCsv('calendar', [], { url: 'https://x/#aoi=bbox:1%2C2%2C3%2C4', methodUrl: 'https://m', softwareDoi: 'https://doi.org/x', acknowledgment: 'Ack.', credits: 'NE.' }).split('\r\n');
   const at = lines.findIndex((l) => l.startsWith('# caveats:'));
-  assert.deepEqual(lines.slice(at + 1, at + 5), ['# app url: https://x/#aoi=bbox:1%2C2%2C3%2C4', '# method notes: https://m', '# acknowledgment: Ack.', '# credits: NE.']);
+  assert.deepEqual(lines.slice(at + 1, at + 6), ['# app url: https://x/#aoi=bbox:1%2C2%2C3%2C4', '# method notes: https://m', '# software doi: https://doi.org/x', '# acknowledgment: Ack.', '# credits: NE.']);
 });

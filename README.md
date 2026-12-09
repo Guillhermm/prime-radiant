@@ -46,4 +46,4 @@ and in every export.
 
 `CITATION.cff` holds the software citation (GitHub shows it as "Cite this repository"). Each GitHub
 release is archived on Zenodo, which mints a DOI per version and one concept DOI for all versions
-(pending the first release). Cite the NASA FIRMS data as well.
+Concept DOI, for all versions: [10.5281/zenodo.25025957](https://doi.org/10.5281/zenodo.25025957). The app shows it in the About drawer, the footer and every CSV header. The archive is the repository at the release tag: code, method and validation docs (`docs/`) and the small test fixtures. The FIRMS-derived data is not in it: it is rebuilt from FIRMS by the pipeline and served under `/data/`, and each export names its data version. Cite the NASA FIRMS data as well.

@@ -1,6 +1,6 @@
 import { areaKm2, seriesForAoi, seriesForLevels, harmonize, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount, MAX_FINE_CELLS, maskedShare, maskedShareWarns, maskedInBbox, persistentInBbox, persistentShare, persistentWarns, persistentExclusion, exclusionSummary } from '../../core/index.js';
 import { caveatsFor, selectCaveats, NRT_CITATION } from '../../core/caveats.js';
-import { FIRMS_ACKNOWLEDGMENT, METHOD_URL, NATURAL_EARTH_CREDIT, currentCitation } from '../../core/citation.js';
+import { FIRMS_ACKNOWLEDGMENT, METHOD_URL, NATURAL_EARTH_CREDIT, SOFTWARE_DOI_URL, currentCitation } from '../../core/citation.js';
 
 // The acknowledgment has its own header line, so the citation line does not repeat it.
 const withoutAcknowledgment = (text) => (typeof text === 'string' ? text.replace(FIRMS_ACKNOWLEDGMENT, '').trim() : text);
@@ -306,6 +306,8 @@ export const csvMeta = (r, { generated = new Date().toISOString().slice(0, 10), 
   // The CSV header turns commas into `;`; %2C keeps the share link working (URLSearchParams decodes it).
   url: url.replaceAll(',', '%2C'),
   methodUrl: METHOD_URL,
+  // The header turns commas into `;`, so the app is cited by its DOI link, not the full reference.
+  softwareDoi: SOFTWARE_DOI_URL,
   acknowledgment: FIRMS_ACKNOWLEDGMENT,
   credits: NATURAL_EARTH_CREDIT,
   nrt: { ...nrtOf(r.manifest), harmonized: r.allCells.filter((c) => c.provisional).map(cellMonth) },

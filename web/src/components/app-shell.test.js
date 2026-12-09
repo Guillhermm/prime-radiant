@@ -58,6 +58,7 @@ test('footer names the authors with accents, the Apache-2.0 notice and the three
   assert.match(FOOTER.rights, /^© 2026 .*Apache-2\.0\.$/);
   assert.doesNotMatch(JSON.stringify(FOOTER), /all rights reserved/i);
   assert.equal(FOOTER.attributions.length, 3);
+  assert.ok(FOOTER.links.some((l) => l.text === 'Cite (DOI)' && l.href === 'https://doi.org/10.5281/zenodo.25025957'));
   assert.ok(FOOTER.attributions.some((a) => a.includes('OpenStreetMap contributors')));
   assert.ok(FOOTER.attributions.some((a) => a.includes('Natural Earth (public domain)')));
   assert.doesNotMatch(JSON.stringify(FOOTER.attributions), /Details in NOTICE/, 'NOTICE is not deployed: it is a GitHub link');

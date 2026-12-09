@@ -1,6 +1,6 @@
 import { UNIT_SENTENCE } from './legend.js';
 import { caveat, caveatsFor } from '../../../core/caveats.js';
-import { FIRMS_ACKNOWLEDGMENT, METHOD_URL, currentCitation } from '../../../core/citation.js';
+import { FIRMS_ACKNOWLEDGMENT, METHOD_URL, SOFTWARE_CITATION, SOFTWARE_DOI_URL, currentCitation } from '../../../core/citation.js';
 import { HARMONIZE_METHOD } from '../../../core/harmonize.js';
 import { INSTRUMENT, satelliteSpans } from '../satellites.js';
 import { MONTH_ABBR } from '../format.js';
@@ -52,6 +52,7 @@ export const methodModel = (manifest, { gates, caveats = null } = {}) => {
     caveats: (caveats ?? general).filter((c) => c.kind === 'caveat'),
     densityCaveat: DENSITY_CAVEAT,
     methodUrl: METHOD_URL,
+    cite: { text: SOFTWARE_CITATION, href: SOFTWARE_DOI_URL },
     lead: 'MODIS has watched for fires since 2000. VIIRS took over with finer pixels in 2012. They count fires differently, so the app scales MODIS to VIIRS-equivalent before drawing the calendar.',
     steps: STEPS,
     synthetic: syntheticModel(manifest),
@@ -182,6 +183,7 @@ export const mount = (container, deps) => {
       h('section', { class: 'drawer-section', id: 'method-drawn' }, h('h3', { tabindex: '-1', text: 'Drawn areas' }), h('p', { text: DRAWN_AREA_NOTE })),
       section('Data', m.version && h('p', { class: 'mono', text: `Data version: ${m.version}` }), m.domain && h('p', { text: m.domain }), m.citation && h('p', { text: m.citation }), m.acknowledgment && h('p', { text: m.acknowledgment }),
         h('p', {}, h('a', { href: m.methodUrl, rel: 'noopener noreferrer', target: '_blank', text: 'Full method (docs/method.md on GitHub)' })),
+        h('p', {}, 'Cite this app: ', h('a', { href: m.cite.href, rel: 'noopener noreferrer', target: '_blank', text: m.cite.text })),
         deps.hasRegions?.() && h('p', { text: REGIONS_CREDIT }),
         m.synthetic && h('p', { class: 'synth-note', text: `${m.synthetic.label}. ${m.synthetic.sentence}` })),
       section('Theme', theme));

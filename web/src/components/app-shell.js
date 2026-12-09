@@ -1,7 +1,7 @@
 import { enabledViews } from '../views.js';
 import { h } from './h.js';
 import { icon, mark } from './icons.js';
-import { METHOD_URL, NATURAL_EARTH_CREDIT, NOTICE_URL, REPO_URL } from '../../../core/citation.js';
+import { METHOD_URL, NATURAL_EARTH_CREDIT, NOTICE_URL, REPO_URL, SOFTWARE_DOI_URL } from '../../../core/citation.js';
 
 export const tabsModel = (views, activeId) => enabledViews(views)
   .map((v) => ({ id: v.id, label: v.label, selected: v.id === activeId }));
@@ -71,6 +71,7 @@ export const FOOTER = {
     { text: 'Method', href: METHOD_URL },
     { text: 'Notices (NOTICE)', href: NOTICE_URL },
     { text: 'Source code on GitHub', href: REPO_URL },
+    { text: 'Cite (DOI)', href: SOFTWARE_DOI_URL },
   ],
 };
 

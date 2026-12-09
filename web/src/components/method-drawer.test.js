@@ -29,6 +29,8 @@ test('model carries unit, grid assumption, sensor dates, domain, citation and ac
   assert.match(m.methodUrl, /github\.com\/Guillhermm\/prime-radiant\/blob\/main\/docs\/method\.md/);
   assert.equal(m.version, 'v1');
   assert.equal(m.method, 'ratio-of-sums, version 1');
+  assert.equal(m.cite.href, 'https://doi.org/10.5281/zenodo.25025957');
+  assert.match(m.cite.text, /^Zeni, G\. A\., and Melo, K\. \(2026\)\. Prime Radiant: .+ Zenodo\. doi:10\.5281\/zenodo\.25025957$/);
 });
 
 test('gate V1 passed: no Preliminary badge, a validated status, core caveats with only the pre-live placeholder preliminary', () => {

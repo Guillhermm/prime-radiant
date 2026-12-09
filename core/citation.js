@@ -32,4 +32,9 @@ export const REPO_URL = 'https://github.com/Guillhermm/prime-radiant';
 export const METHOD_URL = `${REPO_URL}/blob/main/docs/method.md`;
 export const NOTICE_URL = `${REPO_URL}/blob/main/NOTICE`;
 
+/** Zenodo concept DOI: resolves to the newest archived release of the app (CITATION.cff). Checked on doi.org 2026-12-09. */
+export const SOFTWARE_DOI = '10.5281/zenodo.25025957';
+export const SOFTWARE_DOI_URL = `https://doi.org/${SOFTWARE_DOI}`;
+export const SOFTWARE_CITATION = `Zeni, G. A., and Melo, K. (2026). Prime Radiant: harmonized MODIS and VIIRS active-fire calendars. Zenodo. doi:${SOFTWARE_DOI}`;
+
 export const NATURAL_EARTH_CREDIT = 'Boundaries: Natural Earth (public domain).';
