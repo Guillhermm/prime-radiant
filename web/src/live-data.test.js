@@ -107,7 +107,13 @@ test('no usable timing: the running total alone, the reason as the caveat, the r
   const early = liveInput({ result: result(), live: { manifest: late, domain: null, tiles: { x17y13: t8 } }, tileShare, type0, now: new Date('2026-11-09T06:00:00Z') });
   assert.equal(early.band, null);
   assert.deepEqual(early.disclaimer, TIMING_COPY.early);
-  for (const c of Object.values(TIMING_COPY)) assert.ok(c.short.endsWith('.') && !/[.;] ./.test(c.text.slice(0, -1)), 'a short line and one sentence');
+  for (const [k, c] of Object.entries(TIMING_COPY)) {
+    assert.ok(c.short.endsWith('.'));
+    if (k !== 'missing') assert.ok(!/[.;] ./.test(c.text.slice(0, -1)) && c.tone === 'note' && !c.retry, `${k}: one sentence, a neutral note`);
+  }
+  assert.deepEqual([TIMING_COPY.missing.short, TIMING_COPY.missing.text, TIMING_COPY.missing.tone, TIMING_COPY.missing.retry],
+    ['Usual timing unavailable.', 'It could not be loaded, so the month in progress is not compared. Try again later.', 'caution', true]);
+  assert.equal(TIMING_CAVEAT.tone, 'caution');
 });
 
 test('no usable timing with a whole past month: the season against past years, this month as a note', () => {

@@ -24,7 +24,8 @@ import { liveStatus, mount as mountStates } from './states.js';
  *     provisional?: boolean,            // default true: the last value is the current, still-open period
  *     preview?: boolean,                // default true: tags the statistics Preview (false once gate V3 passed)
  *     band may be null: the live line alone, with no comparison (outside the share region).
- *     disclaimer?: string | {short, text}, // shown in the chart card, above the chart: a bold short line and one sentence
+ *     disclaimer?: string | {short, text, tone?, retry?}, // in the chart card, above the chart: a bold short line and one sentence;
+ *                                       // tone 'note' (neutral, withheld by design) or 'caution' (default); retry adds a Try again button (deps.onRetry)
  *     reason?: string,                  // instead of live and band: why there is no comparison
  *     title?, sub?: string, lowConfidence?: boolean, lowConfidenceReasons?: string[], notes?: string[],
  *   }
@@ -102,7 +103,7 @@ export const liveAnswer = ({ live, band, provisional = true }) => {
   let delta = null;
   if (typeof v === 'number' && typeof med === 'number' && med > 0) {
     const pct = Math.round(((v - med) / med) * 100);
-    delta = `${pct > 0 ? '+' : pct < 0 ? '−' : ''}${Math.abs(pct)}% vs the ${name}`;
+    delta = pct === 0 ? `On pace with the ${name} (0%)` : `${pct > 0 ? '+' : '−'}${Math.abs(pct)}% vs the ${name}`;
   }
   return { headline, delta };
 };
@@ -208,7 +209,9 @@ export const liveModel = ({ fetched_at: fetchedAt = null, live, band, provisiona
     const hi = band.p75[i];
     if (typeof lo === 'number' && typeof hi === 'number' && (!widest || y(lo) - y(hi) > widest.h)) widest = { i, h: y(lo) - y(hi), top: y(hi) };
   });
-  const bandLabel = !compact && widest && widest.h >= 36 ? { text: words.band, x: x(widest.i), y: widest.top + 16 } : null;
+  // Named just above the band where it is widest (the baseline 6 units over the band's top, clear of the lines
+  // inside it); when that is too thin or would leave the plot, it gets a direct label instead.
+  const bandLabel = !compact && widest && widest.h >= 36 && widest.top - 6 - 12 >= top ? { text: words.band, x: x(widest.i), y: widest.top - 6 } : null;
   if (!bandLabel && typeof tail(band.p75) === 'number') raw.push({ text: words.band, cls: 'band', y: y(tail(band.p75)) + 4 });
   const labels = compact ? [] : spreadLabels(raw, 16).map((l) => ({ ...l, x: labelX }));
   const key = compact ? raw.map(({ text, cls }) => ({ text, cls })) : [];
@@ -276,10 +279,11 @@ const text = (t, attrs, tag = 'text') => { const el = s(tag, attrs); el.textCont
 
 const tagEl = (t, cls = '') => h('span', { class: `tag ${cls}`.trim(), text: t });
 
-const disclaimerEl = (d) => {
+const disclaimerEl = (d, onRetry) => {
   if (!d) return null;
   if (typeof d === 'string') return h('p', { class: 'live-disclaimer' }, icon('info'), h('span', { text: d }));
-  return h('p', { class: 'live-disclaimer' }, icon('info'), h('span', {}, h('strong', { text: d.short }), ` ${d.text}`));
+  const retry = d.retry && onRetry ? h('button', { type: 'button', class: 'btn-inline live-retry', text: 'Try again', onclick: onRetry }) : null;
+  return h('p', { class: `live-disclaimer${d.tone === 'note' ? ' is-note' : ''}` }, icon('info'), h('span', {}, h('strong', { text: d.short }), ` ${d.text}`, retry ? ' ' : null, retry));
 };
 
 /**
@@ -320,7 +324,7 @@ export const mount = (container, deps = {}) => {
     const prefix = synthetic ? 'Synthetic data. ' : '';
     const label = m.timing ? `${prefix}This month against the total expected by each day` : m.compared ? `${prefix}Current season against the historical band, a Preview` : `${prefix}Running total of this month, not compared with past years`;
     const title = m.timing ? `${prefix}This month's fire-cell-days against the expected total and its usual timing range` : m.compared ? `${prefix}Current season fire-cell-days against the 25th to 75th percentile band and median of past years` : `${prefix}Running total of fire-cell-days this month`;
-    const svg = s('svg', { class: 'live-chart', viewBox: `0 0 ${m.width} ${m.height}`, role: 'group', 'aria-label': label },
+    const svg = s('svg', { class: `live-chart${m.compact ? ' is-compact' : ''}`, viewBox: `0 0 ${m.width} ${m.height}`, role: 'group', 'aria-label': label },
       text(title, {}, 'title'),
       m.ticks.map((t) => s('g', {}, s('line', { class: 'live-grid', x1: m.left, x2: m.left + m.innerW, y1: t.y, y2: t.y }), text(t.text, { class: 'live-tick', x: m.left - 6, y: t.y + 4, 'text-anchor': 'end' }))),
       m.xticks.map((t) => text(t.text, { class: 'live-tick', x: t.x, y: m.bottom + 18, 'text-anchor': t.anchor })),
@@ -370,7 +374,7 @@ export const mount = (container, deps = {}) => {
           h('h2', { id: 'live-title' }, `${input.title ?? 'Current season against past years'} `, preview ? tagEl('Preview') : null),
           h('p', { class: 'sub', text: input.sub ?? 'The last 12 months. The band and the median come from earlier years of this area.' })),
         display.el),
-      disclaimerEl(input.disclaimer),
+      disclaimerEl(input.disclaimer, deps.onRetry),
       chartBox,
       tableHost, (input.notes ?? []).map((t) => h('p', { class: 'hint', text: t })), h('p', { class: 'hint', text: m.note }));
     container.replaceChildren(h('div', { class: 'live-view' }, answer, card));

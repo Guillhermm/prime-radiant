@@ -47,24 +47,26 @@ test('month to date before day 10: running total and the share of the days count
   assert.equal(r.stale, false);
 });
 
-test('from day 10: expected so far = the area median x the share counted, band ±2e of the latest error day', () => {
+test('from day 10: expected so far = the area median x the share counted, band ±2 e_area at the latest error day', () => {
   const r = run(day('2026-11-01', Array(16).fill(1)));
   const b = r.month.band;
   assert.equal(b.kind, 'timing');
   assert.deepEqual(r.timing, { usable: true, reason: null, e: 0.1 });
   b.median.forEach((v, i) => close(v, 550 * (i + 1) / 31));
   assert.deepEqual(b.p25.slice(0, 9), Array(9).fill(null), 'no band before the first error day');
-  close(b.p25[9], 550 * 10 / 31 * 0.7);
-  close(b.p75[13], 550 * 14 / 31 * 1.3);
-  close(b.p25[14], 550 * 15 / 31 * 0.8);
-  close(b.p75[15], 550 * 16 / 31 * 1.2);
+  // e_area = √(e² + 10 / 550)
+  const w = (e) => 2 * Math.sqrt(e * e + 10 / 550);
+  close(b.p25[9], 550 * 10 / 31 * (1 - w(0.15)));
+  close(b.p75[13], 550 * 14 / 31 * (1 + w(0.15)));
+  close(b.p25[14], 550 * 15 / 31 * (1 - w(0.1)));
+  close(b.p75[15], 550 * 16 / 31 * (1 + w(0.1)));
 });
 
 test('the timing band is floored at 0', () => {
   const doc = { error_days: [10, 15, 20], tiles: { x17y13: Array(12).fill(rowOf({ e: [0.6, 0.1, 0.05] })) } };
   const r = run(day('2026-11-01', Array(16).fill(1)), { tileShare: doc });
   assert.equal(r.month.band.p25[10], 0);
-  close(r.month.band.p75[10], 550 * 11 / 31 * 2.2);
+  close(r.month.band.p75[10], 550 * 11 / 31 * (1 + 2 * Math.sqrt(0.36 + 10 / 550)));
   assert.ok(r.month.band.p25[15] > 0);
 });
 
@@ -252,6 +254,7 @@ test('K not usable marks the built Series and the comparison low confidence', ()
   const bad = liveSeriesFromTiles({ x17y13: tile }, manifest, [-10, 40, -9.9, 40.1], { K: { value: 1, usable: false } });
   assert.equal(bad.lowConfidence, true);
   assert.equal(run(bad).lowConfidence, true);
+  assert.ok(run(bad).lowConfidenceReasons.includes('the NOAA-20 to S-NPP scaling is uncertain here'));
   assert.equal(liveSeriesFromTiles({ x17y13: tile }, manifest, [-10, 40, -9.9, 40.1], { K: { value: 1, usable: true } }).lowConfidence, false);
 });
 

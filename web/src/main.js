@@ -252,7 +252,8 @@ export const MOUNTS = {
       const input = t ? liveInput({ result: r, live, tileShare, type0: t.type0 }) : { reason: LIVE_REASONS.unavailable, fetched_at: null };
       dot(input);
       if (ctl) ctl.update({ input });
-      else ctl = liveView.mount(el, { input });
+      // Try again on a failed daily-share.json: the data source does not cache the failure, so a repaint fetches it anew.
+      else ctl = liveView.mount(el, { input, onRetry: () => { shown = null; paint(data.get()); } });
     };
     data.subscribe(paint);
     paint(data.get());

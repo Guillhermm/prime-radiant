@@ -321,10 +321,14 @@ The `hotspots/` files (docs/data.md) are the FIRMS detections themselves for the
   tiles it touches (archive `manifest.tiles` in its bbox), weighted by each tile's `exp`. Tiles are taken whole: the
   app does not know the area's share of a tile (the earlier Brazil method used one national table, no tile weights).
   Expected so far = the area's median of the same calendar month in earlier VIIRS-era years (the season's pool)
-  x the sum of the share increments of the days counted. The band is expected x (1 ∓ 2e), floored at 0, with e the
-  exp-weighted mean of the tiles' `e` at the latest error day not after the day (none before day 10); about 84% of
-  years fall inside it in tests (Brazil tiles, day 15). The band reflects only the timing within the month, not
-  year-to-year variation in the monthly total. `liveTiming` (`core/tile-share.js`) shows the expectation only when
+  x the sum of the share increments of the days counted. For whole tiles that median is close to Σ exp (ratio:
+  median 1.006, 0.977 to 1.067 from p10 to p90). The band is expected x (1 ∓ 2 e_area), floored at 0, with
+  e_area = √(e² + 10 / area median) and e the exp-weighted mean of the tiles' `e` at the latest error day not
+  after the day (none before day 10). The second term widens the band for areas smaller than a tile, which count
+  fewer fires: with each year left out, ±2e covered about 80% of years at day 15 for whole tiles but only 57-72%
+  for areas inside one tile, while ±2 e_area covers 83-88% in every size class. The constant 10 was fitted on
+  Brazil only, so it is supported, not verified elsewhere. The gate still uses the tile e (at most 0.20). The band
+  reflects only the timing within the month, not year-to-year variation in the monthly total. `liveTiming` (`core/tile-share.js`) shows the expectation only when
   every condition holds, on the day of the last complete day:
   - every tile has a table for this month (n >= 5);
   - every tile is below 50 N (tile row y <= 13);
@@ -334,8 +338,9 @@ The `hotspots/` files (docs/data.md) are the FIRMS detections themselves for the
   - e at the latest error day not after today is at most 0.20.
   Otherwise the running total is shown alone (or as a note under the past whole months), and the caveat line says
   why: "Too early in the month", "Fire season starting", "Boreal region", "Too few fires expected here" (no table,
-  under 300, or no error measured), "Timing too irregular here" (e over 0.20), or "No usual timing for this month"
-  (the file did not load). With the expectation the caveat reads "Expected so far is approximate. Projection assumes
+  under 300, or no error measured; an area touching any tile without a table for the month gets this too, which is
+  conservative), "Timing too irregular here" (e over 0.20), or "Usual timing unavailable" (the
+  file did not load: shown as a caution with a Try again button; the other reasons are a neutral note). With the expectation the caveat reads "Expected so far is approximate. Projection assumes
   the usual timing within the month; an early or late start, one large fire or few detections can move the final
   total well away from it." Before gate V12 B the month to date used the national Brazil table
   (`core/data/daily-share.json`, gate V3 L1) and only areas mostly inside Brazil got it.

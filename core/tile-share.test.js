@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { areaMonth, liveTiming, timingBand, TIMING } from './tile-share.js';
+import { areaError, areaMonth, liveTiming, timingBand, TIMING } from './tile-share.js';
 import { validateDailyShare } from './schema.js';
 
 const ramp = (a) => Array.from({ length: 31 }, (_, i) => Math.min(1, +(a * (i + 1)).toFixed(3)));
@@ -68,11 +68,20 @@ test('liveTiming on production rows: Brazil in September, Punjab at the October 
   assert.equal(liveTiming(doc, { tiles: ['x25y12'], month: 11, day: 15 }).usable, true);
 });
 
-test('timingBand: expected x (1 ∓ 2e), floored at 0', () => {
+test('timingBand: expected x (1 ∓ 2 e_area), e_area = √(e² + 10 / area median), floored at 0', () => {
   assert.equal(TIMING.bandK, 2);
-  assert.deepEqual(timingBand(100, 0.1), { lo: 80, hi: 120 });
-  assert.equal(timingBand(100, 0.6).lo, 0);
-  assert.ok(Math.abs(timingBand(100, 0.6).hi - 220) < 1e-9);
+  assert.equal(TIMING.areaNoise, 10);
+  // A small area (median 50): e_area = √(0.01 + 0.2) = 0.458, well above e.
+  const small = areaError(0.1, 50);
+  assert.ok(Math.abs(small - Math.sqrt(0.21)) < 1e-12 && small > 0.4);
+  const b = timingBand(100, 0.1, 50);
+  assert.ok(Math.abs(b.hi - 100 * (1 + 2 * small)) < 1e-9);
+  assert.equal(b.lo, 100 * (1 - 2 * small));
+  // A large area (median 100,000): e_area ≈ e.
+  assert.ok(Math.abs(areaError(0.1, 1e5) - 0.1) < 1e-3);
+  const big = timingBand(100, 0.1, 1e5);
+  assert.ok(Math.abs(big.lo - 80) < 0.1 && Math.abs(big.hi - 120) < 0.1);
+  assert.equal(timingBand(100, 0.6, 1e5).lo, 0);
 });
 
 const doc = (tiles) => ({ schema: 1, dataVersion: 'v1', unit: 'fire-cell-days', sensor: 'viirs', min_years: 5, error_days: [10, 15, 20], expected: 'median', tiles });

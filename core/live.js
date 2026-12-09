@@ -192,8 +192,8 @@ const inc = (row, d) => row[d - 1] - (d > 1 ? row[d - 2] : 0);
  * The expectation is shown only when `liveTiming` allows it (`timing.usable`; else `timing.reason`
  * and `month.band` null): expected so far = the area's median of the same calendar month in earlier
  * VIIRS-era years (2012-02 on, baseline exclusions, at least `minYears`) x the share of the days
- * counted; the band is expected x (1 ∓ 2e), floored at 0, with e the exp-weighted tile error at the
- * latest error day not after d (null before the first error day). `band.kind` is 'timing'.
+ * counted; the band is expected x (1 ∓ 2 e_area), floored at 0, e_area = √(e² + 10 / area median) with e the
+ * exp-weighted tile error at the latest error day not after d (null before the first error day). `band.kind` is 'timing'.
  * When live data starts after the 1st, the days before it are not observed (`daysNotObserved`):
  * skipped like a missing day, the result is low confidence, and with fewer than LIVE_MIN_COUNTED_DAYS
  * days counted the month is null with a `reason` (gate V3 re-check, 2026-11-15). More than a third of
@@ -224,7 +224,7 @@ export function liveComparison({ live, harmonized, tileShare = null, tiles = [],
   const cells = live.cells ?? null;
   const reasons = [];
   if (cells !== null && cells < LIVE_MIN_CELLS) reasons.push(`small area: ${cells} cells, under ${LIVE_MIN_CELLS}`);
-  if (live.lowConfidence) reasons.push('K not usable');
+  if (live.lowConfidence) reasons.push('the NOAA-20 to S-NPP scaling is uncertain here');
   const out = { fetched_at: fetchedAt, stale, month: null, season: null, lastCompleteDay: null, daysCounted: 0, daysMissing: [], daysNotObserved: [],
     lowConfidence: null, lowConfidenceReasons: reasons, typeAdjusted: false, typeBias: null, timing: null };
   const verdict = () => { out.lowConfidence = reasons.length ? true : cells === null ? null : false; return out; };
@@ -277,7 +277,7 @@ export function liveComparison({ live, harmonized, tileShare = null, tiles = [],
       fracs.forEach((f, i) => {
         const med = f > 0 ? expected * f : null;
         const e = med === null ? null : eAt(i + 1);
-        const b = e === null ? null : timingBand(med, e);
+        const b = e === null ? null : timingBand(med, e, expected);
         band.median.push(med);
         band.p25.push(b ? b.lo : null);
         band.p75.push(b ? b.hi : null);

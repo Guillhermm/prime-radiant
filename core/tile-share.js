@@ -8,9 +8,11 @@ import { parseTileId } from './grid.js';
 /**
  * Gate V12 B rule: from day 10, at least 300 expected fire-cell-days, every tile below 50 N
  * (tile row 13 or lower), not an onset month (last month's exp over a third of this month's), and
- * the error at the latest error day not after today at most 0.20. The band is ±2e (`bandK`).
+ * the tile error at the latest error day not after today at most 0.20. The band is ±2 e_area (`bandK`),
+ * e_area = √(e² + areaNoise / area median): an area smaller than a tile counts fewer fires, so its timing
+ * varies more than the tile's (`areaNoise` fitted on Brazil only, science re-check 2026-12-09).
  */
-export const TIMING = Object.freeze({ minExpected: 300, minDay: 10, maxError: 0.2, maxTileY: 13, onsetRatio: 3, bandK: 2 });
+export const TIMING = Object.freeze({ minExpected: 300, minDay: 10, maxError: 0.2, maxTileY: 13, onsetRatio: 3, bandK: 2, areaNoise: 10 });
 
 /** Why the timing is not used, in the order checked. */
 export const TIMING_REASONS = ['missing', 'boreal', 'few', 'onset', 'early', 'irregular'];
@@ -65,8 +67,14 @@ export const liveTiming = (doc, { tiles, month, day, areaExpected = null }) => {
   return out(null);
 };
 
+/** The area's timing error from the exp-weighted tile error and the area's own median monthly total. */
+export const areaError = (e, areaMedian) => Math.sqrt(e * e + TIMING.areaNoise / areaMedian);
+
 /**
- * Lower and upper edge of the timing band around an expected value: expected × (1 ∓ bandK × e), floored at 0.
+ * Lower and upper edge of the timing band around an expected value: expected × (1 ∓ bandK × e_area), floored at 0.
  * @returns {{lo: number, hi: number}}
  */
-export const timingBand = (expected, e) => ({ lo: Math.max(0, expected * (1 - TIMING.bandK * e)), hi: expected * (1 + TIMING.bandK * e) });
+export const timingBand = (expected, e, areaMedian) => {
+  const w = TIMING.bandK * areaError(e, areaMedian);
+  return { lo: Math.max(0, expected * (1 - w)), hi: expected * (1 + w) };
+};

@@ -1777,6 +1777,7 @@ test('real data, a global live build without the build\'s daily-share.json: the 
       title: v.querySelector('#live-title').textContent.trim(),
       disclaimer: v.querySelector('.live-disclaimer')?.textContent ?? '',
       strong: v.querySelector('.live-disclaimer strong')?.textContent ?? '',
+      tone: Boolean(v.querySelector('.live-disclaimer.is-note')),
       notes: [...v.querySelectorAll('.live-card > .hint')].map((p) => p.textContent),
       band: v.querySelectorAll('.live-band, .live-median, .live-band-label').length,
       labels: [...v.querySelectorAll('.live-label')].map((l) => l.textContent),
@@ -1784,8 +1785,9 @@ test('real data, a global live build without the build\'s daily-share.json: the 
       cols: [...v.querySelectorAll('.live-table thead th')].map((t) => t.textContent),
     }; })()`);
     assert.equal(m.title, 'This month so far');
-    assert.equal(m.disclaimer, 'No usual timing for this month. The table of how fires usually spread over a month did not load, so the month in progress is not compared.');
-    assert.equal(m.strong, 'No usual timing for this month.');
+    assert.equal(m.disclaimer, 'Usual timing unavailable. It could not be loaded, so the month in progress is not compared. Try again later. Try again');
+    assert.equal(m.strong, 'Usual timing unavailable.');
+    assert.equal(m.tone, false, 'a failed load is a caution, not the neutral note');
     assert.match(m.notes[0], /^NOAA-20 near-real-time, scaled to S-NPP, approximate\. Running total since \d{1,2} [A-Z][a-z]{2} only( \(.+ not observed\))?\. Not a monthly total, no comparison to past years\. Static heat sources are masked from the archive; newer flares or eruptions can leak in\.$/);
     assert.equal(m.band, 0, 'no band, median or band label');
     assert.deepEqual(m.labels, ['Running total']);

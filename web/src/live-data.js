@@ -30,16 +30,18 @@ export const LIVE_REASONS = {
 
 /** Why the month in progress has no expectation (core's liveTiming reasons, gate V12 B): a short line and one sentence. */
 export const TIMING_COPY = {
-  missing: { short: 'No usual timing for this month.', text: 'The table of how fires usually spread over a month did not load, so the month in progress is not compared.' },
+  missing: { short: 'Usual timing unavailable.', text: 'It could not be loaded, so the month in progress is not compared. Try again later.', tone: 'caution', retry: true },
   boreal: { short: 'Boreal region.', text: 'North of 50° N fire seasons start with the snowmelt, so the timing within a month varies too much to project.' },
   few: { short: 'Too few fires expected here.', text: 'This area usually has fewer than 300 fire-cell-days in this month, so a few detections move the total too much to project.' },
   onset: { short: 'Fire season starting.', text: 'Last month usually has far fewer fires than this one here, and the start of a season shifts from year to year.' },
   early: { short: 'Too early in the month.', text: 'The expected total is shown from day 10, once enough of the month is in.' },
   irregular: { short: 'Timing too irregular here.', text: 'In past years the timing of fires within this month varied too much to project.' },
 };
+// Withholding the expectation is by design, so those reasons are a neutral note; only a failed load is a caution.
+for (const c of Object.values(TIMING_COPY)) c.tone ??= 'note';
 
 /** The caveat over a month to date with an expectation (gate V12 B). */
-export const TIMING_CAVEAT = { short: 'Expected so far is approximate.', text: 'Projection assumes the usual timing within the month; an early or late start, one large fire or few detections can move the final total well away from it.' };
+export const TIMING_CAVEAT = { short: 'Expected so far is approximate.', text: 'Projection assumes the usual timing within the month; an early or late start, one large fire or few detections can move the final total well away from it.', tone: 'caution' };
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dayMon = (d) => `${Number(d.slice(8, 10))} ${MON[Number(d.slice(5, 7)) - 1]}`;
@@ -97,7 +99,7 @@ export const liveInput = ({ result, live, tileShare = null, type0, now = new Dat
     fetched_at: fetchedAt, live: view.live, band: view.band, provisional: true, preview: false,
     title: cmp.month ? 'This month so far against the usual pace' : 'This season against past years',
     sub: cmp.month
-      ? 'Running total of NOAA-20 detections in S-NPP units. The line is the total expected by each day: this area\'s median month in earlier VIIRS-era years, spread over the days as fires usually are in its 10° tiles. The band allows for the usual timing error.'
+      ? 'Running total of NOAA-20 detections in S-NPP units. The dashed line is the total expected by each day: this area\'s median month in earlier VIIRS-era years, spread over the days as fires usually are in its 10° tiles. The band, from day 10, allows for the usual timing error.'
       : 'Live months so far. The band is the middle half of the same months in earlier VIIRS-era years.',
     disclaimer: cmp.month ? TIMING_CAVEAT : why,
     lowConfidence: cmp.lowConfidence === true, lowConfidenceReasons: cmp.lowConfidenceReasons, notes,
