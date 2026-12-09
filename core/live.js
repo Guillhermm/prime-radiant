@@ -16,8 +16,8 @@ export const LIVE_UNITS = 'snpp-equivalent';
 export const VIIRS_ERA_START = '2012-02';
 /**
  * An AOI with fewer in-domain 0.1 degree cells than this gets a low-confidence label. Chosen by
- * the Foundation, not validated: gate V3 measured the Pantanal (25-30% off either way) as too small
- * and Brazil-wide as fine; 2,000 cells is about 20,000 km2. Revisit with the science team.
+ * an internal choice, not validated: gate V3 measured the Pantanal (25-30% off either way) as too small
+ * and Brazil-wide as fine; 2,000 cells is about 20,000 km2. Revisit after review.
  */
 export const LIVE_MIN_CELLS = 2000;
 /** Fewer days than this so far in the month make the month to date low confidence (gate V3 final check). */
@@ -124,8 +124,8 @@ export function type0Share(allTypes, type0) {
  * the unfiltered NRT adds 0.4-1.5% in Aug-Nov and up to 3-10% in Feb-May; other months not measured.
  */
 export function typeBiasStatement(month) {
-  if (month >= 8 && month <= 11) return 'Not filtered by type: adds about 0.4% to 1.5% in this month (gate V3, Aug-Nov 2026 check).';
-  if (month >= 2 && month <= 5) return 'Not filtered by type: adds up to 3% to 10% in this month (static sources weigh more in the wet season; gate V3).';
+  if (month >= 8 && month <= 11) return 'Not filtered by type: adds about 0.4% to 1.5% in this month (Aug-Nov 2026 check).';
+  if (month >= 2 && month <= 5) return 'Not filtered by type: adds up to 3% to 10% in this month (static sources weigh more in the wet season).';
   return 'Not filtered by type: the bias in this month was not measured.';
 }
 

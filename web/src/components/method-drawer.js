@@ -16,11 +16,12 @@ const FAMILY_LABEL = { modis: 'MODIS', viirs: 'VIIRS S-NPP', noaa20: 'VIIRS NOAA
 /** Status line: core's gate map says whether the method passed the science gate. */
 export const statusText = (gates) => (caveat('not-validated', gates).preliminary
   ? 'Status: preliminary. The method has not passed the science review yet.'
-  : 'Status: validated by the science team (gate V1, November 2026), with the caveats below. Near-real-time data is not validated yet.');
+  : 'Status: validated by independent checks (November 2026), with the caveats below. Near-real-time data is not validated yet.');
 
 /**
  * Drawer content from the manifest; any missing manifest field is skipped, never invented.
- * `caveats` are the open area's (view-data's caveatsFor); without an area, the ones the build implies.
+ * `caveats` are the open area's, those its caveat strip does not show (core's selectCaveats `rest`);
+ * without an area, the ones the build implies.
  */
 export const methodModel = (manifest, { gates, caveats = null } = {}) => {
   manifest ??= {};
@@ -47,7 +48,7 @@ export const methodModel = (manifest, { gates, caveats = null } = {}) => {
     citation,
     // The pipeline's citation opens with the FIRMS acknowledgment; it is not repeated.
     acknowledgment: citation?.includes('We acknowledge') ? null : (manifest.acknowledgment ?? FIRMS_ACKNOWLEDGMENT),
-    caveatsTitle: caveats ? 'Caveats for this area' : 'Caveats',
+    caveatsTitle: caveats ? 'More caveats for this area' : 'Caveats',
     caveats: (caveats ?? general).filter((c) => c.kind === 'caveat'),
     densityCaveat: DENSITY_CAVEAT,
     methodUrl: METHOD_URL,
@@ -166,7 +167,7 @@ export const mount = (container, deps) => {
       h('p', { class: 'note', text: `${m.status} Method: ${m.method}.` }),
       section('Unit', h('p', { text: m.unit }), h('p', { text: m.grid })),
       m.sensors.length > 0 && section('Sensor dates', h('ul', {}, m.sensors.map((s) => h('li', {}, h('strong', { text: `${s.label} ` }), s.text)))),
-      section(m.caveatsTitle, h('ul', {}, m.caveats.map((c) => h('li', {}, h('strong', { text: `${c.short} ` }), c.long, c.preliminary ? h('span', { class: 'tag', text: 'Preliminary' }) : null)),
+      h('section', { class: 'drawer-section', id: 'method-caveats' }, h('h3', { tabindex: '-1', text: m.caveatsTitle }), h('ul', {}, m.caveats.map((c) => h('li', {}, h('strong', { text: `${c.short} ` }), c.long, c.preliminary ? h('span', { class: 'tag', text: 'Preliminary' }) : null)),
         h('li', {}, h('strong', { text: `${m.densityCaveat.short} ` }), m.densityCaveat.long))),
       // The mark's key sits apart from the data sections so its colors are not read as a scale.
       h('section', { class: 'drawer-section logo-section' }, h('h3', { text: 'The logo' }),
@@ -202,7 +203,7 @@ export const mount = (container, deps) => {
     if (t && w !== TIMELINE.width) svg.replaceWith(timelineSvg(t));
   };
 
-  // `at: 'regions'` or `at: 'drawn'` opens on that note, for the calendar's boundary link.
+  // `at: 'regions'`, `'drawn'` or `'caveats'` opens on that section (the boundary link, the caveat strip).
   const open = (from, { at = null } = {}) => {
     if (isOpen) return;
     deps.beforeOpen?.();

@@ -1,0 +1,1 @@
+{"schema":1,"dataVersion":"fixture-1","unit":"fire-cell-days","from":"2022-07","to":"2023-06","rule":"min-sensor-share>=0.25 in >=10 of 12 months, all 4 seasons","series":[null,null,null,null,null,null,null,null,null,null,null,null],"carried":0,"cells":[]}

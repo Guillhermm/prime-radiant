@@ -1,5 +1,5 @@
-import { areaKm2, seriesForAoi, seriesForLevels, harmonize, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount, MAX_FINE_CELLS, maskedShare, maskedShareWarns, maskedInBbox, persistentInBbox, persistentShare, persistentWarns } from '../../core/index.js';
-import { caveatsFor, NRT_CITATION } from '../../core/caveats.js';
+import { areaKm2, seriesForAoi, seriesForLevels, harmonize, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount, MAX_FINE_CELLS, maskedShare, maskedShareWarns, maskedInBbox, persistentInBbox, persistentShare, persistentWarns, persistentExclusion, exclusionSummary } from '../../core/index.js';
+import { caveatsFor, selectCaveats, NRT_CITATION } from '../../core/caveats.js';
 import { FIRMS_ACKNOWLEDGMENT, METHOD_URL, NATURAL_EARTH_CREDIT, currentCitation } from '../../core/citation.js';
 
 // The acknowledgment has its own header line, so the citation line does not repeat it.
@@ -7,6 +7,7 @@ const withoutAcknowledgment = (text) => (typeof text === 'string' ? text.replace
 import { createMask } from '../../core/domain.js';
 import { KNOWN_PARTIAL_MONTHS } from '../../core/baseline.js';
 import { typicalYear } from './stats.js';
+import { BRAZIL_BOX } from './outlook-copy.js';
 
 /** The mock-data tool marks its manifest with a "synthetic-" dataVersion prefix. */
 export const isSyntheticManifest = (manifest) => /^synthetic/i.test(manifest?.dataVersion ?? '');
@@ -45,6 +46,46 @@ export const isProvisional = (manifest, sourceId, ym) => Boolean(sourceId) && (m
 
 /** The factor core applied in month `ym` (per-month when core used per-month ratios). */
 export const factorFor = (ratio, ym) => (ratio?.perMonth ? ratio.perMonth[Number(ym.slice(5)) - 1].value : ratio?.value ?? null);
+
+/**
+ * Gate V12 D: what the shown months of an area carry, for core's selectCaveats. The sparse
+ * baseline is read on the latest month, the one the verdict compares; `exclusion` is the rule-P
+ * exclusion summary (gate V12 C3), {cells, fireCellDays}, once the build provides it.
+ */
+/** Known to be in Brazil: a region whose country is Brazil, or a Brazil-clipped build. */
+export const isInBrazil = ({ country = null, manifest = null }) => (country ? country === 'Brazil' : /brazil/i.test(manifest?.domain?.id ?? ''));
+
+/**
+ * Probably in Brazil, for the Amazon example only: known, or with no country to go by, the box
+ * center inside Brazil's bounding box (coarse: it takes in all of Paraguay and Uruguay, most of
+ * Bolivia and border strips of the other neighbors).
+ */
+export const nearBrazil = ({ country = null, manifest = null, bbox }) => {
+  if (country || manifest?.domain) return isInBrazil({ country, manifest });
+  const x = (bbox[0] + bbox[2]) / 2;
+  const y = (bbox[1] + bbox[3]) / 2;
+  return x >= BRAZIL_BOX[0] && x < BRAZIL_BOX[2] && y >= BRAZIL_BOX[1] && y < BRAZIL_BOX[3];
+};
+
+export const areaSignals = ({ cells, harmonized, anomaly: an = null, staticSources: statics = null, persistentSources: persistent = null, exclusion = null, amazonExample = false }) => {
+  const modis = cells.filter((c) => c.source?.id === 'modis');
+  const months = new Set(cells.map(cellMonth));
+  const last = cells[cells.length - 1] ?? null;
+  const zeroFlagged = (an?.labels ?? []).some((l, i) => l.includes('sparse-baseline') && months.has(monthAt(an.start, i)));
+  const R = harmonized?.R ?? null;
+  return {
+    staticSources: statics,
+    persistent,
+    exclusion,
+    amazonExample,
+    estimate: { months: modis.length, before2012: modis.filter((c) => c.year < 2012).length, fallback: Boolean(R && R.level !== 'aoi'), lowConfidence: Boolean(R && !R.usable), afterFit: modis.some((c) => c.year > 2021) },
+    nrt: { provisional: cells.some((c) => c.provisional), outageFilled: cells.some((c) => c.flags?.includes('viirs-outage-filled')) },
+    sparse: {
+      noMedian: Boolean(last && last.value !== null && last.median === null),
+      zeroMedian: zeroFlagged || Boolean(last && last.value !== null && last.median === 0),
+    },
+  };
+};
 
 /**
  * What supplied each month of core's harmonized series: 'viirs' (S-NPP, observed), 'noaa20'
@@ -165,8 +206,15 @@ export const persistentSources = (doc, { bbox, mask = null, sensors }) => {
  * are NRT). The result has `nrt` ({modis, viirs, noaa20} month lists) and `provisional` (any shown
  * month with a value is NRT). `staticRemoved` is masked.json, when the build has one (`staticSources`),
  * and `persistent` persistent.json (`persistentSources`).
+ *
+ * Gate V12 claim C: when `persistent` holds flagged cells, the anomaly, year rank, KPI anomaly block and
+ * the caveats' anomaly flags are computed on a second harmonized series that leaves out the 3x3 block of
+ * 0.1 deg cells around each flagged cell, in the baseline and the month alike. Calendar cells, medians,
+ * totals and every export keep all cells. `exclusion` is `{cells, fireCellDays, all, applied}` (`exclusionSummary`
+ * plus `applied`, false when the area is read at 1 deg and `excluded`, the build's excluded.json, is missing; `excluded` also takes the cells off the 1 deg reads and the world level), null without a
+ * flagged cell in the area. When `all` is true every cell of the area is excluded: ranks are null (no rank, never 0).
  */
-export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, global = null, mask = null, staticRemoved = null, persistent = null }) => {
+export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, global = null, mask = null, staticRemoved = null, persistent = null, excluded = null, country = null }) => {
   // A region's mask narrows the area level to its cells; the fallback levels keep their boxes (core).
   const opts = { ...(domain ? { domain } : {}), ...(mask ? { mask } : {}) };
   const aoi = seriesForAoi(bbox, tiles, manifest, opts);
@@ -176,7 +224,13 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
   const partialMonths = partialMonthsFor(harmonized, manifest); // partial for the sensor that supplies each month
   // The baseline runs on the whole record so a month's median does not depend on the range shown.
   const base = baseline(harmonized.series, { partialMonths });
-  const anomalySeries = anomaly(harmonized, manifest, { sensors });
+  // Rank on the series without the persistent-source blocks (gate V12 C); the calendar keeps the full one.
+  const exclude = persistent?.cells?.length ? persistentExclusion(persistent) : null;
+  const ex = exclude ? seriesForAoi(bbox, tiles, manifest, { ...opts, exclude, removed: excluded }) : null;
+  const rankSide = ex?.excluded.applied && ex.excluded.cells
+    ? { sensors: { modis: ex.modis, viirs: ex.viirs, noaa20: ex.noaa20 }, harmonized: harmonize(seriesForLevels(bbox, tiles, manifest, { ...opts, global, exclude, removed: excluded }), manifest) }
+    : { sensors, harmonized };
+  const anomalySeries = anomaly(rankSide.harmonized, manifest, { sensors: rankSide.sensors });
   const sources = sourcesOf(harmonized, sensors, manifest);
   const allCells = toCalendar(harmonized, base, manifest).map((c, i) => ({
     ...c, source: sources[i], medianYears: base.yearsUsed[i],
@@ -186,6 +240,12 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
   const cells = sliceCells(allCells, from, to);
   const provisional = cells.some((c) => c.provisional);
   const statics = staticSources(staticRemoved, { bbox, mask, viirs: aoi.viirs });
+  const persistentAt = persistentSources(persistent, { bbox, mask, sensors });
+  const caveats = caveatsFor({ ...harmonized, anomaly: anomalySeries }, { domain: manifest.domain ?? null, global: !manifest.domain, provisional, staticSources: Boolean(statics?.warn) });
+  // Not applied (a 1 deg read without excluded.json): the ranks keep the cells and the caveat says so; nothing was removed to count.
+  const exclusion = !ex?.excluded.cells ? null : ex.excluded.applied
+    ? { ...exclusionSummary({ cells: ex.excluded.cells, all: ex.excluded.all, full: harmonized.series, kept: rankSide.harmonized.series, from, to }), applied: true }
+    : { cells: ex.excluded.cells, fireCellDays: null, all: false, applied: false };
   // Density is per km2 of the 0.1 deg cells holding data (gate V11): inside the domain only, whatever
   // level core summed; a region counts its mask's cells.
   const aoiKm2 = areaKm2(bbox, { ...(domain ? { domain } : {}), ...(mask ? { mask } : {}) });
@@ -199,12 +259,17 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
     allCells,
     // Core's anomaly Series over the whole history (not sliced): withAnomaly matches it to cells by month.
     anomaly: anomalySeries,
-    yearRank: yearRank(harmonized, manifest),
+    yearRank: yearRank(rankSide.harmonized, manifest),
     typical: typicalYear(harmonized.series, { partialMonths }),
-    kpis: kpis(harmonized, base, manifest, { from, to, sensors }),
+    kpis: rankSide.harmonized === harmonized ? kpis(harmonized, base, manifest, { from, to, sensors })
+      : { ...kpis(harmonized, base, manifest, { from, to, sensors }), anomaly: kpis(rankSide.harmonized, baseline(rankSide.harmonized.series, { partialMonths: partialMonthsFor(rankSide.harmonized, manifest) }), manifest, { from, to, sensors: rankSide.sensors }).anomaly },
+    exclusion,
     staticSources: statics,
-    persistentSources: persistentSources(persistent, { bbox, mask, sensors }),
-    caveats: caveatsFor({ ...harmonized, anomaly: anomalySeries }, { domain: manifest.domain ?? null, global: !manifest.domain, provisional, staticSources: Boolean(statics?.warn) }),
+    persistentSources: persistentAt,
+    caveats,
+    // Gate V12 D: the strip's fixed and triggered caveats, the rest for the About drawer.
+    caveatView: selectCaveats(areaSignals({ cells, harmonized, anomaly: anomalySeries, staticSources: statics, persistentSources: persistentAt,
+      exclusion, amazonExample: nearBrazil({ country, manifest, bbox }) }), { all: caveats }),
     aoiKm2,
   };
 };

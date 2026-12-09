@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createDataSource, tilesNeeded, chunkUrl, bboxChunkFilter, maskChunkFilter, joinChunks, tileUrl, domainUrl, maskedUrl, persistentUrl, hotspotUrl, overviewUrl, placesUrl, globalUrl, regionUrl, dataSourceConfig, DataSourceError } from './data-source.js';
+import { createDataSource, tilesNeeded, chunkUrl, bboxChunkFilter, maskChunkFilter, joinChunks, tileUrl, domainUrl, maskedUrl, persistentUrl, excludedUrl, hotspotUrl, overviewUrl, placesUrl, globalUrl, regionUrl, dataSourceConfig, DataSourceError } from './data-source.js';
 import { buildGlobalLevel } from '../../pipeline/levels.js';
 
 const bare = (u) => u.split('?')[0];
@@ -352,6 +352,30 @@ test('persistent.json (gate V10 rule P): only with a manifest entry, fetched onc
   assert.equal((await src(withExtra(entry, { 'persistent.json': 404 })).load(BOX)).persistent, null);
   assert.equal((await src(withExtra(entry, { 'persistent.json': { ...PERSIST, unit: 'x' } })).load(BOX)).persistent, null, 'invalid');
   assert.equal((await src(withExtra(entry, { 'persistent.json': { ...PERSIST, from: '2022-08', to: '2023-07' } })).load(BOX)).persistent, null, 'other window');
+});
+
+test('excluded.json (gate V12 claim C): fetched only for an area read at 1 deg, once, anything wrong is null', async () => {
+  const EXC = { schema: 1, dataVersion: manifest.dataVersion, unit: 'fire-cell-days', month0: manifest.month0, months: 6, cells: [[170, 130, 4, { viirs: [[2, 1]] }]],
+    world: { modis: Array(6).fill(0), viirs: Array(6).fill(0), noaa20: Array(6).fill(0) } };
+  const entry = { excluded: { file: 'excluded.json' } };
+  const BIGBOX = [-20, 30, 20, 60];
+  assert.equal(excludedUrl(manifest), null);
+  const small = withExtra(entry, { 'excluded.json': EXC });
+  assert.equal((await src(small).load(BOX)).excluded, null, 'a 0.1 deg read drops the cells itself');
+  assert.ok(!small.calls.some((u) => u.includes('excluded')));
+  const ok = withExtra(entry, { 'excluded.json': EXC });
+  const ds = src(ok);
+  assert.deepEqual((await ds.load(BIGBOX)).excluded, EXC);
+  await ds.load(BIGBOX);
+  assert.deepEqual(ok.calls.filter((u) => u.endsWith('excluded.json')), ['../fixtures/excluded.json']);
+  assert.equal((await src(fakeFetch()).load(BIGBOX)).excluded, null, 'no manifest entry');
+  assert.equal((await src(withExtra(entry, { 'excluded.json': 404 })).load(BIGBOX)).excluded, null);
+  const bad = withExtra(entry, { 'excluded.json': { ...EXC, unit: 'x' } });
+  const badDs = src(bad);
+  assert.equal((await badDs.load(BIGBOX)).excluded, null, 'invalid');
+  assert.equal(bad.calls.filter((u) => u.includes('excluded.json')).length, 2, 'an invalid file is refetched once past the caches');
+  await badDs.load(BIGBOX);
+  assert.equal(bad.calls.filter((u) => u.includes('excluded.json')).length, 4, 'a failure is not cached: the next load tries again');
 });
 
 test('hotspots: the listed tiles asked for, validated against the manifest; a bad tile or no block rejects', async () => {

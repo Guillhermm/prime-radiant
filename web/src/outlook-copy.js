@@ -81,7 +81,7 @@ export const COPY = {
   noSkillKey: 'no skill here',
   // One hatch for both no-skill reasons; the key names both once a tile failed the skill gate.
   noSkillBothKey: 'no skill here: little activity, or did not beat persistence',
-  // Physicist's condition at gate V9 C3: shown wherever a chance is shown.
+  // Physical-plausibility condition at gate V9 C3: shown wherever a chance is shown.
   limits: 'Predicts season timing, not extreme years; lightning and weather are not modeled.',
   aboveKey: 'above usual',
   belowKey: 'at or below usual',

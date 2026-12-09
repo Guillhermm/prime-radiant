@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PERSISTENT, persistentCell, persistentInBbox, persistentSeries, persistentShare, persistentWarns, persistentWindow, seasonOf } from './persistent.js';
+import { PERSISTENT, persistentCell, persistentInBbox, persistentSeries, persistentShare, persistentWarns, persistentWindow, seasonOf, persistentExclusion, exclusionSummary, cellKey } from './persistent.js';
 
 const win = persistentWindow('2026-11'); // 2025-12 .. 2026-11
 const ones = (v) => Array(12).fill(v);
@@ -92,4 +92,40 @@ test('share is flagged over total; unknown or empty is null, never 0; bad counts
   assert.throws(() => persistentShare(-1, 5), RangeError);
   assert.equal(persistentWarns(0), false);
   assert.equal(persistentWarns(1), true);
+});
+
+const block = (x, y) => [...persistentExclusion({ cells: [[x, y, 1]] })].sort((a, b) => a - b);
+
+test('exclusion is the 3x3 block of 0.1 deg cells around each flagged cell', () => {
+  assert.equal(persistentExclusion({ cells: [[1700, 1300, 5]] }).size, 9);
+  assert.deepEqual(block(1700, 1300), [1299, 1300, 1301].flatMap((y) => [1699, 1700, 1701].map((x) => cellKey(x, y))));
+  assert.equal(persistentExclusion({ cells: [[10, 10, 1], [11, 10, 1]] }).size, 12, 'touching blocks share cells');
+  assert.equal(persistentExclusion(null).size, 0);
+  assert.equal(persistentExclusion({ cells: [] }).size, 0);
+});
+
+test('the block crosses a 10 deg tile edge as plain neighbors (tiles do not matter)', () => {
+  const xs = new Set(block(1699, 1399).map((k) => k % 3600));
+  const ys = new Set(block(1699, 1399).map((k) => Math.floor(k / 3600)));
+  assert.deepEqual([...xs].sort(), [1698, 1699, 1700], 'x 1699 is the last cell of tile x16, 1700 the first of tile x17');
+  assert.deepEqual([...ys].sort(), [1398, 1399, 1400]);
+});
+
+test('the block wraps at the antimeridian and stops at the poles', () => {
+  assert.deepEqual([...new Set(block(0, 900).map((k) => k % 3600))].sort((a, b) => a - b), [0, 1, 3599]);
+  assert.deepEqual([...new Set(block(3599, 900).map((k) => k % 3600))].sort((a, b) => a - b), [0, 3598, 3599]);
+  assert.equal(block(5, 0).length, 6, 'no row below the south pole');
+  assert.equal(block(5, 1799).length, 6, 'no row above the north pole');
+  assert.equal(block(0, 0).length, 6);
+});
+
+test('exclusion summary: cells, fire-cell-days removed in the window; null is not 0', () => {
+  const full = { start: '2023-01', values: [null, 10, 20, 0, 8] };
+  const kept = { start: '2023-01', values: [null, 6, 15, 0, 8] };
+  assert.deepEqual(exclusionSummary({ cells: 3, full, kept }), { cells: 3, fireCellDays: 9, all: false });
+  assert.deepEqual(exclusionSummary({ cells: 3, full, kept, from: '2023-03', to: '2023-04' }), { cells: 3, fireCellDays: 5, all: false });
+  assert.equal(exclusionSummary({ cells: 1, full, kept, from: '2023-01', to: '2023-01' }).fireCellDays, null, 'a sensor not operating that month: nothing to report');
+  assert.equal(exclusionSummary({ cells: 1, full, kept: full }).fireCellDays, 0, 'operating, none removed: 0');
+  // every cell excluded: the kept series is all null, the whole full series is what was removed
+  assert.deepEqual(exclusionSummary({ cells: 1, all: true, full, kept: { start: '2023-01', values: Array(5).fill(null) } }), { cells: 1, fireCellDays: 38, all: true });
 });

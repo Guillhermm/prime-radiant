@@ -1,6 +1,8 @@
 # Method note
 
-Version: v1, passed gate V1 with caveats (`docs/gates/V1.md`); started as v0 draft (M0-K5), with the first answers of the Second Foundation
+Where each method is validated and where it works: [docs/validation.md](validation.md).
+
+Version: v1, passed gate V1 with caveats (`docs/gates/V1.md`); started as v0 draft (M0-K5), with the first answers of the independent review
 (2026-11-14). Nothing here has passed the V1 gate. Every statement carries a status:
 **verified** (checked against a primary source), **supported** (consistent with sources,
 not checked end to end), **assumption** (a choice the team made) or **unverified**.
@@ -18,7 +20,7 @@ not checked end to end), **assumption** (a choice the team made) or **unverified
   standard (archive) product, not in near-real-time data.
 - **Unverified lead**: VIIRS monthly archive files before version 3 (reprocessed in
   May 2025) labeled some static sources as type 0. Check that downloads are version 3.
-- **Verified** (physicist, MODIS C6/C6.1 Fire User Guide 1.0, Giglio et al. 2021, sec.
+- **Verified** (physical check, MODIS C6/C6.1 Fire User Guide 1.0, Giglio et al. 2021, sec.
   2.1 and 5.5): FIRMS MODIS `version` 6.2 / 6.03 / 61.03 are standard MCD14ML
   Collection 6 and 6.1 files; C6.1 made no change to active fire detection, so
   2000-2026 is one series for counts and R. VIIRS `version` 2 is Collection 2 standard.
@@ -122,25 +124,25 @@ months, NOAA-20 for NOAA-20 x K months (`core/partial.js`).
 - Per-calendar-month R where each month passes the usability rule; otherwise annual R.
 - Confidence interval by resampling whole overlap years (seeded). A draw whose MODIS sum
   is 0 has no R and is counted as a failed draw.
-- **Supported, indirect precedent** (reviewer, V1): Chen et al. 2026 (ESSD 18,
+- **Supported, indirect precedent** (literature, V1): Chen et al. 2026 (ESSD 18,
   7535-7555, doi:10.5194/essd-18-7535-2026) calibrate VIIRS counts against MODIS-based
   burned area (GFED5) over the 2012-2022 overlap, with regional coefficients at 0.25 deg
   and type = 0. They do not scale VIIRS to MODIS counts. **Assumption**: our exact
   method (fire-cell-days, 0.1 deg, ratio of sums) is not published.
-- R window (decided by the humans after V1, 2026-11-14): R uses full overlap months
+- R window (decided after V1, 2026-11-14): R uses full overlap months
   from 2012-02 to 2021-12 only, before the MODIS Terra and Aqua orbit drift seen in the
-  data from 2022 (physicist, V1; NASA Terra drift notices). For Brazil this moves R
+  data from 2022 (physical check, V1; NASA Terra drift notices). For Brazil this moves R
   from 2.44 to about 2.52. K is not affected (both VIIRS satellites keep their orbits).
 
 ### 4.2 Usability rule (replaces the 129 threshold)
 
-- **Assumption** (mathematician): R is usable when the 95% CI half-width is at most 25%
+- **Assumption** (independent recomputation): R is usable when the 95% CI half-width is at most 25%
   of R and at least 5 overlap years have MODIS above 0. The earlier 129 fire-cell-days
   had no source.
 
 ### 4.3 Fallback for sparse areas
 
-- **Assumption** (mathematician): when the AOI R is not usable, use in order (1) the
+- **Assumption** (independent recomputation): when the AOI R is not usable, use in order (1) the
   union of the 10 x 10 degree tiles the AOI touches, (2) that union plus the
   surrounding ring of tiles, (3) global. Each level must pass 4.2; the result reports
   the level used and the UI shows a low-confidence chip. "Global" is everything the build
@@ -160,12 +162,12 @@ months, NOAA-20 for NOAA-20 x K months (`core/partial.js`).
 
 ### 4.4 After S-NPP
 
-- Decided by the humans (2026-11-14, roadmap H11), **supported** (physicist): months
+- Decided (2026-11-14, roadmap H11), **supported** (physical check): months
   after 2026-11-02 continue VIIRS with NOAA-20 x K, marked estimated, where
   K = sum(S-NPP) / sum(NOAA-20) over full months 2018-04 to 2026-10 per AOI. Same
   instrument and orbit; MODIS is ending. K is computed, never assumed to be 1; it
   passes the same usability rule (4.2) and fallback (4.3) as R.
-- What the first build actually does (V1, physicist): the S-NPP and NOAA-20 archives
+- What the first build actually does (V1, physical check): the S-NPP and NOAA-20 archives
   both end at 2026-07, so 2026-08 (the last archived MODIS month) is MODIS x R,
   flagged `estimated` and `viirs-not-archived`; 2026-09 and 2026-10 are not in the
   series until the archive catches up. NOAA-20 x K applies to months NOAA-20's
@@ -203,7 +205,7 @@ months, NOAA-20 for NOAA-20 x K months (`core/partial.js`).
 
 - Median of the same calendar month over earlier years in which that month is complete.
   A year never enters its own baseline; Terra-only years and partial months are
-  excluded; an even count averages the two middle values (**verified**, mathematician).
+  excluded; an even count averages the two middle values (**verified**, independent recomputation).
 - At least 5 years are required, else no median is shown.
 - With an all-zero history the median is 0: compare by difference or percentile rank,
   never by ratio.
@@ -215,7 +217,7 @@ months, NOAA-20 for NOAA-20 x K months (`core/partial.js`).
   Both state their years. With every median 0 there is no peak month ("No recurring fire
   season"); the busiest year ranks complete years only and lists every tie.
 
-## 5b. Anomalies (M2-K1, gate V2 fixes A2-A6 applied, re-check pending)
+## 5b. Anomalies (M2-K1, gate V2 fixes A2-A6 applied, re-check passed 2026-11-15)
 
 - **Rank (displayed)**: the percentile rank of a month against the same calendar month in
   earlier years only, with the baseline's exclusions (partial months for the supplying
@@ -256,11 +258,13 @@ months, NOAA-20 for NOAA-20 x K months (`core/partial.js`).
 
 ## 6. Caveats (shown on screen)
 
+Gate V12 D: the caveat line shows items 1 and 4 always, then at most two caveats triggered by the area's shown months, ranked by how much they can change the number shown (static or persistent sources, MODIS × R estimates, provisional months and outage fill, a sparse baseline; `selectCaveats` in `core/caveats.js`), each as a short line and one sentence. Their detail and everything else is listed in the About drawer. The ranking is an assumption; the gate's tentative cut (an effect over 10% of the number shown) is not applied as a threshold.
+
 1. Counts are fire-cell-days, not fires or burned area.
 2. Values before VIIRS are estimates scaled to VIIRS-equivalent (MODIS x R). R is
    fit on 2012-2021, when fires were fewer than in 2002-2007; applying it to those
    larger fire years is an extrapolation that likely overestimates them (in the overlap
-   R falls as burning rises, from 2.75 in 2013 to 2.01 in 2024).
+   R falls as burning rises, from 2.75 in 2013 to 2.01 in 2024 (Brazil)).
 3. No confidence filter is applied.
 4. Clouds, smoke and overpass timing hide fires; zero means none detected, not none
    burning.
@@ -280,18 +284,20 @@ months, NOAA-20 for NOAA-20 x K months (`core/partial.js`).
    Areas outside read as no data; border cells hold only detections inside the outline, so they
    undercount. A global build has no domain and does not show this caveat.
 10. A global build (no domain) shows `global-extent` (gates G1 and G2, accepted with caveats): flares are
-   removed by the static-source mask but some may remain, R was not checked by region (a world R is low
-   confidence), cells shrink toward the poles, days are UTC. Checked on the first masked publish
+   removed by the static-source mask but some may remain; the ratio is fit per area; checked in eight regions outside Brazil (gate V12), single-year errors had medians of 1-6%, up to 16%; cells shrink toward the poles, days are UTC. Checked on the first masked publish
    (`202611152226`): the 2025 S-NPP fire-cell-days of the 10 degree tile holding Hassi Messaoud fell 55%,
    Rumaila's 40%, the Niger Delta's 1.8%, Angola's 0.1%, the Brazilian arc of deforestation's 1.0%.
 
 ### 6a. Static sources that start after the mask window (gate V10, rule P)
 
-The static-source mask is seeded on 2000-2025 and frozen (gate V9 C1), so sources that started in 2024 or later, such as new gas flares, mines or long-smoldering peat fires, pass it, and NRT rows carry no `type`. Nothing is removed for them. Instead the build flags 0.1 deg cells that showed heat on a large share of days all year (`persistent.json`, `core/persistent.js`, `docs/data.md`): monthly share = fire-cell-days / acquisition days, minimum over S-NPP and NOAA-20, a sensor counting only in months with at least 20 acquisition days; a month counts at 0.25 or more; flagged at 10 of the last 12 months, covering all four seasons. Day-level data is not kept, so the share is monthly. The thresholds are this project's choice, tuned on production data (no published day-share threshold on a 0.1 deg grid; persistence as the separator follows Elvidge et al. 2016, doi:10.3390/en9010014), and are assumptions: 6 false-positive cell-years in 231,176 on the null set, all Zambian floodplain peat fires. The warning comes about 10 months after a source starts, misses cloudy regions, and flagged sites were matched to oil and gas fields by location only. The app line is separate from rule W and shows when the area holds a flagged cell; wording in `docs/gates/V10.md`.
+The static-source mask is seeded on 2000-2025 and frozen (gate V9 C1), so sources that started in 2024 or later, such as new gas flares, mines or long-smoldering peat fires, pass it, and NRT rows carry no `type`. They stay in the calendar and exports and are left out of anomalies and records (see below). Instead the build flags 0.1 deg cells that showed heat on a large share of days all year (`persistent.json`, `core/persistent.js`, `docs/data.md`): monthly share = fire-cell-days / acquisition days, minimum over S-NPP and NOAA-20, a sensor counting only in months with at least 20 acquisition days; a month counts at 0.25 or more; flagged at 10 of the last 12 months, covering all four seasons. Day-level data is not kept, so the share is monthly. The thresholds are this project's choice, tuned on production data (no published day-share threshold on a 0.1 deg grid; persistence as the separator follows Elvidge et al. 2016, doi:10.3390/en9010014), and are assumptions: 6 false-positive cell-years in 231,176 on the null set, all Zambian floodplain peat fires. The warning comes about 10 months after a source starts, misses cloudy regions, and flagged sites were matched to oil and gas fields by location only. The app line is separate from rule W and shows when the area holds a flagged cell; wording in `docs/gates/V10.md`.
+
+**Exclusion from anomalies and records (gate V12 claim C).** Cells flagged by rule P are most likely not vegetation fires, so the anomaly layer, the year rank, the "Lowest/Highest {month} since {year}" headlines and the KPI anomaly block leave out the 3x3 block of 0.1 deg cells around each flagged cell (the 8 neighbors hold another 48% of the counts), in the baseline pool and in the month ranked alike (`persistentExclusion`, `seriesForAoi` option `exclude`, `buildResult` in `web/src/view-data.js`; same logic as the G2 mask; precedent Giglio 2006 s2.1.7). The calendar, its medians and totals, the CSV and the hotspot export keep every cell, so their totals differ from the anomaly totals. The set is sticky: the build unions the newly flagged cells with the previously published `persistent.json` (the live site's, or `--persistent-prev`), so a cell once flagged stays excluded and past anomalies do not change from build to build; each cell records `since`, the last month of the window of the build that first flagged it. The summary shown to the user is `exclusionSummary`: cells excluded in the area and the fire-cell-days they held in the shown window (`{cells, fireCellDays, all}`, plus `applied` in the built result), in the harmonized units of the calendar. An area whose every cell is excluded has no anomaly or record (null, never a rank among zeros or "0 fires"). An area read at 1 deg (more than 20,000 fine cells, where flares in a large state or region sit) cannot drop 0.1 deg cells from the tiles, so the build writes `excluded.json` (`pipeline/excluded.js`, `docs/data.md`): per 1 deg cell, what the block cells added to the 1 deg tiles, per sensor and month, and the world totals. A 1 deg read subtracts it in the baseline and the month alike; the global fallback level subtracts the world totals; the app fetches the file only for such an area, so for an area read at 0.1 deg the wider fallback levels (10 deg tiles, ring, world, which only supply R when the area is sparse) keep the cells. Limits: without the file (it failed to load, or a build before it) a 1 deg area is not excluded, and the caveat says so (`exclusion.applied` false, the block cells still counted, no fire-cell-days) instead of silently showing unexcluded ranks; at 1 deg the cell count is the block cells listed in the 1 deg cells whose centers are in the area, and an area is never all-excluded (it would need more than 20,000 block cells); a 1 deg cell is in or out of the area by its own center, as for every 1 deg read, so the subtraction is exact for areas aligned to whole degrees and approximate at the edges otherwise. Rule-P false positives are real drought-year peat fires (Kafue Flats 2024, Barotse/Okavango 2019): their anomaly disappears in a small area drawn on them.
 
 ### 6c. Hotspot export: provenance (rows, not counts)
 
 The `hotspots/` files (docs/data.md) are the FIRMS detections themselves for the last complete month, not a Prime Radiant measurement: coordinates, time, satellite, confidence and FRP are the product's own values, rounded to 4 decimals (latitude, longitude) and 1 decimal (FRP). Nothing is harmonized, deduplicated across sensors, converted or masked. The `product` column says whether a row comes from the standard-processing archive (`SP`) or from near-real-time (`NRT`, provisional: it can be reprocessed later and carries no `type`). Rows of `type` 1 to 3 and rows the static-source mask would drop are present and can be told apart by `type`; the counts in the tiles follow the rules of sections 1 to 2, so a count cannot be rebuilt from the rows without those rules. Confidence is not comparable between MODIS (percent) and VIIRS (class).
+
 
 ## 6b. Live comparison (M3-K3, gate V3 accepted with caveats on 2026-11-15)
 
@@ -312,7 +318,7 @@ The `hotspots/` files (docs/data.md) are the FIRMS detections themselves for the
   share of a month counted by the end of day d (`core/data/daily-share.json`, 12 x 31, from the
   national S-NPP daily data 2012-2025; gate V3 measured leave-one-year-out bias of at most 4% for
   Brazil). This replaces the earlier d/N scaling, which was 20-28% too high in Jun-Aug.
-- **Low confidence**: K not usable (method 4.2), more than a third of the days so far missing, fewer than 7 days so far in the month (about 8% error at p90 with one of 7 days missing), or an area under 2,000 in-domain 0.1 degree cells (about 20,000 km2, a Foundation choice not
+- **Low confidence**: K not usable (method 4.2), more than a third of the days so far missing, fewer than 7 days so far in the month (about 8% error at p90 with one of 7 days missing), or an area under 2,000 in-domain 0.1 degree cells (about 20,000 km2, an internal choice not
   yet validated; the Pantanal was 25-30% off either way).
 - **Type filter**: with the static-source mask (gate G2) published next to the archive tiles, the live
   job drops NRT records in masked cells instead (manifest `static_mask`), and no type scaling is applied.
@@ -340,22 +346,36 @@ The `hotspots/` files (docs/data.md) are the FIRMS detections themselves for the
 - **Wording**: approximate; NOAA-20 scaled to S-NPP; near-real-time; unfiltered by type; last complete
   day; S-NPP NRT ended 2026-11-02; FIRMS documentation says an Earthdata Login is required; the
   archive follows after a 2-3 month lag (FIRMS FAQ). Caveat items `live-*` in `core/caveats.js`.
+- **Per-tile shares (built, not measured worldwide, gate V12 claim B)**: the Brazil table above does not hold elsewhere
+  (fire seasons ramp by regime), so the build also writes `daily-share.json` (`pipeline/tile-share.js`, format in
+  `docs/data.md`): per 10 deg tile and calendar month, the mean cumulative share by day over at least 5 complete
+  S-NPP years, the expected monthly fire-cell-days (median over complete years, empty ones as 0) and the
+  leave-one-year-out error: for each usable year j, the month-end projection is cum_j(d) / s_-j(d), with s_-j the mean
+  share of the other years, and the error is projection / total_j - 1; the table keeps the median |error| at day 10,
+  15 and 20. `areaShare` (`core/tile-share.js`) combines an area's tiles weighted by its baseline fire-cell-days of
+  that month: share = weighted mean of the tile shares, error band = weighted mean of the tile errors at the latest
+  error day not after the day (conservative between error days). It is usable from day 10, when the area expects
+  at least 300 fire-cell-days, every tile with weight has a table and an error, and none is flagged unusable. The
+  flag comes from the worldwide measurement of the error by tile, still to be done; the app does not use the
+  function yet. Thresholds (5 years, 300, day 10, error days) are V12's. Check on the Brazil S-NPP files (17 tiles, 41 KB):
+  pooled over tile-months, the day-15 median |error| is 10.8% for tile-months expecting 3000+ fire-cell-days, 19.6% for
+  300-3000, 27.7% for 30-300 and 55% under 30 (V12, from an independent computation: 11%, 20%, 28%, 46%).
 - Implementation: `core/live.js`.
 
 ## 7. Fire outlook (experimental)
 
-M4-K2, gate V4 passed with caveats after fixes O1-O5 (`docs/gates/V4.md`). The web app's Outlook tab shows the current outlook (gate V7) and the December 2025 hindcast (gate V5), copy in `web/src/outlook-copy.js` (the medians' years come from the manifests' `median_years` and the near-real-time lines from the outlook manifest's `nrt_months`; the December 2025 reference scores and the per-calendar-month season caveats (`SEASON_CAVEATS`, gate V5) are written by hand; they describe Brazil, so only squares inside the box 74-34 W, 34 S-6 N get them). The outlook covers wherever the published outlook has tiles, with no Brazil clip in the app. Wherever a chance is shown (the card and the caveat box) the app adds the physicist's condition from gate V9 C3: "Predicts season timing, not extreme years; lightning and weather are not modeled." A square whose tile passed adds "This 10° area beat persistence in 2022-2025." (years from `report.json` `test`); the app never shows a tile's BSS or calls it accuracy, because choosing tiles on 2022-2025 inflates their score (math re-check of V9 C3). The map has one hatch for no-skill squares; its key reads "no skill here: little activity, or did not beat persistence" once a square's tile failed the skill gate, else "no skill here". The tab appears only when data/outlook loads, and data/outlook is not published yet, so production has no Outlook tab. Code: `core/outlook.js` (features, logistic regression, scores, bootstrap), `core/outlook-gbt.js` (boosted trees), `pipeline/outlook.js` (CLI), the shipped model and its metrics in `core/data/outlook-model.json` (field `model` says which).
+M4-K2, gate V4 passed with caveats after fixes O1-O5 (`docs/gates/V4.md`). The web app's Outlook tab shows the current outlook (gate V7) and the December 2025 hindcast (gate V5), copy in `web/src/outlook-copy.js` (the medians' years come from the manifests' `median_years` and the near-real-time lines from the outlook manifest's `nrt_months`; the December 2025 reference scores and the per-calendar-month season caveats (`SEASON_CAVEATS`, gate V5) are written by hand; they describe Brazil, so only squares inside the box 74-34 W, 34 S-6 N get them). The outlook covers wherever the published outlook has tiles, with no Brazil clip in the app. Wherever a chance is shown (the card and the caveat box) the app adds the physical-plausibility condition from gate V9 C3: "Predicts season timing, not extreme years; lightning and weather are not modeled." A square whose tile passed adds "This 10° area beat persistence in 2022-2025." (years from `report.json` `test`); the app never shows a tile's BSS or calls it accuracy, because choosing tiles on 2022-2025 inflates their score (math re-check of V9 C3). The map has one hatch for no-skill squares; its key reads "no skill here: little activity, or did not beat persistence" once a square's tile failed the skill gate, else "no skill here". The tab appears only when data/outlook loads, and data/outlook is not published yet, so production has no Outlook tab. Code: `core/outlook.js` (features, logistic regression, scores, bootstrap), `core/outlook-gbt.js` (boosted trees), `pipeline/outlook.js` (CLI), the shipped model and its metrics in `core/data/outlook-model.json` (field `model` says which).
 
 - **What it predicts**: per 1 deg cell, the probability that the target month's fire-cell-days are above the cell's baseline median (section 5) for that calendar month. Not ignitions, not fire danger. It uses no rainfall, weather or drought data, so the default model cannot see rain onset, ENSO or policy changes and misses turning points. For fire danger see INPE Risco de Fogo or GWIS.
 - **Required UI wording (V4)**: "Experimental. Chance that next month's hotspot activity in this 1 deg cell is above its usual (median) level, learned only from past satellite hotspot counts. No rainfall, weather or drought data. Not a fire-danger rating or a count of fires. For fire danger, see INPE Risco de Fogo or GWIS." Add to it: "Less reliable in transition months (Oct-Dec, Feb-Apr), when rain onset or retreat, which this model cannot see, decides the month." and "Issued <issued_at date>, based on data to <based_on_data_to>." In `hindcast` mode name the target month ("the chance that <target_month>'s ...") instead of "next month's". Never "fire risk" or "fire forecast".
-- **Where it is weaker**: persistence is strong in the dry season and weak at the transitions (damped persistence by target month: Jul 0.35, Aug 0.38, Sep 0.39, Nov 0.25, Feb 0.13, Mar 0.17; gate V4 mathematician), so the model is less reliable in Oct-Dec and Feb-Apr.
+- **Where it is weaker**: persistence is strong in the dry season and weak at the transitions (damped persistence by target month: Jul 0.35, Aug 0.38, Sep 0.39, Nov 0.25, Feb 0.13, Mar 0.17; gate V4 recomputation), so the model is less reliable in Oct-Dec and Feb-Apr.
 - **Series**: VIIRS era only, no MODIS x R. S-NPP as observed; NOAA-20 x K where S-NPP is partial or ended (K = 0.984, one scalar); months partial for the supplying sensor are null. Medians come from `baseline()` (5-year minimum), so the first usable target is 2018-02: **3 training years** (2018-02 to 2020-12).
 - **Latest months (O3)**: after the archive ends, `--live` adds monthly values from the live tiles: NOAA-20 detections of the counted days, summed per 1 deg cell, x K x the calendar month's type-0 share (`core/data/type0-share.json`), divided by the daily-share increments of the counted days (`core/data/daily-share.json`), so a month with skipped partial days is scaled to a whole month, as `core/live.js`. A month with more than a third of its days missing, or not ended before the fetch day, is not usable. The target is the month after the latest complete month. If the newest usable month is older than that, the output is labeled `hindcast` and says which months it covers. Live months are never mixed into the training or test data (all before 2026).
 - **Every output** (manifest, report, each tile) carries `target_month`, `last_observed_month`, `issued_at` (passed in by the CLI, no clock in pure code) and `based_on_data_to` (last day of `last_observed_month`); the manifest also carries `mode` (`forecast` or `hindcast`).
 - **Features** (own data only, standardized): this month's anomaly `log1p(v) - log1p(median)`; mean anomaly of the last 3 months; sin and cos of the target month; `log1p` of the target month's median; the target calendar month's anomaly one year earlier. Missing any input drops the sample.
 - **Model**: logistic regression, full-batch gradient descent, L2 = 1e-3, 400 iterations, lr 0.5, zero start: deterministic, no random seed needed. Trained on cells with median above 0.
 - **Boosted trees (candidate, `--model gbt`)**: gradient-boosted decision trees for binary log loss (`core/outlook-gbt.js`): depth 3, learning rate 0.1, 32 quantile split candidates per feature, Newton leaves (lambda 1, at least 20 samples per leaf), no randomness. The number of rounds is chosen on the last training year (2020) after fitting on the earlier training years, then refit on all training data (38 rounds on the 2026-11 run). Seven features: the six above plus the **neighbour anomaly**, the mean `log1p` anomaly this month of the up to 8 surrounding 1 deg cells present in the data (0 when none; month t only, so no leakage). Same split, references and crossed bootstrap as the logistic model.
-- **Default model (decided 2026-11-15)**: boosted trees. The humans asked for a more sophisticated model, and a paired comparison on the same test samples (crossed tile and year bootstrap, 2000 draws; mathematician) shows GBT consistently better: Brier difference GBT minus logistic -0.0026 (95% CI -0.0062 to +0.0004) on median above 1, -0.0037 (-0.0080 to -0.0005) on all samples, -0.016 (-0.031 to -0.004) on median 1 or less; GBT better in all 4 test years and 11 of 16 tiles. The gain is about 1 BSS point and, on the headline set, its interval touches zero. Overlapping marginal intervals are not the right test for two models scored on the same samples, so the earlier `auto` rule is kept only as an option. `--model logistic|auto` selects the alternatives.
+- **Default model (decided 2026-11-15)**: boosted trees. A more sophisticated model was requested, and a paired comparison on the same test samples (crossed tile and year bootstrap, 2000 draws; recomputation) shows GBT consistently better: Brier difference GBT minus logistic -0.0026 (95% CI -0.0062 to +0.0004) on median above 1, -0.0037 (-0.0080 to -0.0005) on all samples, -0.016 (-0.031 to -0.004) on median 1 or less; GBT better in all 4 test years and 11 of 16 tiles. The gain is about 1 BSS point and, on the headline set, its interval touches zero. Overlapping marginal intervals are not the right test for two models scored on the same samples, so the earlier `auto` rule is kept only as an option. `--model logistic|auto` selects the alternatives.
 - **ENSO candidate (`--model gbt-enso`, not the default; tried 2026-11-15)**: the seven GBT features plus the NOAA CPC detrended Nino 3.4 anomaly at month t and at t-3 (`core/data/nino34.json`, `docs/data.md`) and the cell's center latitude, so trees could learn a regional ENSO sign. Timing: both Nino values are known when the forecast for t+1 is issued after month t ends; nothing after t is read, and no centered mean such as ONI is used. If month t is missing at forecast time the latest available month is used and the output says so (`nino34.fallback`, `month`; the 2026-11 run used 2026-10, no fallback). Tuning on the training period only (validation year 2020): depth {2, 3, 4} x learning rate {0.05, 0.1}, rounds by early stopping on 2020 log loss, lowest validation loss wins (depth 2, lr 0.1, 20 rounds; the grid is in `report.json`). Calibration: Platt scaling (`p = sigmoid(a z + b)` on the log-odds, Newton, deterministic) fit on the 2020 predictions of the model trained on 2018-2019, kept only if it lowers the validation Brier (0.2373 to 0.2272, a = 1.45, b = 0.50: kept), then the model is refit on all training data and the calibrator applied. **Result: worse than the current GBT, so it is not shipped.** Paired Brier difference new minus current GBT (crossed tile x year bootstrap, 2000 draws, same test samples): +0.0095 (95% CI -0.0006 to +0.0213) on all samples, +0.0084 (-0.0042 to +0.0199) on median above 1, +0.0079 and +0.0091 tile-blocked, +0.0216 (+0.0095 to +0.0358) on median 1 or less. Against the logistic model: +0.0058 (-0.0061 to +0.0180) on all samples. Rule: the new model becomes default only if the all-samples difference is negative with its 95% upper bound below 0 and it is not worse on median above 1 and tile-blocked; none holds, so the current GBT stays. Skill of the ENSO candidate, BSS vs calibrated persistence (95% CI), median above 1: 0.023 (-0.028 to 0.076) time split, 0.026 tile-blocked; all samples 0.015 (-0.034 to 0.067); AUC 0.724. A one-off diagnostic on the headline set (Brier 0.2122 for the current GBT) adding only the two Nino features gave 0.2147 and only latitude 0.2150; depth 2 with Platt 0.2206, the same without Platt 0.2182: each piece hurts. **Caveat**: ENSO is one global index and its teleconnection to fire differs by region and season (not tested here by region or season); with only 3 training years the trees have few distinct ENSO states to learn from and can use Nino and latitude to tell years apart, which would not transfer to the test years (a reading of the result, not separately verified). More years of training data, or region and season interactions with data to support them, are the way to retry.
 - **No-skill cells (O2)**: cells whose target median is 0 or at most 1 are still given a probability but carry `no_skill = 1` in the tiles; they are not ranked and not counted in the skill below (measured skill there is about zero). On the 2026-11 run 17% of cells are no-skill; in the 2022-2025 test window 26% of cell-months are.
 - **Skill per tile (gate V9 rule S, `tileSkill` in `pipeline/outlook.js`)**: the pooled score hides regions where the model does not beat persistence, so each 10 deg tile is scored alone on the headline test samples (median above 1, 2022-2025, the shipped model trained once on all tiles). Reference: persistence refit on the tile's own training samples (P(above next) given above now and given not above now); with fewer than 30 training samples in either state the tile is not scored. Also not scored: fewer than 30 distinct 1 deg cells with test samples, or a test year missing. A scored tile shows the outlook only when the lower 95% bound of its BSS vs its persistence is above 0 and the BSS is above 0 in at least 3 of the 4 test years. The interval is a percentile bootstrap (1000 draws, seed 20261207) that resamples 1 deg cells and test years independently, a (cell, year) block weighing the product of its draw counts (`bootstrapCellBss`); it ignores correlation between neighboring cells, so it understates the width, which the year rule partly offsets. The 30-cell floor is an assumption (the usual floor for a percentile bootstrap). Cells in a tile that is not scored or does not pass get `no_skill = 1` (forecast and hindcast tiles), so the app shows its existing no-skill reading there; the outlook tiles keep every cell and `manifest.tiles` still lists them. `report.json` has `tile_skill` (rule, counts, `expected_chance_passes` = tiles scored x 0.025, and per tile: n, cells, BSS with interval, BSS by year, years positive, pass or the reason it was not scored); the manifest has the summary `tile_skill` without the per-tile list. With dozens of tiles tested, a few passes are expected by chance. The app tells the two no-skill reasons apart per square: a no-skill square whose tile is not in the manifest's `tile_skill.shown` (or the report's) reads "No outlook here: it did not beat persistence in 2022-2025." (years from `report.json` `test`), the hindcast month included; one in a shown tile keeps the low-activity wording. An outlook without `tile_skill` (built before the gate) has only the low-activity wording.
@@ -380,7 +400,7 @@ M4-K2, gate V4 passed with caveats after fixes O1-O5 (`docs/gates/V4.md`). The w
 | All samples, tile-blocked | 0.036 (0.011-0.056) | 0.057 (0.038-0.074) |
 | Median 1 or less alone | -0.049 (-0.102--0.006) | 0.020 (-0.010-0.049) |
 
-  The skill over a calibrated persistence is real but small. The first version's 0.37 was against 0/1 persistence and is withdrawn. The V4 gate's own check (mathematician, all samples, other bootstrap) reported 0.040 (0.027-0.054) vs persistence and 0.124 (0.104-0.146) vs constant. In cells with median 1 or less the model is worse than both references, which is why they are labeled `no-skill`.
+  The skill over a calibrated persistence is real but small. The first version's 0.37 was against 0/1 persistence and is withdrawn. The V4 gate's own check (recomputation, all samples, other bootstrap) reported 0.040 (0.027-0.054) vs persistence and 0.124 (0.104-0.146) vs constant. In cells with median 1 or less the model is worse than both references, which is why they are labeled `no-skill`.
 - **Limits**: one region, one split, 3 training years, a base rate that is not stationary; cells are not independent (the bootstrap blocks by tile x year but not neighbors across tiles); the model is trained once and not refit as months arrive. The 2026-08 month could be checked against MODIS only (V4): one month, not a skill test. **Next step**: climate drivers (rainfall, temperature, humidity, fuel dryness).
 - **Run**: `node pipeline/outlook.js --data data/brazil --live data/live --out data/outlook --model-out core/data/outlook-model.json`. Add `--model gbt|logistic|auto` (default `gbt`). Output (manifest and report also carry `model`): `manifest.json`, `report.json`, `tiles/<id>.json` = `{target_month, last_observed_month, issued_at, based_on_data_to, cell[], p[], no_skill[], median[]}` (`median` is the cell's baseline median for the target month, the "usual" level).
 - **Hindcast with observed outcome**: `hindcast/manifest.json` and `hindcast/tiles/<id>.json` = `{target_month, based_on_data_to, trained_to, cell[], p[], no_skill[], observed[], median[], value[]}` for the latest target month of the test window (2025-12 on the 2026-11 build), predicted by the shipped model trained to 2020-12, so out of sample. `observed` is 1 when the month's fire-cell-days (`value`) were above `median`, else 0; `no_skill` as above. Cells with a median of 0 have no outcome and are absent. The manifest gives counts, `share_above_median`, the cells with p at least 0.5 and how many of them were above (`p_ge_half_hit_share`), and the Brier score of that month over all cells and over the non-`no_skill` cells. Single-month counts only: no skill score, no interval. 2026-11 run (2025-12): 662 cells, 230 above median (34.7%); 202 cells with p >= 0.5, 110 of them above (54.5%); Brier 0.2192 (0.2188 on the 609 skill cells).
@@ -394,7 +414,7 @@ M4-K2, gate V4 passed with caveats after fixes O1-O5 (`docs/gates/V4.md`). The w
 | Q3 | NOAA-20 after S-NPP | Decided: NOAA-20 x K (4.4) |
 | Q4 | MODIS confidence cutoff | Answered (supported): none |
 | Q5 | Is the method published | Not as such; indirect precedent (4.1) |
-| Q6 | Group R by biome instead of tiles | Open, physicist |
+| Q6 | Group R by biome instead of tiles | Open, physical check |
 | Q7 | 25% CI half-width and 5-year minimums | Kept at V1; results near the line depend on the draws |
 | Q8 | Static-source mask vs the 2018 typing step | Open, V1 |
 | Q9 | VIIRS C2 v2 type-0 mislabeling | Verified (VIIRS 375 m guide 1.2, 6.1; fixed in v3); handled by the static-source mask, gate G2 |

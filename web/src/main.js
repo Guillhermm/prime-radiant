@@ -445,7 +445,7 @@ export const start = async (root = document.getElementById('app')) => {
   syntheticBand.mount(slots.synthetic, {
     manifest, tagSlot: slots.synthTag, below: [...document.querySelectorAll('.topbar, .page')], onMethod: (btn) => drawer.open(btn),
   });
-  const strip = caveatStrip.mount(slots.caveat, { onReadMore: (btn) => drawer.open(btn) });
+  const strip = caveatStrip.mount(slots.caveat, { onReadMore: (btn) => drawer.open(btn, { at: 'caveats' }) });
   themeControl.mount(slots.themeFoot);
   mountInstall(slots.install);
   const exportCtl = exportMenu.mount(slots.export, {
@@ -579,9 +579,9 @@ export const start = async (root = document.getElementById('app')) => {
     if (st !== 'ready') return;
     detail.close({ restore: false });
     detail.update({ aoiKm2: result.aoiKm2 });
-    drawer.update({ manifest: result.manifest, caveats: result.caveats });
+    drawer.update({ manifest: result.manifest, caveats: result.caveatView.rest });
     paintNote(result);
-    strip.update({ staticSources: result.staticSources, persistentSources: result.persistentSources });
+    strip.update({ caveatView: result.caveatView });
     slots.version.textContent = `Data: ${result.manifest.dataVersion}`;
   });
 
@@ -631,10 +631,10 @@ export const start = async (root = document.getElementById('app')) => {
     if (!hasArea(s)) { source.cancel(); data.set({ status: 'idle', result: null, error: null }); return; }
     data.set({ status: 'loading', error: null });
     try {
-      const { bbox, manifest: m, tiles, domain, global, mask = null, staticRemoved, persistent } = await loadArea(s);
+      const { bbox, manifest: m, tiles, domain, global, mask = null, staticRemoved, persistent, excluded } = await loadArea(s);
       if (mine !== seq) return;
       areaMask = mask;
-      data.set({ status: 'ready', result: buildResult({ bbox, from, to, manifest: m, tiles, domain, global, mask, staticRemoved, persistent }), error: null });
+      data.set({ status: 'ready', result: buildResult({ bbox, from, to, manifest: m, tiles, domain, global, mask, staticRemoved, persistent, excluded, country: s.region ? regionOf(s.region)?.country || null : null }), error: null });
     } catch (err) {
       if (mine !== seq || err?.kind === 'aborted') return;
       data.set({ status: 'error', error: s.region && isMissing(err) ? { kind: 'region-missing', id: s.region } : err });

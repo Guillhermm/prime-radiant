@@ -4,7 +4,7 @@ import { fold, matchKind } from './place-search.js';
 // Pure model of the place picker: the overview heat map, the hotspot list, the drawer copy and which
 // area a tab opens. overview.json is described in docs/data.md ("Overview for the place picker").
 
-// Display classes for a raw yearly count per 1 deg square (designer spec, place flow section 3):
+// Display classes for a raw yearly count per 1 deg square (design spec, place flow section 3):
 // 0 | 1-49 | 50-199 | 200-499 | 500-999 | 1,000-1,999 | 2,000+. Fixed edges, not quantiles.
 export const HEAT_EDGES = [1, 50, 200, 500, 1000, 2000];
 export const HEAT_LABELS = ['0', '1–49', '50–199', '200–499', '500–999', '1,000–1,999', '2,000+'];

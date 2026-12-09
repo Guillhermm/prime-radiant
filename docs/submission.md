@@ -65,8 +65,8 @@ burning happens.
   NOAA-20 × K continues the VIIRS record.
 - **Science in the browser:** all calculations run client-side from small static tiles,
   so the app needs no server.
-- **Science gates:** four validation gates, run by independent reviewers covering the
-  literature, an independent recomputation and physical plausibility. They covered
+- **Science gates:** four validation gates, run independently three ways: literature,
+  an independent recomputation and physical plausibility. They covered
   harmonization, anomalies, live data and the outlook. Several rejected the first
   version, and the fixes are recorded in the repository (`docs/gates/`).
 

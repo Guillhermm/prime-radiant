@@ -111,6 +111,19 @@
     "to": "2023-06",
     "rule": "min-sensor-share>=0.25 in >=10 of 12 months, all 4 seasons"
   },
+  "excluded": {
+    "file": "excluded.json"
+  },
+  "daily_share": {
+    "file": "daily-share.json",
+    "min_years": 5,
+    "error_days": [
+      10,
+      15,
+      20
+    ],
+    "expected": "median"
+  },
   "hotspots": {
     "month": "2023-05",
     "tiles": [

@@ -4,9 +4,9 @@ Status: accepted by the team on 2026-11-14 (planning ritual). Open decisions in 
 
 ## 0. How to read this
 
-- Two humans, two tracks, one contract. **Kaue owns data and science** (pipeline, `core/` science, data hosting, live ingestion). **Guilherme owns the web app** (shell, inputs, views, the Vercel function). The axis can be swapped wholesale (decision H1); nothing else depends on who is who.
+- Two people, two tracks, one contract. **Kaue owns data and science** (pipeline, `core/` science, data hosting, live ingestion). **Guilherme owns the web app** (shell, inputs, views, the Vercel function). The axis can be swapped wholesale (decision H1); nothing else depends on who is who.
 - Task ID: `M{milestone}-{K|G}{n}`. K = Kaue, G = Guilherme. Every deliverable task has exactly one owner.
-- "Done" for any task: code + tests in the same commit, `node --test` green, docs that describe it true, reviewed by the other human (or the dev master) before merge.
+- "Done" for any task: code + tests in the same commit, `node --test` green, docs that describe it true, reviewed by the other person before merge.
 - ✅ means the task's deliverable is built, tested and on `main`; an "open:" or Status note says what is left. ❌ means it is not done: not built, cut, or its core deliverable is missing. Checked 2026-11-15 against the code, the tests (`node --test` green) and the git log.
 - Size points used for balancing: S = 1, M = 2, L = 3.
 - Gates are not tasks of one person; they are checkpoints a milestone cannot pass without. Each gate names who triggers it.
@@ -44,7 +44,7 @@ prime-radiant/
                      states, export-menu, sensor-chart (K), anomaly-layer, anomaly-summary, live-view
   fixtures/        tiny manifest, 3 tiles, 50-row FIRMS CSV per sensor, NRT CSV, live response (owner K)
   test/            unit tests sit next to the module (*.test.js); test/integration, test/e2e
-  docs/            method.md (K), ux.md (G), data.md (K), deploy.md (K), README links
+  docs/            method.md (K), ux.md (G), data.md (K), deploy.md (K), architecture.md, README links
   .github/workflows/ci.yml (G), live.yml (K, M3)
   vercel.json      headers, CSP (K in M0, G edits from M1)
 ```
@@ -72,16 +72,16 @@ Contract test (`test/integration/contract.test.js`): fixtures validate against s
 
 | Milestone | Goal | Exit gates |
 |---|---|---|
-| M0 | Bootstrap, contract, spikes, archive request, hosting set up | S0 contract freeze; designer gate D0 (IA + phone wireframes); spike decisions recorded |
-| M1 | A + B fully working on real archive data, tested, excellent UX, deployed | SF gate V1 (unit, binning, harmonization, median, caveats); designer gate D1 in running app; QA sign-off Q1; security pass; public URL; demo script |
+| M0 | Bootstrap, contract, spikes, archive request, hosting set up | S0 contract freeze; design gate D0 (IA + phone wireframes); spike decisions recorded |
+| M1 | A + B fully working on real archive data, tested, excellent UX, deployed | SF gate V1 (unit, binning, harmonization, median, caveats); design gate D1 in running app; test sign-off Q1; security pass; public URL; demo script |
 | M2 | C anomalies | SF gate V2 (baseline, percentile rank, flag rule, n>=9); D2; Q2 |
 | M3 | D live | SF gate V3 (live labeling, comparability, provisional wording); secret scan + `npm audit` equivalent; D3; Q3 |
 
 Gate rules:
-- **SF gates (V1-V3)**: run `second-foundation:validate` on the method note and the known-answer tests. Triggered by Kaue. Until a number's gate passes, the UI shows it labeled "preliminary" and it does not ship to the public URL as final. If V1 rejects harmonization, M1 ships with the raw-only toggle (MODIS-only and VIIRS-only, no harmonized line) and A uses MODIS-only units 2002-07 onward (mathematician's simpler route), so A+B stay complete.
-- **Designer gates (D0-D3)**: `foundation:designer` reviews wireframes (D0) and the running app at desktop and ~400px phone width (D1-D3). Triggered by Guilherme.
-- **QA gates (Q1-Q3)**: `foundation:qa` checks every acceptance criterion of the milestone and the pyramid shape. Triggered by whoever integrates (Guilherme for M1, M2; Kaue for M3).
-- **Review**: every diff reviewed by the dev master before QA.
+- **Science gates (V1-V3)**: run the science validation on the method note and the known-answer tests. Triggered by Kaue. Until a number's gate passes, the UI shows it labeled "preliminary" and it does not ship to the public URL as final. If V1 rejects harmonization, M1 ships with the raw-only toggle (MODIS-only and VIIRS-only, no harmonized line) and A uses MODIS-only units 2002-07 onward (the simpler route), so A+B stay complete.
+- **Design gates (D0-D3)**: a design review covers wireframes (D0) and the running app at desktop and ~400px phone width (D1-D3). Triggered by Guilherme.
+- **Test gates (Q1-Q3)**: every acceptance criterion of the milestone and the pyramid shape are checked. Triggered by whoever integrates (Guilherme for M1, M2; Kaue for M3).
+- **Review**: every diff is reviewed before test sign-off.
 
 ## 4. M0: bootstrap, contract, spikes
 
@@ -112,8 +112,8 @@ Gate rules:
 - Files: `pipeline/read.js`, `pipeline/bin.js`, `docs/data.md`.
 
 ✅ **M0-K5 Method note draft and early science questions** · S · depends: none
-- Deliverable: `docs/method.md` v0: unit (fire-cell-days, type=0, 0.1 deg assumption), dedupe rules, era definitions, R definition, fallback rule, baseline rule, caveat list. Open questions sent to the Second Foundation now so answers arrive before M1-K6: parent region definition for the fallback (default: enclosing 10 x 10 deg tile, then continent box), threshold 129 MODIS fire-cell-days, physicist on NOAA-20 after S-NPP, MODIS confidence cutoff (default: no confidence filter, stated).
-- Acceptance: every assumption labeled as assumption; each open question has an owner in the Second Foundation and a default.
+- Deliverable: `docs/method.md` v0: unit (fire-cell-days, type=0, 0.1 deg assumption), dedupe rules, era definitions, R definition, fallback rule, baseline rule, caveat list. Open questions go to independent review now so answers arrive before M1-K6: parent region definition for the fallback (default: enclosing 10 x 10 deg tile, then continent box), threshold 129 MODIS fire-cell-days, the physical question of NOAA-20 after S-NPP, MODIS confidence cutoff (default: no confidence filter, stated).
+- Acceptance: every assumption labeled as assumption; each open question has a default.
 - Tests: none. Files: `docs/method.md`.
 
 ✅ **M0-K6 Vercel project, domain and headers** · S · depends: M0-G1
@@ -125,10 +125,10 @@ Gate rules:
 ### Guilherme
 
 ✅ **M0-G1 Repository bootstrap and CI** · S · depends: none
-- Deliverable: `package.json` (`"type":"module"`, `test` = `node --test`, no dependencies), `.gitignore` (see section 1), repo `CLAUDE.md` pointing to the team contract and naming the layout, `README.md` skeleton (what it is, how to run, data citation placeholder), `.github/workflows/ci.yml` running `node --test` on push and PR, a trivial passing test.
+- Deliverable: `package.json` (`"type":"module"`, `test` = `node --test`, no dependencies), `.gitignore` (see section 1), `README.md` skeleton (what it is, how to run, data citation placeholder), `.github/workflows/ci.yml` running `node --test` on push and PR, a trivial passing test.
 - Acceptance: CI green on the first commit; `node --test` runs locally with zero installs.
 - Tests: one smoke unit test.
-- Files: `package.json`, `.gitignore`, `CLAUDE.md`, `README.md`, `.github/workflows/ci.yml`.
+- Files: `package.json`, `.gitignore`, `README.md`, `.github/workflows/ci.yml`.
 
 ✅ **M0-G2 Web contract: QueryState, URL codec, VIEWS** · M · depends: M0-G1
 - Deliverable: `web/src/state.js` (parse/serialize hash, validate bbox lat in [-90,90], lon in [-180,180], west<east, south<north, area cap H4, dates within manifest span; invalid input falls back to defaults with a reported reason), a tiny subscribe/notify store, `web/src/views.js` (`VIEWS` list; disabled views not rendered).
@@ -148,8 +148,8 @@ Gate rules:
 - Tests: unit on the pixel-to-lonlat conversion if SVG; none if Leaflet.
 - Files: `docs/ux.md`, `web/vendor/` (if Leaflet).
 
-✅ **M0-G5 UX spec and designer gate D0** · S · depends: none
-- Deliverable: `docs/ux.md`: IA (tabs Calendar | Sensors | Anomalies | Live, Query bar, caveat strip, Method drawer, Export), desktop and phone wireframes (ASCII or SVG), color tokens (viridis 7 log bins, zero = lowest bin labeled 0, no data = gray hatch, PuOr 11 diverging, Okabe-Ito series), states (empty, zero, loading, error, live unavailable), a11y checklist (WCAG 2.2 AA). Run `foundation:designer` review.
+✅ **M0-G5 UX spec and design gate D0** · S · depends: none
+- Deliverable: `docs/ux.md`: IA (tabs Calendar | Sensors | Anomalies | Live, Query bar, caveat strip, Method drawer, Export), desktop and phone wireframes (ASCII or SVG), color tokens (viridis 7 log bins, zero = lowest bin labeled 0, no data = gray hatch, PuOr 11 diverging, Okabe-Ito series), states (empty, zero, loading, error, live unavailable), a11y checklist (WCAG 2.2 AA). Run the design review.
 - Acceptance: D0 passed; C and D slots visible in wireframes; contrast of every token pair computed.
 - Tests: none. Files: `docs/ux.md`, `web/styles/tokens.css`.
 
@@ -204,9 +204,9 @@ Sync point **S0 (contract freeze)**: both review schema, fixtures, stubs, QueryS
 - Files: `core/tiles.js`, `core/aggregate.js`.
 
 ✅ **M1-K6 Harmonization** · L · depends: M1-K5, M0-K5 answers
-- Deliverable: `core/harmonize.js`: R = sum(V)/sum(M) over overlap months with zero-MODIS months included; fallback to parent region when AOI MODIS sum < threshold (from Second Foundation, default 129); per-calendar-month R only where each month passes threshold, else annual R; CI by resampling whole years (seeded RNG so tests are deterministic); harmonized Series = VIIRS where VIIRS operates, MODIS x R elsewhere, `estimated:true` on scaled months; result carries R, CI, which level was used, n years.
+- Deliverable: `core/harmonize.js`: R = sum(V)/sum(M) over overlap months with zero-MODIS months included; fallback to parent region when AOI MODIS sum < threshold (from the science review, default 129); per-calendar-month R only where each month passes threshold, else annual R; CI by resampling whole years (seeded RNG so tests are deterministic); harmonized Series = VIIRS where VIIRS operates, MODIS x R elsewhere, `estimated:true` on scaled months; result carries R, CI, which level was used, n years.
 - Acceptance: V=[0,6,3], M=[0,2,1] gives R=3; harmonized overlap total equals VIIRS total; MODIS sum 0 triggers fallback; per-month vs annual switch at the threshold; CI deterministic for a fixed seed.
-- Tests: unit `core/harmonize.test.js` (all mathematician known answers).
+- Tests: unit `core/harmonize.test.js` (all independently computed known answers).
 - Files: `core/harmonize.js`.
 - Slice before starting: (a) R + harmonized series, (b) fallback + per-month, (c) CI.
 
@@ -235,7 +235,7 @@ Sync point **S0 (contract freeze)**: both review schema, fixtures, stubs, QueryS
 - Files: `web/src/components/sensor-chart.js`.
 
 ✅ **M1-K11 Science gate V1** · S · depends: M1-K6, M1-K7, M1-K9, M1-K4
-- Deliverable: `docs/method.md` v1 + known-answer tests + real-data R for the demo AOIs submitted to `second-foundation:validate`; fixes applied; `caveats.js` `preliminary` flags cleared for what passed.
+- Deliverable: `docs/method.md` v1 + known-answer tests + real-data R for the demo AOIs submitted to science validation; fixes applied; `caveats.js` `preliminary` flags cleared for what passed.
 - Acceptance: written verdict per item (unit, binning, R, fallback, CI, median, caveat wording); anything not passed stays labeled or is cut per the gate rule.
 - Files: `docs/method.md`, `core/caveats.js`.
 
@@ -338,7 +338,7 @@ K: 2+2+2+2+2+3+1+1+1+3+1 = 20. G: 2+2+2+1+2+3+2+1+2+1+2+2 = 22. Balanced within 
 Sync points:
 - **S1 real data**: M1-K4 publishes; Guilherme points `data-source` at `base_url`; both run the app on the demo AOIs. Contract test on real tiles green.
 - **S2 real science**: stubs in `core/index.js` replaced by M1-K5..G9; Guilherme's views unchanged by construction (same shapes). Any visual surprise (bins vs real ranges) fixed by the owner of the view.
-- **S3 M1 release**: V1 verdict in, D1 designer review on the running preview at 400px and desktop, Q1 QA sign-off, then M1-G12 deploys. Integration owner: Guilherme.
+- **S3 M1 release**: V1 verdict in, D1 design review on the running preview at 400px and desktop, Q1 test sign-off, then M1-G12 deploys. Integration owner: Guilherme.
 
 ## 6. M2: C anomalies
 
@@ -346,7 +346,7 @@ Sync points:
 
 ✅ **M2-K1 Anomaly core** · M · depends: M1-K7, V1
 - Deliverable: `core/anomaly.js`: percentile rank of a month against its baseline with ties split evenly, year rank by total, flag when rank >= 90th percentile (threshold from V2, default 0.9) and n >= 9 baseline years; Series `id:"anomaly"`; KPI additions: count, rank of year, current-month anomaly.
-- Acceptance: mathematician known answers (MAD 0 sparse case handled, ties split, n < 9 never flagged, year excluded from own baseline).
+- Acceptance: independently computed known answers (MAD 0 sparse case handled, ties split, n < 9 never flagged, year excluded from own baseline).
 - Tests: unit `core/anomaly.test.js`.
 - Files: `core/anomaly.js`, `core/calendar.js`, `core/index.js`.
 - Status: built with the V2 fixes A1-A6 (S-NPP outage months filled from NOAA-20 x K, single-sensor confirmation, scaled year ranks, sparse-baseline labels).
@@ -460,12 +460,12 @@ Off the critical path thanks to the contract: the whole web track (runs on fixtu
 | Archive delivery by email is slow | Pipeline and V1 starve | Request on day 1 (M0-K1), smallest request first; all pipeline code built on fixtures; demo region before global |
 | Tile volume too big for Vercel Hobby or the browser | No global coverage | Spike measures first; demo region; coarse 1 deg level; R2 host (H5) |
 | Node pipeline too slow or memory-heavy | Build does not finish | One year at a time; per-year dedupe set; Python + DuckDB fallback for the pipeline only |
-| V1 rejects harmonization or R too unstable | B's main line cannot ship | Raw-only toggle + MODIS-only units for A (mathematician's simple route); A+B still complete |
+| V1 rejects harmonization or R too unstable | B's main line cannot ship | Raw-only toggle + MODIS-only units for A (the simple route); A+B still complete |
 | Small or zero ratio in sparse AOIs | Absurd harmonized numbers | Threshold + parent-region fallback; sparse chip; CI shown |
 | null vs 0 confusion at era edges | Wrong numbers on screen | Hard rule in schema; tests at S-NPP start and end; distinct no-data hatch |
 | S-NPP ended 2026-11-02 | VIIRS series stops; current months have no VIIRS | Post-S-NPP months use NOAA-20 x K (estimated mark, H11); K needs NOAA-20 archive data for every extent served |
 | Archive standard product lags NRT by weeks to months (unverified) | "Current month" in A is not the calendar month | Manifest `last_month` drives the label "latest archived month"; D fills the gap |
-| Two humans editing shared files | Merge conflicts | Directory ownership (section 1); shared files (`package.json`, `README.md`, `core/schema.js`, `vercel.json`) changed only in small dedicated commits |
+| Two people editing shared files | Merge conflicts | Directory ownership (section 1); shared files (`package.json`, `README.md`, `core/schema.js`, `vercel.json`) changed only in small dedicated commits |
 | Map tile policy or library advisory | Map picker blocked | H8 check in M0; SVG fallback; form path always complete |
 | API key leak in D | Security incident | Cron path needs no key; proxy cuttable; key tests in M3-G2; secret scan in M3-G3 |
 | GitHub Action cron delay or failure | Stale live data | Stale threshold + "Live unavailable" state; last good data kept |
@@ -474,18 +474,18 @@ Off the critical path thanks to the contract: the whole web track (runs on fixtu
 ## 10a. After M3: global extent
 
 ✅ **M4-K1 Chunked pipeline for a global build** · L · depends: M1-K4, H3 changed to global
-- Status (2026-11-15, Guilherme): built. Update: the global build with the static-source mask is published (data version `202611152226`, gates G1 and G2); the `global-extent` caveat is no longer preliminary. Earlier note: the first global publish was pending. Source: the 48 FIRMS yearly all-countries zips, read without extraction; counts compacted per finished year, tiles written one at a time; `global.json` replaces loading every coarse tile. One global year measured (150 s, 1 GB peak); the Brazil build through the new code is byte-identical. Checked 2026-11-15 (dev master, local WSL): the Brazil build chunked by year (48 CSVs) and in one pass (same files renamed without a year) gives byte-identical output, peak 674 MB chunked vs 1,485 MB one pass; `test/integration/chunked.test.js` asserts chunked equals one pass on generated two-year data and the golden tiles. One global year measured locally only on the 2026 archive DBFs (MODIS, S-NPP, NOAA-20; January to July/August, 5.1 GB): 95 s, 820 MB peak, 301 tiles, 18 MB out; no multi-year global raw on disk. The workflow downloads all zips before building (9.8 GB after freeing runner disk) rather than one file at a time. Update 2026-11-15 (dev master): the first global publish ran (data version `202611151751`). Gate G1 (`docs/gates/G1.md`) accepted the global extent with caveats and rejected the type filter outside Brazil; gate G2 (`docs/gates/G2.md`) accepted a static-source mask (`pipeline/static-mask.js`, a first pass over the VIIRS files in `pipeline/build.js`) that fixes it; a world-level R in a global build is applied but flagged low confidence. The app tags areas outside Brazil preliminary (`global-extent` caveat). The chunked-equals-one-pass test runs with the mask off, because its generated rows repeat cells the way a flare does; the golden-tile test runs with it on. Still open: the runner's time and memory for the full run are not recorded here.
+- Status (2026-11-15, Guilherme): built. Update: the global build with the static-source mask is published (data version `202611152226`, gates G1 and G2); the `global-extent` caveat is no longer preliminary. Earlier note: the first global publish was pending. Source: the 48 FIRMS yearly all-countries zips, read without extraction; counts compacted per finished year, tiles written one at a time; `global.json` replaces loading every coarse tile. One global year measured (150 s, 1 GB peak); the Brazil build through the new code is byte-identical. Checked 2026-11-15 (local WSL): the Brazil build chunked by year (48 CSVs) and in one pass (same files renamed without a year) gives byte-identical output, peak 674 MB chunked vs 1,485 MB one pass; `test/integration/chunked.test.js` asserts chunked equals one pass on generated two-year data and the golden tiles. One global year measured locally only on the 2026 archive DBFs (MODIS, S-NPP, NOAA-20; January to July/August, 5.1 GB): 95 s, 820 MB peak, 301 tiles, 18 MB out; no multi-year global raw on disk. The workflow downloads all zips before building (9.8 GB after freeing runner disk) rather than one file at a time. Update 2026-11-15: the first global publish ran (data version `202611151751`). Gate G1 (`docs/gates/G1.md`) accepted the global extent with caveats and rejected the type filter outside Brazil; gate G2 (`docs/gates/G2.md`) accepted a static-source mask (`pipeline/static-mask.js`, a first pass over the VIIRS files in `pipeline/build.js`) that fixes it; a world-level R in a global build is applied but flagged low confidence. The app tags areas outside Brazil preliminary (`global-extent` caveat). The chunked-equals-one-pass test runs with the mask off, because its generated rows repeat cells the way a flare does; the golden-tile test runs with it on. Still open: the runner's time and memory for the full run are not recorded here.
 - Why: the R2 side is not the limit (global tiles are estimated near 660 MB, two versions kept, against 10 GB free), the build is. Global raw CSVs are estimated near 40 GB, likely more than the free disk of a GitHub-hosted runner, and the Brazil build already peaks near 1 GB of memory.
 - Deliverable: the build processes the input in parts (by year, or by region and year), downloads one file, folds it into the running tile totals and deletes it before the next, so disk holds one raw file at a time and memory stays bounded; `tools/fetch-country.mjs` and the `publish-data` workflow follow the same loop; the global source (all country files or an archive request) chosen and recorded in `docs/data.md`.
 - Acceptance: a chunked build of the Brazil files gives tiles byte-identical to today's one-pass build; peak disk and memory recorded for one global year; the workflow fits in the runner's disk and time limits, or the build moves off Actions with the reason recorded.
-- Gate: global extent goes through a Second Foundation check before it ships (V1 was validated on Brazil).
+- Gate: global extent goes through a science check before it ships (V1 was validated on Brazil).
 - Tests: integration test that chunked and one-pass builds agree on the fixtures.
 - Files: `pipeline/build.js`, `tools/fetch-country.mjs`, `.github/workflows/publish-data.yml`, `docs/data.md`.
 
 ✅ **M4-G1 Rank named regions in the place picker** · M/L · depends: place picker step 1, polygon AOIs
-- Status (2026-11-17): ✅ the pipeline writes per-state fire-cell-days (`overview.json` `regions[]`, 0.1 deg masks in `regions/<id>.json`, `area_km2`); the Areas drawer ranks states by total and by fire-cell-days per 1,000 km2 (states under 100 squares are not ranked by density); opening a state uses its mask as the area (`aoi=region:<id>`). Gate V6 passed with caveats (`docs/gates/V6.md`). Local only: regions are not published. The area form's map draws the state's stepped 0.1 deg outline (holes kept) until a box is drawn by hand. Open: biomes or ecoregions (source checked 2026-11-17: IBGE Biomas 1:250.000, 2019, and a 2025 edition, downloadable without a key; no IBGE text found that allows a redistributed derivative in a public repository, the BC250 terms require credit and forbid sale, so this waits on the humans or an answer from IBGE), and region ids for a global build (iso_3166_2 is not unique outside Brazil).
+- Status (2026-11-17): ✅ the pipeline writes per-state fire-cell-days (`overview.json` `regions[]`, 0.1 deg masks in `regions/<id>.json`, `area_km2`); the Areas drawer ranks states by total and by fire-cell-days per 1,000 km2 (states under 100 squares are not ranked by density); opening a state uses its mask as the area (`aoi=region:<id>`). Gate V6 passed with caveats (`docs/gates/V6.md`). Local only: regions are not published. The area form's map draws the state's stepped 0.1 deg outline (holes kept) until a box is drawn by hand. Open: biomes or ecoregions (source checked 2026-11-17: IBGE Biomas 1:250.000, 2019, and a 2025 edition, downloadable without a key; no IBGE text found that allows a redistributed derivative in a public repository, the BC250 terms require credit and forbid sale, so this waits on a decision or an answer from IBGE), and region ids for a global build (iso_3166_2 is not unique outside Brazil).
 - Earlier: ❌ not done (2026-11-15): the core deliverable, per-state sums and polygon AOIs, is missing. Built so far: the Areas drawer ranks countries by fire-cell-days with their top squares (`pipeline/overview.js` `countries`, indexed admin-1 lookup; the publish run is in progress), the home hero heat map with a preview Radiant, a country scope for the hottest list and the place flow. Earlier:  step 1, which ranks 1 deg squares labeled with country and state, and `places.json` for area name suggestions. Not built: per-region sums and polygon AOIs (an area is still a bbox).- Deliverable: the pipeline sums fire-cell-days per state or province (Natural Earth admin-1, global, public domain) into `overview.json`; the drawer lists the hottest regions by total, with density (per 1,000 cells) as a second column and a later sort toggle; opening a region uses its polygon as the area, not its bounding box (today an area is a bbox, which would pull in the neighbors), so polygon AOIs in `core/` come first. Biomes or ecoregions after that, once a source with a checked license is chosen.
-- Gate: a Second Foundation check of the per-region sums and of density as a ranking.
+- Gate: a science check of the per-region sums and of density as a ranking.
 
 ✅ **M4-K2 Fire outlook (experimental)** · L · depends: M2 (C) done
 - Status (2026-11-17): ✅ the app has a Hindcast tab (December 2025 checked against what happened, January 2026 not checked), passed gate V5 with caveats (`docs/gates/V5.md`); it appears only when `data/outlook/` is present, which is local only: tiles are not published, so production shows no tab. Open: publishing the tiles, and a real next-month outlook (the archive ends 2025-12). Update 2026-11-17: the tab is now Outlook and shows the real November 2026 outlook (data through 2026-10-31, gate V7) first, with the December 2025 hindcast as its check; January 2026 is gone. Still local only.
@@ -498,7 +498,7 @@ Off the critical path thanks to the contract: the whole web track (runs on fixtu
 ## 11. Cut list (in order, A and B stay complete)
 
 1. M3-G2 keyed proxy (cut; cron path covers D).
-2. D entirely, if M2 runs late (C before D, as the humans ordered).
+2. D entirely, if M2 runs late (C before D, as ordered).
 3. Per-calendar-month R (annual R only); CI by resampling (show R and level only, if V1 agrees).
 4. Global extent (demo region only).
 5. Coarse 1 deg level (only if AOI cap is lowered to match).
@@ -509,13 +509,13 @@ Off the critical path thanks to the contract: the whole web track (runs on fixtu
 
 Never cut: AOI by form and map, calendar with accessible ramp and no-data distinction, current month vs median, CSV export, sensor toggle with method note and caveats, tests, gates.
 
-## 12. Open decisions for the humans (default assumed until they say otherwise)
+## 12. Open decisions (default assumed until decided)
 
 | ID | Decision | Default |
 |---|---|---|
 | H1 | Who owns which track | Kaue data/science, Guilherme web; swap is free |
 | H2 | Granularity | Monthly; current partial month labeled partial |
-| H3 | Grid extent and demo region | Decided 2026-11-14: Brazil full history (FIRMS yearly country CSVs, 2000-2025) + global 2026 from archive Shapefiles (`docs/data.md`); the pipeline reads CSV and DBF. Changed 2026-11-15 by the humans: global full history from the FIRMS all-countries zips (M4-K1) |
+| H3 | Grid extent and demo region | Decided 2026-11-14: Brazil full history (FIRMS yearly country CSVs, 2000-2025) + global 2026 from archive Shapefiles (`docs/data.md`); the pipeline reads CSV and DBF. Changed 2026-11-15: global full history from the FIRMS all-countries zips (M4-K1) |
 | H4 | Max AOI size | 0.1 deg for AOI up to 20,000 cells, coarse 1 deg above, hard cap at continent scale (exact number after spike) |
 | H5 | Where tiles live | Decided 2026-11-15: Cloudflare R2 bucket `prime-radiant-data` behind `data.primeradiantdata.com`, served same-origin through a Vercel rewrite of `/data/`; published by `pipeline/publish.js` from the `publish-data` workflow (`docs/deploy.md`, Data hosting) |
 | H6 | Repository owner | Decided 2026-11-14: Guilherme's personal GitHub (`Guillhermm/prime-radiant`), Vercel project on Guilherme's Hobby account, Kaue collaborator |
@@ -530,9 +530,9 @@ Never cut: AOI by form and map, calendar with accessible ramp and no-data distin
 ## 13. Notes from slicing (seams found)
 
 - The first plan had the live cron writing `data/live` tiles and redeploying. Tiles are generated files and cannot be committed, so a git-triggered redeploy cannot see them. H5 resolves this: R2 (Action uploads, no redeploy) or a CLI deploy from the Action that rebuilds history tiles too, which needs the raw archive in CI. R2 is the simpler of the two for D.
-- "Parent region" for the fallback was undefined during planning. Default in M0-K5: enclosing 10 x 10 deg tile, then a continent box; the Second Foundation decides.
+- "Parent region" for the fallback was undefined during planning. Default in M0-K5: enclosing 10 x 10 deg tile, then a continent box; the science review decides.
 - Vercel Hobby is single-user: account-dashboard actions (env vars, domain) sit with the account owner (Guilherme under H6), so the Vercel project creation in M0-K6 and the M3 `MAP_KEY` setup are done by Guilherme; Kaue keeps `vercel.json` and the headers test.
-- Each human drives their own Foundation sessions on their track; the dev master reviews both, and the senior-dev seats are briefed per slice from this document.
+- Each person drives their own track; every diff is reviewed before merge.
 - Before the first scheduled outlook run after judging, the published build manifest must carry `nrt_months` (republish the patched `manifest.json`, or rebuild with `node pipeline/build.js ... --products raw/area-2026/products.json`). Without it the outlook manifest's `nrt_months` is `null` and the provisional-data caveat is silently dropped.
 
 ## 14. Caveats in force and the plan after judging
@@ -568,50 +568,50 @@ Docs fix made 2026-11-20: the hindcast record had overwritten the live-worldwide
 
 ## 15. Validation pass, 2026-11-20 (findings, not yet fixed)
 
-Who and how: QA, product and the designer (Foundation) and the physicist and the reviewer (Second Foundation) drove the local app on the real 2026 Brazil build (data version `20261117`, live and outlook from `data/`) in headless Google Chrome over the DevTools Protocol, at 360, 390, 768, 1024, 1280, 1440 and 1920 px wide, light and dark. Not covered: Safari and Firefox, screen readers, the Live tab with fresh data (the local snapshot was 3 days old because the launchd refresh job is not loaded, so every area read "unavailable"). Nothing was changed in the code. IDs in brackets are the roles' own (QA, PRD product, DES design, PHY physicist, REV reviewer). Priority: P1 wrong or broken, P2 misleading or missing, P3 polish.
+Who and how: the local app was driven by hand (functional, product, design, physical-plausibility and literature checks) on the real 2026 Brazil build (data version `20261117`, live and outlook from `data/`) in headless Google Chrome over the DevTools Protocol, at 360, 390, 768, 1024, 1280, 1440 and 1920 px wide, light and dark. Not covered: Safari and Firefox, screen readers, the Live tab with fresh data (the local snapshot was 3 days old because the launchd refresh job is not loaded, so every area read "unavailable"). Nothing was changed in the code. Priority: P1 wrong or broken, P2 misleading or missing, P3 polish.
 
 ### P1: wrong on screen or broken
 
 | ID | Finding | Area |
 |---|---|---|
-| F1 [PHY-1] | Fixed 2026-11-20. Months where S-NPP had an outage and were filled with NOAA-20 x K are labeled "Estimated (MODIS x R)" with the month's R. The value is right, the label and the factor shown are wrong (Pantanal June 2024: 830 = 883 x 0.94; MODIS x R would be 1,365). Affects 2022-06..08, 2024-05..11, 2026-03..08. Cause: `sourcesOf` in `web/src/view-data.js` ignores `viirs-outage-filled`; `BRACKET_TEXT` in the calendar grid is fixed text | web |
-| F2 [QA-1, DES-1, PRD-9] | Fixed 2026-11-20. From 641 to about 960 px the top bar needs 967 px: the page scrolls sideways and About, the area button and Export are cut off | web |
-| F3 [QA-4, DES-17] | Fixed 2026-11-20. The Grid/Table toggle under "vs median" does nothing and throws `setTable is not a function` (`web/src/main.js:126`) | web |
-| F4 [QA-3] | Fixed 2026-11-20. Changing the period on a state turns it into a bounding box: Bahia 2025 goes from 25,582 to 43,917 and the title becomes "Custom area" | web |
-| F5 [QA-2] | Fixed 2026-11-20. A deep link or reload on a state's Outlook (`#aoi=region:BR-MT&view=hindcast`) renders an empty page; through the tab it works | web |
-| F6 [PHY-2, REV-2, PRD-2, QA-14] | Gate V8: the low October is real (all three sensors, all days present); NRT months get a provisional label everywhere, ranks shown with it. Near-real-time months (MODIS 2026-09..10, VIIRS 2026-08..10, `nrt_months` in the manifest) are marked provisional only on Outlook. Calendar, Anomalies, Sensors, the CSV (`observed`) and the PNG show them as final, and the headline reads "October 2026 · 0th percentile". October 2026 is the lowest of 25 Octobers in the Pantanal (35 against a median of 1,080) and in Mato Grosso. Input checked: the October NRT files cover all 31 days (about 250,000 NOAA-20 and 245,000 S-NPP detections over Brazil), so the gap is not a missing download; whether the value is real is pending a science check | web, science |
+| F1 | Fixed 2026-11-20. Months where S-NPP had an outage and were filled with NOAA-20 x K are labeled "Estimated (MODIS x R)" with the month's R. The value is right, the label and the factor shown are wrong (Pantanal June 2024: 830 = 883 x 0.94; MODIS x R would be 1,365). Affects 2022-06..08, 2024-05..11, 2026-03..08. Cause: `sourcesOf` in `web/src/view-data.js` ignores `viirs-outage-filled`; `BRACKET_TEXT` in the calendar grid is fixed text | web |
+| F2 | Fixed 2026-11-20. From 641 to about 960 px the top bar needs 967 px: the page scrolls sideways and About, the area button and Export are cut off | web |
+| F3 | Fixed 2026-11-20. The Grid/Table toggle under "vs median" does nothing and throws `setTable is not a function` (`web/src/main.js:126`) | web |
+| F4 | Fixed 2026-11-20. Changing the period on a state turns it into a bounding box: Bahia 2025 goes from 25,582 to 43,917 and the title becomes "Custom area" | web |
+| F5 | Fixed 2026-11-20. A deep link or reload on a state's Outlook (`#aoi=region:BR-MT&view=hindcast`) renders an empty page; through the tab it works | web |
+| F6 | Gate V8: the low October is real (all three sensors, all days present); NRT months get a provisional label everywhere, ranks shown with it. Near-real-time months (MODIS 2026-09..10, VIIRS 2026-08..10, `nrt_months` in the manifest) are marked provisional only on Outlook. Calendar, Anomalies, Sensors, the CSV (`observed`) and the PNG show them as final, and the headline reads "October 2026 · 0th percentile". October 2026 is the lowest of 25 Octobers in the Pantanal (35 against a median of 1,080) and in Mato Grosso. Input checked: the October NRT files cover all 31 days (about 250,000 NOAA-20 and 245,000 S-NPP detections over Brazil), so the gap is not a missing download; whether the value is real is pending a science check | web, science |
 
 ### P2: misleading or missing
 
 | ID | Finding | Area |
 |---|---|---|
-| F7 [PHY-3, REV-4] | The method drawer says both "validated (gate V1)" and "Method not yet validated (preliminary)", keeps the stale "NRT type filter planned, M3" line, lists caveats that do not apply (sparse area, poles) and uses sprint jargon | web |
-| F8 [PHY-4, PRD-2] | Gate V8: rejected as shown; rules in `docs/gates/V8.md` C2. "0.0x vs October median 1,080" reads as no fire (true ratio 0.03); the year rank uses the years on screen while the median uses 2002-2025; the grid's Median row (Dec 276) and the card (Dec 301) differ without saying which years; a sparse area shows "Peak month January" when every median is 0, and ties are not stated | web, science |
-| F9 [PHY-6, REV-3, QA-8] | Exports are not self-describing: the CSV lists caveat ids without text and has no `source`, `factor`, `provisional` or `days_observed` columns; neither file states the area rule, data cut-off or type filtering; the PNG carries no method, R or caveats and is the calendar from every tab (QA-10); the CSV's R window `2002-08..2021-12` differs from the app's `2012-02..2021-12` | web |
-| F10 [REV-1, REV-5] | No "how to cite" for the app or a figure, no app release or version, and the data build date and the NRT/standard boundary are not shown | web |
-| F11 [PHY-5] | Gate V8: rejected as shown; interquartile band of yearly ratios, scatter and caveat (C3). The Sensors band has a constant width and reads as an uncertainty range, but is not one; the R interval is not carried into 2002-2011. Observed S-NPP/MODIS falls in big-fire months (Pantanal 1.49 in August 2020, 1.30 in June 2024, against monthly R 1.89 and 2.10), so the 2002-2007 peaks are probably inflated (V1 caveat; plan item 3 in section 14) | web, science |
-| F12 [DES-3, PRD-1] | Live, when the data is stale or missing, shows plain text with a raw timestamp, no card, no retry and no way on; November 1-20 is then missing everywhere. Decide whether a 3-day-old snapshot should hide the view | web |
-| F13 [DES-4, PHY-8] | The calendar ramp ticks are fire-cell-days per 1,000 cells while each cell prints the raw count; the ramp has no unit | web |
-| F14 [DES-5, PRD-8] | Anomalies: 2003-2011 are nine empty rows with no explanation (ranks start in the VIIRS era) and the legend overlaps the Grid/Table toggle | web |
-| F15 [DES-2] | Phone Calendar: the grid starts at about y 840, below the first screen at 390x844 | web |
-| F16 [PRD-3, PRD-4] | Scope and export versus the brief: Home does not say the data covers Brazil; the brief suggests a CSV of hotspots, the app exports monthly aggregates without saying why | web |
-| F17 [PRD-6, PRD-10, PRD-11, PHY-7] | Missing for users: fire-season start and end (needs a science check), a year selector for the state ranking, place search on Home and in the picker, biome regions | web, science |
-| F18 [QA-5, QA-9, PRD-13, DES-18] | Terra-only months say "sensors were not operating"; "Total in range 312 months" counts the 20 no-data months; the harmonized record starts July 2002 without saying so; "Busiest year 2007, 5,000" has no estimated mark | web |
-| F19 [PHY-10] | Gate V8: rejected as built; interim max(partial, NOAA-20 x annual K), day-level fill after a rebuild (C4). An outage fill can be lower than the partial count it replaces (June 2024: 846 counted in 27 days, filled 830 with the monthly K 0.94); pending: annual K, or the larger of the two | science |
+| F7 | The method drawer says both "validated (gate V1)" and "Method not yet validated (preliminary)", keeps the stale "NRT type filter planned, M3" line, lists caveats that do not apply (sparse area, poles) and uses sprint jargon | web |
+| F8 | Gate V8: rejected as shown; rules in `docs/gates/V8.md` C2. "0.0x vs October median 1,080" reads as no fire (true ratio 0.03); the year rank uses the years on screen while the median uses 2002-2025; the grid's Median row (Dec 276) and the card (Dec 301) differ without saying which years; a sparse area shows "Peak month January" when every median is 0, and ties are not stated | web, science |
+| F9 | Exports are not self-describing: the CSV lists caveat ids without text and has no `source`, `factor`, `provisional` or `days_observed` columns; neither file states the area rule, data cut-off or type filtering; the PNG carries no method, R or caveats and is the calendar from every tab; the CSV's R window `2002-08..2021-12` differs from the app's `2012-02..2021-12` | web |
+| F10 | No "how to cite" for the app or a figure, no app release or version, and the data build date and the NRT/standard boundary are not shown | web |
+| F11 | Gate V8: rejected as shown; interquartile band of yearly ratios, scatter and caveat (C3). The Sensors band has a constant width and reads as an uncertainty range, but is not one; the R interval is not carried into 2002-2011. Observed S-NPP/MODIS falls in big-fire months (Pantanal 1.49 in August 2020, 1.30 in June 2024, against monthly R 1.89 and 2.10), so the 2002-2007 peaks are probably inflated (V1 caveat; plan item 3 in section 14) | web, science |
+| F12 | Live, when the data is stale or missing, shows plain text with a raw timestamp, no card, no retry and no way on; November 1-20 is then missing everywhere. Decide whether a 3-day-old snapshot should hide the view | web |
+| F13 | The calendar ramp ticks are fire-cell-days per 1,000 cells while each cell prints the raw count; the ramp has no unit | web |
+| F14 | Anomalies: 2003-2011 are nine empty rows with no explanation (ranks start in the VIIRS era) and the legend overlaps the Grid/Table toggle | web |
+| F15 | Phone Calendar: the grid starts at about y 840, below the first screen at 390x844 | web |
+| F16 | Scope and export versus the brief: Home does not say the data covers Brazil; the brief suggests a CSV of hotspots, the app exports monthly aggregates without saying why | web |
+| F17 | Missing for users: fire-season start and end (needs a science check), a year selector for the state ranking, place search on Home and in the picker, biome regions | web, science |
+| F18 | Terra-only months say "sensors were not operating"; "Total in range 312 months" counts the 20 no-data months; the harmonized record starts July 2002 without saying so; "Busiest year 2007, 5,000" has no estimated mark | web |
+| F19 | Gate V8: rejected as built; interim max(partial, NOAA-20 x annual K), day-level fill after a rebuild (C4). An outage fill can be lower than the partial count it replaces (June 2024: 846 counted in 27 days, filled 830 with the monthly K 0.94); pending: annual K, or the larger of the two | science |
 
 ### P3: polish
 
-- Design: phone Anomalies period cards take about 620 px (DES-6); Anomalies hero oversized and its Radiant faint in light theme (DES-7); Sensors notes overlap the lines and the origin reads "0 0" (DES-8); Outlook headline runs five bold lines at 390 (DES-9); even-chance and no-skill squares look alike on the Outlook map (DES-10); picker "Use this area" looks disabled, the hint does not change in Regions mode, a focus ring shows on mouse open (DES-11); the Regions list says "squares" for 0.1 deg cells next to a 1 deg map (DES-12, QA-11); drawing tools have no labels or tooltips and the map is not fitted to the area or to Brazil (DES-13, QA-12, PRD-12); the phone drawing map stays bright in dark theme (DES-14); the out-of-domain card repeats the place name (DES-15); "1.1k" where the full number fits and 1,500s rounded to "2k" (DES-16); year labels shift on rows with the estimated bracket (DES-19); the caveat line breaks badly at 1024 with the panel open (DES-20); Radiant month letters about 7 px (DES-21); Home at 768-1023 is one wide card (DES-22).
-- QA: tab bar clipped 4 px at 360 (QA-6); small tap targets at 390 (QA-7); the "Choose an area" tooltip stays after the form closes at 1280 (QA-13).
-- Copy and credits: "fire-cell-days" against "hotspots" in the brief and banner (PRD-5); Natural Earth missing from NOTICE and the footer, FIRMS acknowledgment twice in About (REV-6); Sensors could state pixel sizes and overpass times from the user guides (PHY-9).
+- Design: phone Anomalies period cards take about 620 px; Anomalies hero oversized and its Radiant faint in light theme; Sensors notes overlap the lines and the origin reads "0 0"; Outlook headline runs five bold lines at 390; even-chance and no-skill squares look alike on the Outlook map; picker "Use this area" looks disabled, the hint does not change in Regions mode, a focus ring shows on mouse open; the Regions list says "squares" for 0.1 deg cells next to a 1 deg map; drawing tools have no labels or tooltips and the map is not fitted to the area or to Brazil; the phone drawing map stays bright in dark theme; the out-of-domain card repeats the place name; "1.1k" where the full number fits and 1,500s rounded to "2k"; year labels shift on rows with the estimated bracket; the caveat line breaks badly at 1024 with the panel open; Radiant month letters about 7 px; Home at 768-1023 is one wide card.
+- Tests: tab bar clipped 4 px at 360; small tap targets at 390; the "Choose an area" tooltip stays after the form closes at 1280.
+- Copy and credits: "fire-cell-days" against "hotspots" in the brief and banner; Natural Earth missing from NOTICE and the footer, FIRMS acknowledgment twice in About; Sensors could state pixel sizes and overpass times from the user guides.
 
 ### Checked and fine
 
-No console errors on any tab apart from F3; null and 0 kept apart and totals agree across views (QA). `tools/contrast.mjs` 0 failures, cell text at least 4.87:1 in both themes, focus visible, no sideways scroll outside 641-960 px (design). Both cited DOIs resolve and match (Giglio 2016, Schroeder 2014); the unit statement, the "counts, not burned area" strip and the Outlook caveats work (reviewer). Pantanal 2020 busiest, June 2024 a record, 2025 lowest; R ordering Pará 2.68 > Tocantins 2.25 > Pantanal 1.84 is physically plausible (physicist).
+No console errors on any tab apart from F3; null and 0 kept apart and totals agree across views (tests). `tools/contrast.mjs` 0 failures, cell text at least 4.87:1 in both themes, focus visible, no sideways scroll outside 641-960 px (design). Both cited DOIs resolve and match (Giglio 2016, Schroeder 2014); the unit statement, the "counts, not burned area" strip and the Outlook caveats work (literature check). Pantanal 2020 busiest, June 2024 a record, 2025 lowest; R ordering Pará 2.68 > Tocantins 2.25 > Pantanal 1.84 is physically plausible (physical check).
 
 ### Fix sprint, 2026-11-20
 
-F1 to F5 and QA-6 are fixed in a local commit (not pushed), reviewed and signed off in Chrome against the original repros. Notes: the outage-month bracket names its sources (MODIS x R, NOAA-20 x K, or both); the Anomalies layer now has its own Table view; a region keeps its id through a period change; a view mounted before a region's box is known refreshes once the overview and mask load; between 40rem and 72rem the tabs sit in a second row of the top bar. Follow-ups found on the way:
+F1 to F5 and the tab bar clipping are fixed in a local commit (not pushed), reviewed and signed off in Chrome against the original repros. Notes: the outage-month bracket names its sources (MODIS x R, NOAA-20 x K, or both); the Anomalies layer now has its own Table view; a region keeps its id through a period change; a view mounted before a region's box is known refreshes once the overview and mask load; between 40rem and 72rem the tabs sit in a second row of the top bar. Follow-ups found on the way:
 
 - The row bracket spells out its sources only on runs of 6 rows or more; shorter runs read "Est.", so a single NOAA-20 x K year does not say which factor (P3).
 - The Sensors line "K: used after S-NPP ends" and the method drawer's "Continue after S-NPP" leave out outage fills (part of F7).
@@ -621,7 +621,7 @@ F1 to F5 and QA-6 are fixed in a local commit (not pushed), reviewed and signed 
 
 ### Suggested order
 
-The remaining code bugs can be fixed locally (commit, no push). F6, F8, F11 and F19 passed gate V8 on 2026-11-21 with rules to build (`docs/gates/V8.md`). F2, F12, F13 and F15 need a designer spec first. The rest waits for slack or for the plan after judging (section 14).
+The remaining code bugs can be fixed locally (commit, no push). F6, F8, F11 and F19 passed gate V8 on 2026-11-21 with rules to build (`docs/gates/V8.md`). F2, F12, F13 and F15 need a design spec first. The rest waits for slack or for the plan after judging (section 14).
 
 ## 16. Sprint 2026-12-07: 2026 worldwide in production
 

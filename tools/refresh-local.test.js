@@ -64,6 +64,7 @@ test('monthly commands: gap fill from 2026-01-01 through last month, build with 
   assert.deepEqual(build.filter((a, i) => build[i - 1] === '--in'), ['raw/country', 'raw/area-2026']);
   assert.equal(build[build.indexOf('--products') + 1], 'raw/area-2026/products.json');
   assert.ok(build.includes('--admin1'));
+  assert.equal(build[build.indexOf('--persistent-prev') + 1], 'none');
   assert.deepEqual(outlook, outlookCommand());
 });
 

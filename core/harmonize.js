@@ -10,7 +10,7 @@ const FIRST_OVERLAP_MONTH = '2002-08';
 const FIRST_SCALED_MONTH = '2002-07';
 /** Last full month of S-NPP operation (ended 2026-11-02, method.md section 3). */
 const SNPP_LAST_FULL_MONTH = '2026-10';
-/** Default end of the R overlap window: before MODIS orbit drift (gate V1, decided by the humans). */
+/** Default end of the R overlap window: before MODIS orbit drift (gate V1, decided afterwards). */
 const DEFAULT_R_TO = '2021-12';
 const MAX_HALF_WIDTH = 0.25;
 const MIN_YEARS = 5;

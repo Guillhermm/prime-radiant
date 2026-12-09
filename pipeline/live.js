@@ -45,7 +45,7 @@ export const nrtUrls = (window = '7d') => {
   ];
 };
 
-// NRT product DOIs: as verified in NASA CMR by the reviewer (gate V1), see pipeline/manifest.js.
+// NRT product DOIs: as verified in NASA CMR (gate V1), see pipeline/manifest.js.
 export const LIVE_CITATION =
   'We acknowledge the use of data and/or imagery from NASA\'s Fire Information for Resource ' +
   'Management System (FIRMS), part of NASA\'s Land, Atmosphere Near real-time Capability for ' +

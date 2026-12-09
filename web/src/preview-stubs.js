@@ -1,5 +1,5 @@
 // Stand-in for core/live.js (M3), used only with synthetic data or ?preview=1 so the live view can
-// be reviewed before its science gate (V3). Not validated by the Second Foundation: the numbers are
+// be reviewed before its science gate (V3). Not validated: the numbers are
 // a rendering aid, never a result.
 const pad = (n) => String(n).padStart(2, '0');
 

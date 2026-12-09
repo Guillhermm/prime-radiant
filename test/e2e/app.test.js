@@ -2328,15 +2328,31 @@ test('Outlook (gate V9 rule S): a square in a tile that failed the skill gate re
 
 const SHOTS = process.env.SHOT_DIR;
 const shot = async (page, name) => { if (SHOTS) await writeFile(join(SHOTS, name), await page.screenshot()); };
+// Light and dark captures of the same state, for the design review.
+const schemeShots = async (page, name) => {
+  if (!SHOTS) return;
+  await mkdir(join(SHOTS, name, '..'), { recursive: true });
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia([{ name: 'prefers-color-scheme', value: scheme }]);
+    await settle(page);
+    await shot(page, `${name}-${scheme}.png`);
+  }
+  await page.emulateMedia([]);
+};
 
-test('area warnings (gate V9 rule W, gate V10 rule P): one quiet box under the caveat line, a closed details on phone; nothing without the files', { skip }, async () => {
+test('area caveats (gate V12 D; V9 rule W, V10 rule P): at most two triggered in the warning box, then the two fixed in a quiet line, a closed details on phone', { skip }, async () => {
   const bbox = [-58.2, -20.1, -55, -15.3];
   const hash = `#${bboxHash(bbox)}&view=calendar`;
-  const shown = (sel) => `(() => { const e = document.querySelector('${sel}'); return e && !e.hidden && !e.closest('[hidden]') ? e.textContent : null; })()`;
   let page = await open(1280, hash, synthBase);
   try {
     await page.until(CALENDAR_READY, 'calendar without masked.json or persistent.json');
-    assert.equal(await page.evaluate(`document.querySelector('.caveat-area').hidden`), true);
+    assert.equal(await page.evaluate(`document.querySelector('.caveat-text').textContent`), 'Counts are fire-cell-days, not burned area. Zero means none detected, not none burning.');
+    assert.equal(await page.evaluate(`document.querySelector('.caveat-item[data-id="sources"]')`), null, 'no sources caveat without the files');
+    assert.ok(await page.evaluate(`document.querySelectorAll('.caveat-item').length`) <= 2);
+    await page.click('.caveat-more');
+    await page.until(`document.activeElement?.closest('#method-caveats')`, 'More caveats opens the About drawer on its caveats');
+    const rest = await page.evaluate(`[...document.querySelectorAll('#method-caveats li strong')].map((e) => e.textContent.trim())`);
+    assert.ok(rest.includes('No confidence filter applied.') && !rest.includes('Counts are fire-cell-days, not burned area.'), 'the drawer holds the rest, not the fixed two');
     assert.deepEqual(page.problems, [], 'no request for a file the manifest does not list');
   } finally { await page.close(); }
 
@@ -2349,7 +2365,7 @@ test('area warnings (gate V9 rule W, gate V10 rule P): one quiet box under the c
   const persistent = { schema: 1, dataVersion: m.dataVersion, unit: 'fire-cell-days', from: '2019-01', to: '2019-12', rule: 'test',
     series: Array(12).fill('viirs'), cells: [[x, y, 1], [x + 1, y, 1], [0, 0, 5]] };
   const V9 = /^Persistent industrial heat sources are common here \(\d+% of past detections were removed\)\. Sources that appeared after 2025 may be counted as fire, in standard as well as near-real-time months\.$/;
-  const V10 = /^2 grid cells here showed heat on at least a quarter of days in 10 of the last 12 months, in every season\. That fits an industrial source \(gas flare, mine, plant\) or a long-smoldering peat fire, not a passing vegetation fire\. They hold (less than 1|\d+)% of this area's detections over the last 12 months, so recent highs here, especially outside the fire season, may come from them\.$/;
+  const V10 = /^2 grid cells here were flagged for heat on at least a quarter of days in 10 of 12 months, in every season, in this or an earlier year\. That fits an industrial source \(gas flare, mine, plant\) or a long-smoldering peat fire\. They hold (less than 1|\d+)% of this area's detections over the last 12 months\. The calendar counts them; anomalies and records leave them out\.$/;
   const cases = { v9: { masked }, v10: { persistent }, both: { masked, persistent } };
   try {
     for (const [name, files] of Object.entries(cases)) {
@@ -2365,29 +2381,54 @@ test('area warnings (gate V9 rule W, gate V10 rule P): one quiet box under the c
         page = await browser.newPage({ width, height: 1400, downloadDir });
         try {
           await page.goto(`${synthBase}/${hash}`);
-          await page.until(`(document.querySelector('.caveat-area')?.hidden === false)`, `the area box (${name}) at ${width}`);
+          await page.until(`(document.querySelector('.caveat-area')?.hidden === false && document.querySelector('.caveat-item[data-id="sources"]'))`, `the area box (${name}) at ${width}`);
           await settle(page);
           const box = `document.querySelector('.caveat-area')`;
           assert.equal(await page.evaluate(`document.querySelectorAll('.caveat .caveat-line, .caveat .caveat-area:not([hidden])').length`), 2, 'the caveat line and one area box');
-          assert.equal(await page.evaluate(`${box}.getBoundingClientRect().top >= document.querySelector('.caveat .caveat-line').getBoundingClientRect().bottom`), true, 'under the caveat line');
-          assert.equal(await page.evaluate(`getComputedStyle(${box}).backgroundColor`), 'rgba(0, 0, 0, 0)', 'no fill');
+          assert.equal(await page.evaluate(`document.querySelector('.caveat-item').dataset.id`), 'sources', 'static sources rank first');
+          assert.ok(await page.evaluate(`document.querySelectorAll('.caveat-item').length`) <= 2, 'at most two triggered');
+          const line = `document.querySelector('.caveat .caveat-line')`;
+          assert.equal(await page.evaluate(`${box}.getBoundingClientRect().bottom <= ${line}.getBoundingClientRect().top`), true, 'the triggered caveats come first');
+          assert.notEqual(await page.evaluate(`getComputedStyle(${box}).backgroundColor`), 'rgba(0, 0, 0, 0)', 'the warning tint is on the triggered box');
+          assert.equal(await page.evaluate(`getComputedStyle(${line}).backgroundColor`), 'rgba(0, 0, 0, 0)', 'the fixed line is plain text');
+          assert.equal(await page.evaluate(`${line}.querySelector('.caveat-more').textContent`), 'More caveats');
+          // The link sits on the fixed text's last line, at every width.
+          assert.equal(await page.evaluate(`(() => { const r = [...document.querySelector('.caveat-text').getClientRects()].at(-1); const b = document.querySelector('.caveat-more').getBoundingClientRect(); return b.top < r.bottom && b.bottom > r.top; })()`), true, 'More caveats on the same line');
           if (width === 390) {
             assert.equal(await page.evaluate(`${box}.open`), false, 'closed on phone');
-            assert.equal(await page.evaluate(`${box}.querySelector('summary').textContent`), 'Static heat sources may be counted in this area');
+            assert.match(await page.evaluate(`${box}.querySelector('summary').textContent`), /^Static heat sources( · [A-Z][a-z ]+)?$/);
             const height = await page.evaluate(`(() => { const c = document.querySelector('.caveat'); return c.getBoundingClientRect().height; })()`);
             assert.ok(height < 200, `caveat area ${Math.round(height)} px when collapsed`);
-            if (name === 'both' && SHOTS) await mkdir(join(SHOTS, 'gate10'), { recursive: true }).then(() => shot(page, 'gate10/both-390-collapsed.png'));
+            if (name === 'both') await schemeShots(page, 'v12-caveats2/390-collapsed');
             await page.click('.caveat-area summary');
             await page.until(`${box}.open`, 'the summary opens it');
-            if (name === 'both') await shot(page, 'gate10/both-390-open.png');
+            if (name === 'both') await schemeShots(page, 'v12-caveats2/390-open');
           } else {
             assert.equal(await page.evaluate(`${box}.open && getComputedStyle(${box}.querySelector('summary')).display === 'none'`), true, 'open, no summary on desktop');
-            if (name === 'both') await shot(page, 'gate10/both-1280.png');
+            if (name === 'both' && width === 1280) await schemeShots(page, 'v12-caveats2/1280');
           }
-          const v9 = await page.evaluate(shown('.caveat-static'));
-          const v10 = await page.evaluate(shown('.caveat-persistent'));
-          if (files.masked) assert.match(v9, V9); else assert.equal(v9, null);
-          if (files.persistent) assert.match(v10, V10); else assert.equal(v10, null);
+          // One bold short line and one sentence; the gated texts move to the drawer.
+          const item = await page.evaluate(`(() => { const ps = document.querySelectorAll('.caveat-item[data-id="sources"] p'); return { n: ps.length, short: ps[0].firstChild.textContent, sentence: ps[0].lastChild.textContent }; })()`);
+          assert.equal(item.n, 1);
+          if (files.persistent) {
+            assert.equal(item.short, 'Static heat sources: counted in the calendar, left out of anomalies and records. ');
+            assert.match(item.sentence, /^\d+ cells \(flagged sources and their neighbors\)(, about [\d,]+ fire-cell-days in the months shown,)? are left out\.$/);
+          } else {
+            assert.equal(item.short, 'Static heat sources may be counted in this area. ');
+            assert.match(item.sentence, V9);
+          }
+          if (width === 1280) {
+            await page.click('.caveat-more');
+            await page.until(`document.activeElement?.closest('#method-caveats')`, 'the drawer on its caveats');
+            const drawer = await page.evaluate(`[...document.querySelectorAll('#method-caveats li')].map((li) => li.textContent)`);
+            const detail = drawer.find((t) => t.startsWith('Static heat sources'));
+            if (files.persistent) {
+              assert.match(detail, new RegExp(V10.source.slice(1, -1)), 'the rule-P detail is in the drawer');
+              assert.match(detail, /If one is a real peat fire, its anomaly is hidden here\.$/);
+            }
+            if (files.persistent && files.masked) assert.match(detail, /Persistent industrial heat sources are common here/);
+            assert.ok(drawer.some((t) => t.startsWith('The ratio is fit per area.')), 'the per-area ratio note everywhere');
+          }
           assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true);
           assert.deepEqual(page.problems, []);
         } finally { await page.close(); }

@@ -149,7 +149,7 @@ export const generate = ({ seed = 20261114, now = new Date(), last = latestCompl
   const stamp = (now instanceof Date ? now : new Date()).toISOString();
   const manifest = {
     schema: 1,
-    // Humans and the app tell synthetic data apart by the "synthetic-" dataVersion prefix.
+    // People and the app tell synthetic data apart by the "synthetic-" dataVersion prefix.
     dataVersion: `synthetic-${stamp.slice(0, 10).replaceAll('-', '')}`,
     generated_at: stamp,
     base_url: 'data/',

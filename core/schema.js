@@ -106,6 +106,15 @@ export function validateManifest(m) {
       e.push(err('BAD_PERSISTENT', 'persistent', 'persistent must be {file: "persistent.json", from, to, rule} with YYYY-MM months'));
     }
   }
+  if (m.excluded !== undefined && !(isObj(m.excluded) && m.excluded.file === 'excluded.json')) {
+    e.push(err('BAD_EXCLUDED', 'excluded', 'excluded must be {file: "excluded.json"}'));
+  }
+  if (m.daily_share !== undefined) {
+    const k = m.daily_share;
+    if (!isObj(k) || k.file !== 'daily-share.json' || !Number.isInteger(k.min_years) || k.min_years < 2 || !Array.isArray(k.error_days) || k.expected !== 'median') {
+      e.push(err('BAD_DAILY_SHARE', 'daily_share', 'daily_share must be {file: "daily-share.json", min_years >= 2, error_days, expected: "median"}'));
+    }
+  }
   if (m.hotspots !== undefined) {
     const k = m.hotspots;
     if (!isObj(k) || Number.isNaN(monthNum(k.month)) || !Array.isArray(k.tiles) || k.tiles.some((t) => !isTileId(t)) || new Set(k.tiles).size !== k.tiles.length ||
@@ -544,7 +553,9 @@ export function validateMasked(o) {
 /**
  * persistent.json (pipeline/persistent.js, gate V10 rule P): flagged 0.1 deg cells with their
  * fire-cell-days over the 12-month window, in the per-month `series` ('viirs', 'noaa20' or null).
- * Cells are [x, y, count] as in masked.json.
+ * Cells are [x, y, count] as in masked.json, optionally [x, y, count, since] (gate V12 claim C: the last month of
+ * the window of the build that first flagged the cell; the set is sticky). `carried` counts cells kept only
+ * because an earlier build flagged them.
  * @param {unknown} o
  */
 export function validatePersistent(o) {
@@ -559,14 +570,85 @@ export function validatePersistent(o) {
   if (!Array.isArray(o.series) || o.series.length !== 12 || o.series.some((s) => s !== null && s !== 'viirs' && s !== 'noaa20')) {
     e.push(err('BAD_FIELD', 'series', 'series must hold 12 entries of viirs, noaa20 or null'));
   }
+  if (o.carried !== undefined && !isCount(o.carried)) e.push(err('BAD_FIELD', 'carried', 'carried must be a non-negative integer'));
   if (!Array.isArray(o.cells)) return [...e, err('BAD_FIELD', 'cells', 'cells must be an array')];
   const seen = new Set();
   o.cells.forEach((c, i) => {
-    const ok = Array.isArray(c) && c.length === 3 && Number.isInteger(c[0]) && c[0] >= 0 && c[0] < 3600 && Number.isInteger(c[1]) && c[1] >= 0 && c[1] < 1800 && isCount(c[2]);
-    if (!ok) e.push(err('BAD_CELL', `cells[${i}]`, 'a cell must be [x, y, count] inside the grid with a non-negative integer count'));
+    const ok = Array.isArray(c) && (c.length === 3 || (c.length === 4 && !Number.isNaN(monthNum(c[3])))) && Number.isInteger(c[0]) && c[0] >= 0 && c[0] < 3600 && Number.isInteger(c[1]) && c[1] >= 0 && c[1] < 1800 && isCount(c[2]);
+    if (!ok) e.push(err('BAD_CELL', `cells[${i}]`, 'a cell must be [x, y, count] or [x, y, count, since] inside the grid with a non-negative integer count and a YYYY-MM since'));
     else if (seen.has(c[1] * 3600 + c[0])) e.push(err('DUPLICATE_CELL', `cells[${i}]`, 'each cell appears once'));
     else seen.add(c[1] * 3600 + c[0]);
   });
+  return e;
+}
+
+/**
+ * excluded.json (pipeline/excluded.js, gate V12 claim C): per 1 deg cell `[cx, cy, n, {sensor: [[month, count]]}]`
+ * with n >= 1 block cells in it, months as indexes from `month0` inside `months`, and `world`, one count per month for
+ * each sensor. With `manifest` it also checks the version and the span.
+ * @param {unknown} o @param {{manifest?: object}} [ctx]
+ */
+export function validateExcluded(o, { manifest } = {}) {
+  if (!isObj(o)) return [err('NOT_OBJECT', '', 'excluded must be an object')];
+  const e = [];
+  if (o.schema !== 1) e.push(err('BAD_SCHEMA', 'schema', 'schema must be 1'));
+  if (typeof o.dataVersion !== 'string' || !o.dataVersion) e.push(err('BAD_FIELD', 'dataVersion', 'dataVersion must be a non-empty string'));
+  else if (manifest && o.dataVersion !== manifest.dataVersion) e.push(err('VERSION_MISMATCH', 'dataVersion', 'dataVersion must match the manifest'));
+  if (o.unit !== 'fire-cell-days') e.push(err('BAD_FIELD', 'unit', 'unit must be fire-cell-days'));
+  if (Number.isNaN(monthNum(o.month0))) e.push(err('BAD_MONTH', 'month0', 'month0 must be YYYY-MM'));
+  if (!Number.isInteger(o.months) || o.months < 1) return [...e, err('BAD_FIELD', 'months', 'months must be a positive integer')];
+  if (manifest && (o.month0 !== manifest.month0 || o.months !== monthNum(manifest.last_month) - monthNum(manifest.month0) + 1)) {
+    e.push(err('BAD_FIELD', 'months', 'month0 and months must match the manifest span'));
+  }
+  const sensors = ['modis', 'viirs', 'noaa20'];
+  if (!isObj(o.world) || sensors.some((s) => !Array.isArray(o.world[s]) || o.world[s].length !== o.months || !o.world[s].every(isCount))) {
+    e.push(err('BAD_FIELD', 'world', 'world must hold one count per month for modis, viirs and noaa20'));
+  }
+  if (!Array.isArray(o.cells)) return [...e, err('BAD_FIELD', 'cells', 'cells must be an array')];
+  const seen = new Set();
+  o.cells.forEach((c, i) => {
+    const ok = Array.isArray(c) && c.length === 4 && Number.isInteger(c[0]) && c[0] >= 0 && c[0] < 360 && Number.isInteger(c[1]) && c[1] >= 0 && c[1] < 180
+      && Number.isInteger(c[2]) && c[2] >= 1 && c[2] <= 100 && isObj(c[3]) && Object.entries(c[3]).every(([s, rows]) => sensors.includes(s) && Array.isArray(rows)
+        && rows.every((r) => Array.isArray(r) && r.length === 2 && Number.isInteger(r[0]) && r[0] >= 0 && r[0] < o.months && isCount(r[1])));
+    if (!ok) e.push(err('BAD_CELL', `cells[${i}]`, 'a cell must be [cx, cy, n, {sensor: [[month, count]]}] inside the 1 deg grid'));
+    else if (seen.has(c[1] * 360 + c[0])) e.push(err('DUPLICATE_CELL', `cells[${i}]`, 'each cell appears once'));
+    else seen.add(c[1] * 360 + c[0]);
+  });
+  return e;
+}
+
+/**
+ * daily-share.json (pipeline/tile-share.js, gate V12 claim B): per tile id, 12 calendar months (January first),
+ * each null or {n years >= min_years, exp expected fire-cell-days, s: 31 cumulative shares in 0..1 that never
+ * fall, e: one median |error| (>= 0, or null) per error_days entry}.
+ * @param {unknown} o
+ */
+export function validateDailyShare(o) {
+  if (!isObj(o)) return [err('NOT_OBJECT', '', 'daily share must be an object')];
+  const e = [];
+  if (o.schema !== 1) e.push(err('BAD_SCHEMA', 'schema', 'schema must be 1'));
+  if (typeof o.dataVersion !== 'string' || !o.dataVersion) e.push(err('BAD_FIELD', 'dataVersion', 'dataVersion must be a non-empty string'));
+  if (o.unit !== 'fire-cell-days') e.push(err('BAD_FIELD', 'unit', 'unit must be fire-cell-days'));
+  if (o.sensor !== 'viirs') e.push(err('BAD_FIELD', 'sensor', 'sensor must be viirs'));
+  if (o.expected !== 'median') e.push(err('BAD_FIELD', 'expected', 'expected must be median'));
+  if (!Number.isInteger(o.min_years) || o.min_years < 2) e.push(err('BAD_FIELD', 'min_years', 'min_years must be an integer >= 2'));
+  const days = o.error_days;
+  if (!Array.isArray(days) || !days.length || days.some((d) => !Number.isInteger(d) || d < 1 || d > 31)) {
+    return [...e, err('BAD_FIELD', 'error_days', 'error_days must be a non-empty array of days of the month')];
+  }
+  if (!isObj(o.tiles)) return [...e, err('BAD_FIELD', 'tiles', 'tiles must be an object')];
+  const frac = (v) => typeof v === 'number' && v >= 0 && v <= 1;
+  for (const [id, rows] of Object.entries(o.tiles)) {
+    if (!isTileId(id) || !Array.isArray(rows) || rows.length !== 12) { e.push(err('BAD_TILE', `tiles.${id}`, 'a tile is a tile id with 12 months')); continue; }
+    rows.forEach((r, m) => {
+      if (r === null) return;
+      const at = `tiles.${id}[${m}]`;
+      const ok = isObj(r) && Number.isInteger(r.n) && r.n >= o.min_years && typeof r.exp === 'number' && r.exp >= 0 &&
+        Array.isArray(r.s) && r.s.length === 31 && r.s.every((v, i) => frac(v) && (i === 0 || v >= r.s[i - 1])) && r.s[30] === 1 &&
+        Array.isArray(r.e) && r.e.length === days.length && r.e.every((v) => v === null || (typeof v === 'number' && v >= 0));
+      if (!ok) e.push(err('BAD_MONTH', at, 'a month is null or {n >= min_years, exp, s: 31 rising shares ending at 1, e: one error per error_days}'));
+    });
+  }
   return e;
 }
 

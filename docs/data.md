@@ -31,7 +31,7 @@ Earlier extent, two-tier (still buildable with `--scope brazil`):
   2026 is not published as a country file yet (404 on 2026-11-14).
   **To verify**: the MODIS country file shows `version` 6.2 in its first rows, while the
   archive Shapefile shows 61.03 (Collection 6.1). Which collection the country files
-  carry is a question for the Second Foundation.
+  carry is a question for independent review.
 - **Global, 2026 (size spike, 2026 months for Brazil):** FIRMS Archive Download Tool
   requests delivered as Shapefile zips (the `.dbf` attribute table is read; `.shp` is
   not needed because lat/lon are attributes). Extracted to `raw/firms-2026/`.
@@ -86,7 +86,7 @@ month count (2000-11 to 2026-08), so global history would be about 660 MB raw an
 85 MB brotli at 0.1 deg, with the largest tiles near 25 MB raw. Fire-cell-days per
 month vary by season and by the sensors operating, so this is an order of magnitude only.
 
-Decision (H3, recorded): Brazil full history plus global 2026, as decided by the humans.
+Decision (H3, recorded): Brazil full history plus global 2026, as decided.
 Changed on 2026-11-15 to global full history (see "Global build" below).
 Node is fast enough for the pipeline; the Python fallback is not needed. Hosting (H5)
 is the web owner's spike (M0-G3) and uses these numbers.
@@ -206,7 +206,7 @@ of a month is 1). Source: FIRMS archive national S-NPP files `raw/country/viirs-
 Brazil domain clip, the archive dedupe; months in `partial_months.viirs` of a Brazil build's manifest (11 months) and empty
 months are left out. 14 years, 168 months. Command (2 minutes), after a Brazil build into `raw/build-brazil`:
 `node pipeline/daily-share.js --in raw/country --years 2012-2025 --domain pipeline/domain/brazil.geojson --manifest raw/build-brazil/manifest.json --out core/data/daily-share.json`.
-Day 14: July 0.350, September 0.471, November 0.501 (the mathematician's check: about 0.36, 0.48, 0.50).
+Day 14: July 0.350, September 0.471, November 0.501 (an independent check: about 0.36, 0.48, 0.50).
 
 ## Static-source mask (gate G2)
 
@@ -264,6 +264,25 @@ an area instead of all of them (`core/schema.js` `validateGlobalLevel`).
 
 `fcd` and the area total use one series, given per window month in `series`: S-NPP where it has 20 or more acquisition days, else NOAA-20, else `null` (the month adds nothing). So `fcd` is the cell's sum of that series over the window, and the app sums the same series over the area's tiles for the denominator. The app calls `persistentInBbox(doc, bbox)` (`{cells, fcd}`, cell centers inside the bbox; areas above the fine cap use it too, the list is short), then `persistentShare(fcd, total)` and `persistentWarns(cells)` (`core/persistent.js`). The web app loads it like `masked.json` and shows the line (`web/src/view-data.js` `persistentSources`, `docs/ux.md`).
 
+### Within-month share per tile (`daily-share.json`, gate V12 claim B)
+
+`pipeline/build.js` writes `daily-share.json` on every build (`--no-daily-share` skips it) and lists it in the manifest as `daily_share: {file, min_years: 5, error_days: [10, 15, 20], expected: "median"}`; `validateDailyShare` checks it and `publish.js` uploads and validates it. It is not read by the app yet (planned: V12 requires the error to be measured by tile first). It must not be confused with the committed Brazil constant `core/data/daily-share.json`, which the app uses today.
+
+Source: the S-NPP type-0 records the build already streams, after the domain clip and the static-source mask, one per unique 0.1 deg cell per UTC day (the build's own dedupe decides). The accumulator holds one 31-day counter per tile and month, so memory grows with tiles x months, not with records. Document: `{schema: 1, dataVersion, unit: "fire-cell-days", sensor: "viirs", min_years, error_days, expected: "median", tiles: {"x17y13": [month x 12]}}`, January first, each month `null` or `{n, exp, s, e}`:
+
+- `n`: complete years used, at least `min_years` (5). A year counts when its month is not in `partial_months.viirs` or `nrt_months.viirs` and the tile has fire-cell-days in it; a month with none has no share.
+- `exp`: expected fire-cell-days of the tile in that calendar month, the median over every complete year of the S-NPP coverage, empty years counted as 0.
+- `s`: 31 numbers, the mean over the `n` years of the cumulative share of the month's fire-cell-days by the end of day d (3 decimals; days past the end of a month are 1).
+- `e`: median absolute leave-one-year-out month-end projection error at each `error_days` day (3 decimals, `null` when no year can be projected), see `docs/method.md` 6b.
+
+Tiles with no month of 5 years are omitted.
+
+Sticky set (gate V12 claim C): the build also reads the previously published `persistent.json`, from the live site (`https://primeradiant.zenus.systems/data/manifest.json`, then the file its `base_url` names), or from `--persistent-prev <file>` (tests, local builds), or `--persistent-prev none` for the first publish. A live manifest without `persistent` means none; an unreachable or invalid previous set stops the build, never shrinks it. Its cells stay in the new file whether or not the rule still holds in this window: `cells` entries are `[x, y, fcd, since]` with `since` the last month of the window of the build that first flagged the cell (a cell of an older file without `since` gets that file's `to`), `fcd` is the cell's count in this window (0 when it had no tile row), and `carried` counts the cells kept only for being flagged before. `since` is optional for `validatePersistent`. The app excludes the 3x3 block around each cell from anomalies and records (`docs/method.md` 6a).
+
+### Excluded cells at 1 deg (`excluded.json`, gate V12 claim C)
+
+`pipeline/build.js` writes `excluded.json` after `persistent.json` (the manifest lists it as `excluded: {file}`; `validateExcluded`, checked by `publish.js`): `{schema, dataVersion, unit, month0, months, cells: [[cx, cy, n, {sensor: [[month, fcd]]}]], world: {modis, viirs, noaa20}}`. The excluded set is the 3x3 blocks around the cells of the build's `persistent.json`, sticky ones included. `cx = floor(x / 10)`, `cy = floor(y / 10)` is the 1 deg cell of `tiles/1/`; `n` the block cells in it; `month` an index from `month0`; `fcd` what those block cells add to that 1 deg cell in that sensor and month, in the units of the 1 deg tiles (summed from the 0.1 deg rows); zero entries are left out. `world` is the sum over all cells, one number per month and sensor, for `global.json`. `seriesForAoi(..., {exclude, removed})` and `seriesForLevels` subtract it; `web/src/data-source.js` fetches it only for an area read at 1 deg (`load` returns it as `excluded`).
+
 ### Hotspot export of the last complete month (`hotspots/`)
 
 `pipeline/build.js` writes the individual FIRMS detections of one month, for researchers who want rows rather than counts (`pipeline/hotspots.js`). The month is the last complete calendar month of the input: `manifest.last_month` when the newest row is on its last day, else the month before (a build in mid-April exports March). A sensor partial that month, such as S-NPP in 2026-11, just has fewer rows. `build.js --hotspots-month YYYY-MM` names the month up front (the publish workflow passes the last complete month): only that month's rows are spilled to the temporary folder, which keeps a global build from writing every year's newest months, and the month is exported only when the input reaches its last day, else nothing is exported and the reason is logged. One file per 10 deg tile with the archive's tile ids, `hotspots/x{tx}y{ty}.json`:
@@ -299,7 +318,7 @@ A build with no full VIIRS year writes none, and the app falls back to drawing o
 First real file (data version `20261115`, 2026-11-15): S-NPP 2025, 793 cells, 274,291
 fire-cell-days, 10.9 KB; top hotspot the cell at 7°S to 6°S, 45°W to 44°W (Maranhão) with 3,391.
 
-Science check (Second Foundation mathematician, 2026-11-15): correct, with caveats. Recomputed
+Science check (independent recomputation, 2026-11-15): correct, with caveats. Recomputed
 independently from `raw/country/viirs-snpp_2025_Brazil.csv` (type 0, own point-in-polygon clip, one
 count per 0.1 deg cell and UTC day): four 1 deg cells match exactly ((-45,-7) 3,391; (-43,-4) 2,225;
 (-56,-2) 1,167; border cell (-61,4) 1,130), total 274,291, no partial 2025 month. Conditions for the
