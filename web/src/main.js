@@ -260,7 +260,7 @@ export const MOUNTS = {
   },
   // The outlook's tiles load at idle or when the tab opens, whichever comes first; the view shows its
   // placeholder until they are in.
-  hindcast: (el, { store, outlook, areaOf }) => {
+  hindcast: (el, { store, outlook, areaOf, source }) => {
     let ctl = null;
     let shown = null;
     const show = (st) => {
@@ -269,7 +269,7 @@ export const MOUNTS = {
       const area = { bbox: s.bbox, name: s.name, inBrazil: s.inBrazil };
       const key = `${s.bbox.join()}|${s.name}|${area.inBrazil}`;
       if (ctl) { if (key !== shown) ctl.setArea(area); shown = key; }
-      else if (s.view === 'hindcast') { ctl = outlookView.mount(el, { load: outlook, area }); shown = key; }
+      else if (s.view === 'hindcast') { ctl = outlookView.mount(el, { load: outlook, area, shares: source.dailyShare }); shown = key; }
     };
     store.subscribe(show);
     show(store.get());

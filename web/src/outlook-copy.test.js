@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BANNED, COPY, MONTH_FACTS, SEASON_CAVEATS, dayAfter, dayName, monthName, monthSpan } from './outlook-copy.js';
+import { BANNED, COPY, MONTH_FACTS, dayAfter, dayName, monthName, monthSpan } from './outlook-copy.js';
 
 const dec = { target: '2025-12', checked: true, medianYears: [2012, 2024], basedOn: '2025-11-30', trainedTo: '2020-12', archiveEnd: '2025-12', baseRate: 0.4512, summary: { brier: 0.2192, shareAbove: 0.3474, half: 202, halfAbove: 110 } };
 const jan = { target: '2026-01', checked: false, medianYears: [2013, 2025], basedOn: '2025-12-31', trainedTo: '2020-12', archiveEnd: '2025-12', baseRate: null, summary: null };
@@ -23,7 +23,6 @@ const allCopy = () => {
   };
   walk(COPY);
   walk(MONTH_FACTS);
-  walk(SEASON_CAVEATS);
   return out.filter(Boolean);
 };
 
@@ -86,9 +85,8 @@ test('the definition, the short month labels and the map subtitle follow the mon
 });
 
 test('the live outlook uses the gate V7 wording', () => {
-  assert.equal(COPY.title(nov), 'November 2026 outlook, from data through October 31 (does not include fires detected so far this month). November is a transition month; low confidence.');
-  assert.equal(COPY.title({ ...nov, target: '2026-12', basedOn: '2026-11-30' }), 'December 2026 outlook, from data through November 30 (does not include fires detected so far this month). December is a transition month; low confidence.');
-  assert.ok(COPY.title({ ...nov, target: '2027-06', basedOn: '2027-05-31' }).endsWith('so far this month).'), 'no transition sentence in June');
+  assert.equal(COPY.title(nov), 'November 2026 outlook, from data through October 31 (does not include fires detected so far this month).');
+  assert.equal(COPY.title({ ...nov, target: '2026-12', basedOn: '2026-11-30' }), 'December 2026 outlook, from data through November 30 (does not include fires detected so far this month).');
   assert.equal(COPY.definition(nov, dec), 'An outlook runs the model on the latest complete month. The December 2025 hindcast shows how the same model did on a month we can check.');
   assert.deepEqual(COPY.provisional(nov), ['Aug-Oct 2026 use near-real-time data; they will be replaced by final data.', 'Near-real-time months may include about 1% non-fire heat sources.']);
   assert.deepEqual(COPY.provisional(dec), []);
@@ -105,8 +103,10 @@ test('the live outlook uses the gate V7 wording', () => {
   assert.equal(COPY.trackNote, 'Validated on standard-processing data (2022-2025); near-real-time months are provisional. August and September 2023 are missing from the test set (partial July 2023).');
 });
 
-test('a month outside the transition seasons gets no low-confidence clause', () => {
-  assert.equal(COPY.title({ ...nov, target: '2026-08', basedOn: '2026-07-31' }), 'August 2026 outlook, from data through July 31 (does not include fires detected so far this month).');
+test('season shift and low-count copy', () => {
+  assert.equal(COPY.seasonShift('onset', '2026-11'), 'The fire season usually starts in November here. Month-to-month persistence is weaker in these months.');
+  assert.equal(COPY.seasonShift('retreat', '2026-03'), 'The fire season usually ends in March here. Month-to-month persistence is weaker in these months.');
+  assert.match(COPY.lowCount, /10 fire-cell-days or fewer.*assumption/);
 });
 
 test('near-real-time spans read as one month, a range in one year, or across years', () => {

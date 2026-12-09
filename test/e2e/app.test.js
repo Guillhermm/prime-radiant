@@ -1893,7 +1893,7 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
     await page.click('#tab-hindcast');
     await page.until(HINDCAST_READY, 'outlook view with its card');
     assert.equal(await page.evaluate(`document.querySelector('#tab-hindcast .tab-label').textContent`), 'Outlook');
-    assert.match(await page.evaluate(`document.querySelector('.ol-title').textContent`), /^November 2026 outlook, from data through October 31 \(does not include fires detected so far this month\)\. November is a transition month; low confidence\. Experimental Outlook$/);
+    assert.match(await page.evaluate(`document.querySelector('.ol-title').textContent`), /^November 2026 outlook, from data through October 31 \(does not include fires detected so far this month\)\. Experimental Outlook$/);
     assert.match(await page.evaluate(`document.querySelector('.ol-caveat').textContent`), /Aug-Oct 2026 use near-real-time data; they will be replaced by final data\.Near-real-time months may include about 1% non-fire heat sources\.$/);
     assert.equal(await page.evaluate(`document.querySelector('.ol-nolayer').textContent`), 'Not checked yet: November 2026 is still under way.');
     assert.equal(await page.evaluate(`document.querySelector('.view-hindcast').textContent.split('Not checked yet').length - 1`), 1, 'said once, in the map slot');

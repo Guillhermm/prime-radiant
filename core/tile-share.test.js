@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { areaError, areaMonth, liveTiming, timingBand, TIMING } from './tile-share.js';
+import { areaError, areaMonth, liveTiming, seasonShift, timingBand, TIMING } from './tile-share.js';
 import { validateDailyShare } from './schema.js';
 
 const ramp = (a) => Array.from({ length: 31 }, (_, i) => Math.min(1, +(a * (i + 1)).toFixed(3)));
@@ -104,4 +104,24 @@ test('validateDailyShare: a good document, then each way a month can be wrong', 
   assert.deepEqual(codes(validateDailyShare({ ...doc({}), unit: 'x', schema: 2 })), ['BAD_SCHEMA', 'BAD_FIELD']);
   assert.deepEqual(codes(validateDailyShare({ ...doc({}), error_days: [] })), ['BAD_FIELD']);
   assert.deepEqual(codes(validateDailyShare(null)), ['NOT_OBJECT']);
+});
+
+test('seasonShift: onset at twice the previous month, retreat at half, nothing when both are under 10% of the peak or the table is missing', () => {
+  const exps = [10, 10, 10, 10, 10, 20, 100, 400, 100, 30, 10, 10];
+  const d = { tiles: { x1y1: exps.map((exp) => ({ exp })) } };
+  const at = (m) => seasonShift(d, 'x1y1', m);
+  assert.equal(at(6), null, 'both under 10% of the 400 peak is not a shift, even at twice');
+  assert.equal(at(7), 'onset', '100 over 20');
+  assert.equal(at(8), 'onset', '400 over 100');
+  assert.equal(at(9), 'retreat', '100 under half of 400');
+  assert.equal(at(10), 'retreat', '30 under half of 100');
+  assert.equal(at(11), null, '30 to 10 is a retreat in ratio, but both are under 40, 10% of the peak');
+  assert.equal(at(1), null, 'December 10 to January 10');
+  assert.equal(seasonShift(d, 'x9y9', 7), null, 'no table for the tile');
+  assert.equal(seasonShift(null, 'x1y1', 7), null);
+  const gap = { tiles: { x1y1: exps.map((exp, i) => (i === 6 ? null : { exp })) } };
+  assert.equal(seasonShift(gap, 'x1y1', 7), null, 'a missing month');
+  assert.equal(seasonShift(gap, 'x1y1', 8), null, 'a missing previous month');
+  const wrap = { tiles: { x1y1: [200, 100, 10, 10, 10, 10, 10, 10, 10, 10, 10, 50].map((exp) => ({ exp })) } };
+  assert.equal(seasonShift(wrap, 'x1y1', 1), 'onset', 'January reads December as the previous month');
 });

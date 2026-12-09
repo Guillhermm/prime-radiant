@@ -82,3 +82,32 @@ export const timingBand = (expected, e, areaMedian, errorDay = 20) => {
   const w = (TIMING.bandK[errorDay] ?? 2) * areaError(e, areaMedian);
   return { lo: Math.max(0, expected * (1 - w)), hi: expected * (1 + w) };
 };
+
+/**
+ * Season shift rule for the outlook (empirical, not a published definition): a tile-month is an onset when its
+ * exp is at least twice the previous month's, a retreat when it is at most half of it, and neither when both
+ * values are under 10% of the tile's peak exp (a month nobody burns in). Giglio et al. 2006 define the season as
+ * the months at or above 10% of the annual mean; on VIIRS that test flagged only 4% of month pairs and missed
+ * Punjab's May and October, so it is not used.
+ */
+export const SEASON_SHIFT = Object.freeze({ onsetRatio: 2, retreatRatio: 0.5, floorShare: 0.1 });
+
+/**
+ * @param {{tiles?: object}|null} doc parsed daily-share.json
+ * @param {string} tile tile id the area lies in
+ * @param {number} month calendar month 1..12 of the target
+ * @returns {'onset'|'retreat'|null} null also when the tile lacks a table for the month or the previous one
+ */
+export const seasonShift = (doc, tile, month) => {
+  const rows = doc?.tiles?.[tile];
+  if (!rows) return null;
+  const exp = (m) => rows[m - 1]?.exp;
+  const now = exp(month);
+  const prev = exp(month === 1 ? 12 : month - 1);
+  if (!Number.isFinite(now) || !Number.isFinite(prev)) return null;
+  const peak = Math.max(0, ...rows.map((r) => r?.exp ?? 0));
+  if (!(peak > 0) || (now < SEASON_SHIFT.floorShare * peak && prev < SEASON_SHIFT.floorShare * peak)) return null;
+  if (now >= SEASON_SHIFT.onsetRatio * prev) return 'onset';
+  if (now <= SEASON_SHIFT.retreatRatio * prev) return 'retreat';
+  return null;
+};

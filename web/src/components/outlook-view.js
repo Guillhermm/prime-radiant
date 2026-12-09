@@ -1,9 +1,10 @@
-import { COPY, dayName, inBrazilBox, isTransition, seasonCaveat } from '../outlook-copy.js';
+import { COPY, dayName } from '../outlook-copy.js';
 import { centerLabel, formatCount } from '../places.js';
 import { mount as mountTable, tableModel } from './data-table.js';
 import { h } from './h.js';
 import { binPaths, mountHeatMap, swatch } from './heat-map.js';
-import { parseTileId, TILE_DEG } from '../../../core/grid.js';
+import { parseTileId, tileId, TILE_DEG } from '../../../core/grid.js';
+import { seasonShift } from '../../../core/tile-share.js';
 import { icon, svgEl } from './icons.js';
 import { segmented } from './segmented.js';
 
@@ -92,7 +93,17 @@ const outsideRegion = (model, bbox) => bbox[2] <= model.west || bbox[0] >= model
  * The card's texts for one month. `picked` is a square key chosen on the map (it wins over the
  * area's own square); `area` is {bbox, name}. Returns plain data, rendered by cardEl.
  */
-export const cardModel = (month, model, { area = null, picked = null, track = null } = {}) => {
+/** Notes under a square's chance: its 10° tile's season shift this month (the tile's own daily-share.json), and low counts. */
+export const squareCaveats = (month, q, sq, shares) => {
+  const out = [];
+  const shift = seasonShift(shares, tileId(Math.floor((q.w + 180) / TILE_DEG), Math.floor((q.s + 90) / TILE_DEG)), Number(month.target.slice(5, 7)));
+  if (shift) out.push(COPY.seasonShift(shift, month.target));
+  if (sq && typeof sq.median === 'number' && sq.median <= LOW_COUNT) out.push(COPY.lowCount);
+  return out;
+};
+export const LOW_COUNT = 10;
+
+export const cardModel = (month, model, { area = null, picked = null, track = null, shares = null } = {}) => {
   const keys = areaSquares(model, area?.bbox).map((q) => q.key);
   const key = picked ?? keys.find((k) => month.squares.has(k)) ?? keys[0] ?? null;
   const trackRow = track ? [[COPY.trackLabel, [COPY.track(track), COPY.trackNote]]] : [];
@@ -112,8 +123,8 @@ export const cardModel = (month, model, { area = null, picked = null, track = nu
   const center = centerLabel(q.bbox);
   const eyebrow = picked && !keys.includes(picked) ? COPY.eyebrowSquare(center) : COPY.eyebrowArea(center, area?.name);
   const sq = month.squares.get(key);
-  const caveat = (inBrazilBox(q.w, q.s) ? seasonCaveat(month.target) : null) ?? (month.live && isTransition(month.target) ? COPY.lowConfidence : null);
-  if (!sq) return { ...base, eyebrow, message: COPY.notInMonth(month), rows: [], caveat };
+  const caveats = squareCaveats(month, q, sq, shares);
+  if (!sq) return { ...base, eyebrow, message: COPY.notInMonth(month), rows: [], caveats };
 
   const pct = pctOf(sq.p);
   const rows = [{
@@ -140,7 +151,7 @@ export const cardModel = (month, model, { area = null, picked = null, track = nu
   const areaLine = several ? (month.checked ? (summary.called + summary.close + summary.noLean ? COPY.areaChecked(summary) : null) : (summary.skill ? COPY.areaUnchecked(summary) : null)) : null;
   const score = month.checked ? [COPY.brier(month), COPY.aggregate(month), COPY.baseRate(month)].filter(Boolean) : null;
   return {
-    ...base, eyebrow, rows, verdict, note, caveat,
+    ...base, eyebrow, rows, verdict, note, caveats,
     bar: sq.noSkill ? null : pct,
     limits: sq.noSkill ? null : [sq.tilePassed ? COPY.tilePassed(month.testYears) : null, COPY.limits].filter(Boolean).join(' '),
     // The live month says "Not checked yet" once, in the map's layer slot.
@@ -219,7 +230,7 @@ const cardEl = (c, { open = c.scoredOpen ?? scoredOpen() } = {}) => {
   }
   if (c.limits) nodes.push(h('p', { class: 'hint', text: c.limits }));
   if (c.notChecked) nodes.push(h('p', { class: 'hint', text: c.notChecked }));
-  if (c.caveat) nodes.push(h('p', { class: 'ol-month-caveat', text: c.caveat }));
+  for (const t of c.caveats ?? []) nodes.push(h('p', { class: 'ol-month-caveat', text: t }));
   if (c.dl.length) nodes.push(dlEl(c.dl));
   if (c.scored.length) nodes.push(h('details', { class: 'disclosure ol-scored', open }, h('summary', {}, h('span', { text: c.scoredTitle }), icon('chevron', 'disclosure-chevron')), dlEl(c.scored)));
   return nodes;
@@ -255,12 +266,14 @@ export const tilesExtent = (ids) => {
 export const frameOf = (months) => tilesExtent(months.flatMap((m) => m.manifest?.tiles ?? []));
 
 /**
- * mount(container, {data | load({onTile}), area}). `data` is {months, track} (outlook-data.js) already
+ * mount(container, {data | load({onTile}), area, shares}). `data` is {months, track} (outlook-data.js) already
  * loaded, drawn at once with no skeleton; otherwise load() resolves to it, and the loading plate fills
  * with the squares onTile hands it. area is {bbox, name, inBrazil} of the area
- * the app has open. Returns {setArea(area), destroy()}.
+ * the app has open. `shares` resolves to the build's daily-share.json (or null): a tile's season shift is noted once it is in.
+ * Returns {setArea(area), destroy()}.
  */
-export const mount = (container, { data: given = null, load = async () => given, area = null }) => {
+export const mount = (container, { data: given = null, load = async () => given, area = null, shares: loadShares = async () => null }) => {
+  let shares = null;
   let data = given;
   let model = null;
   let map = null;
@@ -335,7 +348,7 @@ export const mount = (container, { data: given = null, load = async () => given,
     card.classList.remove('ol-sk');
     const was = card.querySelector('.ol-scored');
     if (was) scoredState = was.open;
-    card.replaceChildren(...cardEl(cardModel(month(), model, { area: current, picked, track: data.track }), scoredState === null ? {} : { open: scoredState }));
+    card.replaceChildren(...cardEl(cardModel(month(), model, { area: current, picked, track: data.track, shares }), scoredState === null ? {} : { open: scoredState }));
   };
   const paintMap = ({ fade = true } = {}) => {
     const m = month();
@@ -462,6 +475,8 @@ export const mount = (container, { data: given = null, load = async () => given,
     fill();
   };
   start();
+  // The tile timing is a note under the chance: it joins the card when it arrives and never holds the view up.
+  Promise.resolve(loadShares()).then((d) => { shares = d; if (map) paintCard(); }, () => {});
 
   return {
     setArea(next) {

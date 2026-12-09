@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BANNED } from '../outlook-copy.js';
-import { areaSquares, areaSummary, binOf, cardModel, chanceBin, noSkillKeyOf, outlookMap, outcomeOf, outlookTable, pctOf, squareLine, tilesExtent, frameOf } from './outlook-view.js';
+import { LOW_COUNT, squareCaveats, areaSquares, areaSummary, binOf, cardModel, chanceBin, noSkillKeyOf, outlookMap, outcomeOf, outlookTable, pctOf, squareLine, tilesExtent, frameOf } from './outlook-view.js';
 
 const sq = (w, s, p, extra = {}) => ({ key: `${w},${s}`, w, s, p, noSkill: false, median: 10, ...extra });
 const month = (target, checked, list) => ({
@@ -72,7 +72,7 @@ test('December card: both rows, the outcome, the note, the month score and the t
   assert.equal(c.verdict, 'Went with the lean.');
   assert.match(c.note, /^A 60% lean still goes the other way/);
   assert.equal(c.bar, 62);
-  assert.match(c.caveat, /^December is late season/);
+  assert.deepEqual(c.caveats, [], 'no daily-share.json, no season note');
   assert.deepEqual(c.dl.map(([k]) => k), ['Run as if issued', 'Model'], 'one square: no Area line');
   assert.deepEqual(c.scored.map(([k]) => k), ['Month score', 'Track record'], 'the scores fold under How it scored');
 });
@@ -150,7 +150,8 @@ test('live outlook card: an Outlook row in the present tense, not checked yet, l
   assert.deepEqual(c.rows.map((r) => [r.label, r.value, r.note]), [['Outlook', '62%', 'leans above usual']]);
   assert.equal(c.verdict, null);
   assert.equal(c.notChecked, null, 'said once, in the map slot');
-  assert.equal(c.caveat, 'Low confidence.');
+  assert.equal(c.caveats.length, 1);
+  assert.match(c.caveats[0], /^Low counts: /, 'the square usually has 10 fire-cell-days');
   assert.deepEqual(c.dl, []);
   assert.equal(c.scoredTitle, 'About this outlook');
   assert.equal(c.scoredOpen, false, 'folded on every width');
@@ -166,13 +167,39 @@ test('live outlook: squares read as outlook, the table has two columns, nothing 
   for (const t of texts) for (const w of BANNED) assert.ok(!t.toLowerCase().includes(w), `"${w}" in: ${t}`);
 });
 
-test('a later live month keeps its caveats: December gets the season caveat, January its own, May none', () => {
-  const live = (target, basedOn) => ({ ...month(target, false, [sq(-48, -10, 0.62)]), live: true, basedOn, archiveEnd: target });
-  const card = (m) => cardModel(m, outlookMap([m]), { area: { bbox: [-48, -10, -47, -9] } });
-  assert.match(card(live('2026-12', '2026-11-30')).caveat, /^December is late season/);
-  assert.match(card(live('2027-01', '2026-12-31')).caveat, /^January is the rainy season/);
-  assert.equal(card(live('2027-03', '2027-02-28')).caveat, 'Low confidence.');
-  assert.equal(card(live('2027-05', '2027-04-30')).caveat, null);
+// x11y8 holds the square at -48, -10 (tile row 8, column 13 is -50 to -40 W and 0 to 10 S: tile x13y8).
+const shares = (exps) => ({ tiles: { x13y8: exps.map((exp) => ({ exp })) } });
+const SEASON = shares([10, 10, 10, 10, 20, 100, 400, 400, 400, 100, 30, 10]);
+
+test('per-tile season notes: onset and retreat months name the month, a steady month and a missing table say nothing', () => {
+  const live = (target) => ({ ...month(target, false, [sq(-48, -10, 0.62, { median: 50 })]), live: true, basedOn: '2026-01-01', archiveEnd: target });
+  const card = (target, doc) => cardModel(live(target), outlookMap([live(target)]), { area: { bbox: [-48, -10, -47, -9] }, shares: doc }).caveats;
+  assert.deepEqual(card('2026-06', SEASON), ['The fire season usually starts in June here. Month-to-month persistence is weaker in these months.']);
+  assert.deepEqual(card('2026-10', SEASON), ['The fire season usually ends in October here. Month-to-month persistence is weaker in these months.']);
+  assert.deepEqual(card('2026-08', SEASON), [], 'August is as active as July');
+  assert.deepEqual(card('2026-06', null), []);
+  assert.deepEqual(card('2026-06', { tiles: {} }), [], 'no table for the tile');
+  assert.deepEqual(card('2027-12', SEASON), [], 'December: both months under 10% of the peak');
+});
+
+test('the season note is the tile\'s own, not Brazil\'s: the same rule in Africa and for a hindcast month', () => {
+  const africa = month('2025-12', true, [sq(23, -8, 0.7, { observed: true, value: 20, median: 50 })]);
+  const doc = { tiles: { x20y8: [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10].map((exp) => ({ exp })) } };
+  doc.tiles.x20y8[11] = { exp: 400 };
+  doc.tiles.x20y8[10] = { exp: 100 };
+  const a = cardModel(africa, outlookMap([africa]), { area: { bbox: [23, -8, 24, -7], name: null }, shares: doc });
+  assert.deepEqual(a.caveats, ['The fire season usually starts in December here. Month-to-month persistence is weaker in these months.'], 'a hindcast month gets it too');
+});
+
+test('low counts: a square whose median is 10 or fewer fire-cell-days gets its own caveat, separate from the season note', () => {
+  assert.equal(LOW_COUNT, 10);
+  const m = month('2026-06', false, [sq(-48, -10, 0.6, { median: 10 }), sq(-47, -10, 0.6, { median: 11 })]);
+  const md = outlookMap([m]);
+  const q = md.byKey.get('-48,-10');
+  assert.equal(squareCaveats(m, q, m.squares.get('-48,-10'), SEASON).length, 2);
+  assert.match(squareCaveats(m, q, m.squares.get('-48,-10'), null)[0], /^Low counts: this square usually has 10 fire-cell-days or fewer/);
+  assert.match(squareCaveats(m, q, m.squares.get('-48,-10'), null)[0], /cutoff of 10 is an assumption/);
+  assert.deepEqual(squareCaveats(m, md.byKey.get('-47,-10'), m.squares.get('-47,-10'), null), []);
 });
 
 test('gate V9 rule S: a square whose tile failed the skill gate reads No outlook with the test years, distinct from low activity', () => {
@@ -193,7 +220,7 @@ test('gate V9 rule S: a square whose tile failed the skill gate reads No outlook
   assert.equal(row.cells.at(-1), 'no outlook here');
 });
 
-test('global outlook (gate V9 C3): the limits line wherever a chance shows, one hatch key naming both reasons, Brazil season caveats only in Brazil', () => {
+test('global outlook (gate V9 C3): the limits line wherever a chance shows, one hatch key naming both reasons, the season note from the tile', () => {
   const LIMITS = 'Predicts season timing, not extreme years; lightning and weather are not modeled.';
   const c = cardModel(jan, model, { area: { bbox: [-48, -10, -47, -9], name: null } });
   assert.equal(c.limits, LIMITS);
@@ -202,11 +229,9 @@ test('global outlook (gate V9 C3): the limits line wherever a chance shows, one 
   const hidden = month(jan.target, false, [...jan.squares.values()].map((q) => (q.noSkill ? { ...q, tileHidden: true } : q)));
   assert.equal(noSkillKeyOf(hidden), 'no skill here: little activity, or did not beat persistence');
 
-  const decBr = cardModel(dec, model, { area: { bbox: [-48, -10, -47, -9], name: null } });
-  assert.match(decBr.caveat, /central Brazil/);
   const africa = month('2025-12', true, [sq(23, -8, 0.7, { observed: true, value: 20, median: 10 })]);
   const a = cardModel(africa, outlookMap([africa]), { area: { bbox: [23, -8, 24, -7], name: null } });
-  assert.equal(a.caveat, null, 'a square in Africa gets no Brazil season caveat');
+  assert.ok(!a.caveats.some((t) => /fire season/.test(t)), 'no daily-share.json, no season note');
   assert.equal(a.limits, LIMITS);
 });
 
