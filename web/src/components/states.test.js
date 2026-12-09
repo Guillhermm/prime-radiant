@@ -2,6 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { heroLead, outsideLine, outsideExport, bboxText, domainNote, errorState, liveStatus, recordDates, ribbonModel, screenState, stateModel } from './states.js';
 
+test('an error state carries the failing file URL as a last line', () => {
+  const m = stateModel(errorState({ kind: 'invalid', url: '/data/v/1/tiles/0.1/x1y1/3.json' }));
+  assert.equal(m.lines.at(-1), 'File: /data/v/1/tiles/0.1/x1y1/3.json');
+  assert.equal(stateModel(errorState({ kind: 'network' })).lines.length, 2);
+});
+
 test('empty offers one chip per example area', () => {
   const m = stateModel({ kind: 'empty' }, { presets: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
   assert.deepEqual(m.chips, [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }]);

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createDataSource, tilesNeeded, chunkUrl, bboxChunkFilter, maskChunkFilter, joinChunks, tileUrl, domainUrl, maskedUrl, persistentUrl, hotspotUrl, overviewUrl, placesUrl, globalUrl, regionUrl, dataSourceConfig, DataSourceError } from './data-source.js';
 import { buildGlobalLevel } from '../../pipeline/levels.js';
 
+const bare = (u) => u.split('?')[0];
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const manifest = JSON.parse(read('fixtures/manifest.json'));
 const domain = JSON.parse(read('fixtures/domain.json'));
@@ -15,7 +16,7 @@ const fakeFetch = (hook = async () => {}) => {
     calls.push(url);
     await hook(url, signal);
     if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-    const path = url.replace(/^\.\.\//, '');
+    const path = bare(url).replace(/^\.\.\//, '');
     try {
       return { ok: true, status: 200, json: async () => JSON.parse(read(path)) };
     } catch {
@@ -72,7 +73,7 @@ test('load returns the validated domain, fine and coarse tiles, and caches them'
 test('a manifest without a domain loads no domain file', async () => {
   const m = { ...manifest, tiles: ['x17y13'], domain: undefined };
   const f = fakeFetch();
-  const g = async (url, init) => (url.endsWith('manifest.json') ? { ok: true, json: async () => m } : f(url, init));
+  const g = async (url, init) => (bare(url).endsWith('manifest.json') ? { ok: true, json: async () => m } : f(url, init));
   const r = await src(g).load(BOX);
   assert.equal(r.domain, null);
   assert.equal(f.calls.some((u) => u.endsWith('domain.json')), false);
@@ -83,7 +84,7 @@ test('concurrency is limited', async () => {
   let active = 0;
   let peak = 0;
   const f = async (url) => {
-    if (url.endsWith('manifest.json')) return { ok: true, json: async () => m };
+    if (bare(url).endsWith('manifest.json')) return { ok: true, json: async () => m };
     active++;
     peak = Math.max(peak, active);
     await new Promise((r) => setTimeout(r, 5));
@@ -112,7 +113,7 @@ test('a new load aborts the previous one', async () => {
 
 test('typed errors: http, network, parse, invalid tile, invalid domain, invalid manifest', async () => {
   const miss = { ...manifest, tiles: ['x5y5'], domain: undefined };
-  const http = (m) => async (url) => (url.endsWith('manifest.json') ? { ok: true, json: async () => m } : { ok: false, status: 404 });
+  const http = (m) => async (url) => (bare(url).endsWith('manifest.json') ? { ok: true, json: async () => m } : { ok: false, status: 404 });
   await assert.rejects(src(http(miss)).load([-130, -40, -120, -30]), (e) => e.kind === 'http' && /404/.test(e.message));
 
   await assert.rejects(src(async () => { throw new TypeError('offline'); }).load(BOX), (e) => e.kind === 'network');
@@ -122,7 +123,7 @@ test('typed errors: http, network, parse, invalid tile, invalid domain, invalid 
   const serve = (over) => async (url) => ({ ok: true, json: async () => over(url) ?? JSON.parse(read(url.replace(/^\.\.\//, ''))) });
   await assert.rejects(src(serve((u) => (u.includes('tiles/0.1') ? { cell: [1], month: [], modis: [], viirs: [], noaa20: [] } : null))).load(BOX),
     (e) => e.kind === 'invalid' && /0\.1\/x17y13/.test(e.message) && e.errors.length > 0);
-  await assert.rejects(src(serve((u) => (u.endsWith('domain.json') ? { rows: { 5000: [] } } : null))).load(BOX), (e) => e.kind === 'invalid' && /domain/.test(e.message));
+  await assert.rejects(src(serve((u) => (bare(u).endsWith('domain.json') ? { rows: { 5000: [] } } : null))).load(BOX), (e) => e.kind === 'invalid' && /domain/.test(e.message));
 
   await assert.rejects(src(async () => ({ ok: true, json: async () => ({ schema: 2 }) })).load(BOX), (e) => e.kind === 'invalid' && /manifest/.test(e.message));
 });
@@ -139,7 +140,7 @@ test('a failed tile is not cached', async () => {
 const OVERVIEW = { schema: 1, dataVersion: 'v1', region: null, sensor: 'viirs', year: 2023, res: 1, unit: 'fire-cell-days', partial_months: [], cells: [[-10, 40, 5]], hotspots: [{ bbox: [-10, 40, -9, 41], value: 5 }] };
 const withOverview = (body) => {
   const inner = fakeFetch();
-  const fn = async (url, opts) => (url.endsWith('overview.json')
+  const fn = async (url, opts) => (bare(url).endsWith('overview.json')
     ? (fn.calls.push(url), body === undefined ? { ok: false, status: 404, json: async () => ({}) } : { ok: true, status: 200, json: async () => body })
     : inner(url, opts));
   fn.calls = [];
@@ -167,7 +168,7 @@ test('fixture mode does not ask for an overview', async () => {
 const PLACES = { schema: 1, source: { id: 'test', version: '1' }, entries: [{ name: 'Pantanal', alt: [], kind: 'region', country: null, bbox: [-60.6, -21.4, -54.9, -15.6] }] };
 const withPlaces = (body) => {
   const inner = fakeFetch();
-  const fn = async (url, opts) => (url.endsWith('places.json')
+  const fn = async (url, opts) => (bare(url).endsWith('places.json')
     ? (fn.calls.push(url), body === undefined ? { ok: false, status: 404, json: async () => ({}) } : { ok: true, status: 200, json: async () => body })
     : inner(url, opts));
   fn.calls = [];
@@ -199,7 +200,7 @@ test('fixture mode does not ask for places', async () => {
 
 test('domain() hands out the validated domain file, null without one', async () => {
   assert.deepEqual(await src(fakeFetch()).domain(), domain);
-  const noDomain = async (url) => (url.endsWith('manifest.json')
+  const noDomain = async (url) => (bare(url).endsWith('manifest.json')
     ? { ok: true, status: 200, json: async () => ({ ...manifest, domain: undefined }) }
     : { ok: false, status: 404, json: async () => ({}) });
   assert.equal(await src(noDomain).domain(), null);
@@ -216,8 +217,8 @@ test('global.json next to the tiles: the load carries it and skips the coarse ti
   const m = { ...manifest, tiles: ['x0y15', 'x17y13'] };
   const f = fakeFetch();
   const serve = async (url, init) => {
-    if (url.endsWith('manifest.json')) return { ok: true, json: async () => m };
-    if (url.endsWith('global.json')) return { ok: true, json: async () => g };
+    if (bare(url).endsWith('manifest.json')) return { ok: true, json: async () => m };
+    if (bare(url).endsWith('global.json')) return { ok: true, json: async () => g };
     return f(url, init);
   };
   const r = await src(serve).load(BOX);
@@ -234,7 +235,7 @@ test('global.json next to the tiles: the load carries it and skips the coarse ti
 const MASK = { id: 'BR-MT', res: 0.1, bbox: [-10, 40, -9, 41], rows: { 1300: [[1700, 1709]], 1301: [[1700, 1709]] } };
 const withRegion = (file) => {
   const f = fakeFetch();
-  const inner = async (url, o) => (url.endsWith('/regions/BR-MT.json') && file !== undefined
+  const inner = async (url, o) => (bare(url).endsWith('/regions/BR-MT.json') && file !== undefined
     ? (f.calls.push(url), file === 404 ? { ok: false, status: 404, json: async () => ({}) } : { ok: true, status: 200, json: async () => file })
     : f(url, o));
   inner.calls = f.calls;
@@ -294,8 +295,8 @@ const withMasked = (body) => {
   const masked = { file: 'masked.json', sensor: 'viirs', from: '2012-01', to: '2025-12' };
   const f = fakeFetch();
   const g = async (url, init) => {
-    if (url.endsWith('manifest.json')) return { ok: true, json: async () => ({ ...manifest, masked }) };
-    if (url.endsWith('masked.json')) { f.calls.push(url); return body === 404 ? { ok: false, status: 404 } : { ok: true, json: async () => body }; }
+    if (bare(url).endsWith('manifest.json')) return { ok: true, json: async () => ({ ...manifest, masked }) };
+    if (bare(url).endsWith('masked.json')) { f.calls.push(url); return body === 404 ? { ok: false, status: 404 } : { ok: true, json: async () => body }; }
     return f(url, init);
   };
   g.calls = f.calls;
@@ -328,8 +329,8 @@ const HS = { month: '2026-11', tiles: ['x17y13', 'x0y15'], fields: HS_FIELDS, co
 const withExtra = (extra, files) => {
   const f = fakeFetch();
   const g = async (url, init) => {
-    if (url.endsWith('manifest.json')) return { ok: true, json: async () => ({ ...manifest, ...extra }) };
-    const key = Object.keys(files).find((k) => url.endsWith(k));
+    if (bare(url).endsWith('manifest.json')) return { ok: true, json: async () => ({ ...manifest, ...extra }) };
+    const key = Object.keys(files).find((k) => bare(url).endsWith(k));
     if (key) { f.calls.push(url); const body = files[key]; return body === 404 ? { ok: false, status: 404 } : { ok: true, json: async () => body }; }
     return f(url, init);
   };
@@ -367,7 +368,7 @@ test('hotspots: the listed tiles asked for, validated against the manifest; a ba
 
 // 1 deg chunks (manifest.chunks, docs/data.md): the fixtures have four chunks in x17y13 (cells 0, 12, 54, 99 of the
 // 1 deg tile); their manifest has no `chunks` (the publish tests start from it), so csrc() adds it.
-const chunked = (f) => async (url, init) => (url.endsWith('manifest.json') ? { ok: true, json: async () => ({ ...manifest, chunks: { deg: 1 } }) } : f(url, init));
+const chunked = (f) => async (url, init) => (bare(url).endsWith('manifest.json') ? { ok: true, json: async () => ({ ...manifest, chunks: { deg: 1 } }) } : f(url, init));
 const csrc = (f) => src(chunked(f));
 const chunkUrls = (f) => f.calls.filter((u) => /\/tiles\/0\.1\//.test(u)).map((u) => u.replace(/^.*tiles\/0\.1\//, ''));
 const tile = (id, res = 0.1, k) => JSON.parse(read(`fixtures/tiles/${res}/${id}${k === undefined ? '' : `/${k}`}.json`));
@@ -452,7 +453,7 @@ test('chunks: an area at a tile with no 1 deg cell in reach loads no chunk and a
 test('chunks: a 404 on a chunk the 1 deg tile lists is an http error, never zeros, and is not cached', async () => {
   const f = fakeFetch();
   let broken = true;
-  const g = async (url, init) => (broken && url.endsWith('x17y13/12.json') ? (f.calls.push(url), { ok: false, status: 404, json: async () => ({}) }) : f(url, init));
+  const g = async (url, init) => (broken && bare(url).endsWith('x17y13/12.json') ? (f.calls.push(url), { ok: false, status: 404, json: async () => ({}) }) : f(url, init));
   const s = csrc(g);
   await assert.rejects(s.load(BOX), (e) => e instanceof DataSourceError && e.kind === 'http' && e.status === 404 && e.url.endsWith('x17y13/12.json'));
   broken = false;
@@ -462,7 +463,7 @@ test('chunks: a 404 on a chunk the 1 deg tile lists is an http error, never zero
 
 test('chunks: an invalid chunk is rejected by validateTile', async () => {
   const f = fakeFetch();
-  const g = async (url, init) => (url.endsWith('x17y13/12.json') ? { ok: true, status: 200, json: async () => ({ ...tile('x17y13', 0.1, 12), cell: [1e9, 1e9, 1e9, 1e9, 1e9] }) } : f(url, init));
+  const g = async (url, init) => (bare(url).endsWith('x17y13/12.json') ? { ok: true, status: 200, json: async () => ({ ...tile('x17y13', 0.1, 12), cell: [1e9, 1e9, 1e9, 1e9, 1e9] }) } : f(url, init));
   await assert.rejects(csrc(g).load(BOX), (e) => e.kind === 'invalid' && /x17y13\/12/.test(e.message));
 });
 
@@ -482,7 +483,7 @@ test('chunks: at the antimeridian, for boxes and a mask across tiles, x0y15 read
   for (const [k, t] of chunksOf(fine)) built[`tiles/0.1/x0y15/${k}.json`] = t;
   const withX0 = (base) => {
     const g = async (url, init) => {
-      const hit = Object.keys(built).find((p) => url.endsWith(`fixtures/${p}`));
+      const hit = Object.keys(built).find((p) => bare(url).endsWith(`fixtures/${p}`));
       if (!hit) return base(url, init);
       base.calls.push(url);
       return { ok: true, status: 200, json: async () => built[hit] };
@@ -509,4 +510,58 @@ test('chunks: at the antimeridian, for boxes and a mask across tiles, x0y15 read
   const mb = await src(withRegion(span)).loadRegion('BR-MT');
   assert.deepEqual(chunkUrls(mf).sort(), ['x0y15/0.json', 'x0y15/9.json', 'x0y15/99.json', 'x17y13/0.json', 'x17y13/54.json']);
   assert.deepEqual(seriesForAoi(span.bbox, ma.tiles, manifest, { mask: span }), seriesForAoi(span.bbox, mb.tiles, manifest, { mask: span }));
+});
+
+// A fetch that answers `bodies[i]` ({status, text}) for each call to the one URL under test, else the fixtures.
+const flaky = (target, bodies) => {
+  const base = fakeFetch();
+  const seen = [];
+  const fn = async (url, init = {}) => {
+    if (!url.startsWith(target)) return base(url, init);
+    const b = bodies[Math.min(seen.length, bodies.length - 1)];
+    seen.push({ url, init });
+    return { ok: b.status === 200, status: b.status, json: async () => JSON.parse(b.text) };
+  };
+  fn.seen = seen;
+  return fn;
+};
+const probe = fakeFetch();
+await src(probe).load(BOX);
+const FIRST = probe.calls.find((u) => /tiles\/0\.1\//.test(u));
+const good = { status: 200, text: read(FIRST.replace(/^\.\.\//, '')) };
+
+test('an empty body is refetched once with a cache-busting query and no-store, then used', async () => {
+  const fx = flaky(FIRST, [{ status: 200, text: '' }, good]);
+  await src(fx).load(BOX);
+  assert.equal(fx.seen.length, 2);
+  assert.equal(fx.seen[0].url, FIRST);
+  assert.match(fx.seen[1].url, /\?r=\d+$/);
+  assert.equal(fx.seen[1].init.cache, 'no-store');
+});
+
+test('a file bad twice fails with its URL, never as zeros', async () => {
+  const fx = flaky(FIRST, [{ status: 200, text: '' }]);
+  await assert.rejects(src(fx).load(BOX), (e) => e.kind === 'parse' && e.url === FIRST && e.message.includes(FIRST) && !/\?r=/.test(e.message));
+  assert.equal(fx.seen.length, 2);
+});
+
+test('a 404 is not retried', async () => {
+  const fx = flaky(FIRST, [{ status: 404, text: '' }]);
+  await assert.rejects(src(fx).load(BOX), (e) => e.kind === 'http' && e.status === 404);
+  assert.equal(fx.seen.length, 1);
+});
+
+test('a body that fails validation is refetched once, then used', async () => {
+  const fx = flaky(FIRST, [{ status: 200, text: '{"cell":[1]}' }, good]);
+  await src(fx).load(BOX);
+  assert.equal(fx.seen.length, 2);
+  assert.equal(fx.seen[1].init.cache, 'no-store');
+});
+
+test('a network error is not retried', async () => {
+  const base = fakeFetch();
+  let tries = 0;
+  const g = async (url, init) => (url.startsWith(FIRST) ? (tries++, Promise.reject(new TypeError('offline'))) : base(url, init));
+  await assert.rejects(src(g).load(BOX), (e) => e.kind === 'network');
+  assert.equal(tries, 1);
 });
