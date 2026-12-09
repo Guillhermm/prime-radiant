@@ -200,7 +200,7 @@ not observed (method 6b). Then the tests run and `pipeline/publish.js --live` pu
 
 ## Daily share table (gate V3, L1)
 
-Retired on 2026-12-10. The Brazil-only national table (`core/data/daily-share.json`, with its generator
+Retired on 2026-12-09. The Brazil-only national table (`core/data/daily-share.json`, with its generator
 `pipeline/daily-share.js`) and the live type-0 table (`core/data/type0-share.json`) are deleted: the app and
 `pipeline/outlook.js` use the per-tile `daily-share.json` of the build (below), and live builds are cut with the
 static-source mask instead of a type scaling.

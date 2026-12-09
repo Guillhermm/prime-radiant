@@ -104,8 +104,8 @@ test('the live outlook uses the gate V7 wording', () => {
 });
 
 test('season shift and low-count copy', () => {
-  assert.equal(COPY.seasonShift('onset', '2026-11'), 'The fire season usually starts in November here. Month-to-month persistence is weaker in these months.');
-  assert.equal(COPY.seasonShift('retreat', '2026-03'), 'The fire season usually ends in March here. Month-to-month persistence is weaker in these months.');
+  assert.equal(COPY.seasonShift('onset', '2026-11'), 'The fire season usually starts in November here, so last month says less about this one.');
+  assert.equal(COPY.seasonShift('retreat', '2026-03'), 'The fire season usually ends in March here, so last month says less about this one.');
   assert.match(COPY.lowCount, /10 fire-cell-days or fewer.*assumption/);
 });
 

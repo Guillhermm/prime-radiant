@@ -75,7 +75,7 @@ export const REGIONS_CREDIT = 'Region boundaries: Natural Earth admin-1 (public 
 export const REGIONS_NOTE = [
   "A region is a state or province from Natural Earth's admin-1 boundaries. We do not count fires inside the exact border: we count the 0.1° grid squares (about 11 km) that make up the region, and a square belongs to the region that holds its center.",
   'Near a border, a few fires on one side may be counted on the other. Some coastal and border squares belong to no state, so the states do not add up to the country total.',
-  `Density is fire-cell-days per 1,000 km² of the region's area inside the data domain. It is our own measure: INPE publishes state totals only. Regions with fewer than ${MIN_DENSITY_CELLS} squares show a density but are not ranked by it.`,
+  `Density is fire-cell-days per 1,000 km² of the region's area inside the data domain. It is our own measure: national agencies usually publish totals only. Regions with fewer than ${MIN_DENSITY_CELLS} squares show a density but are not ranked by it.`,
 ];
 
 /** One line on drawn areas (circle, triangle, polygon, lasso): the states' rule (gate V6). */

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { liveInput, LIVE_REASONS, TIMING_CAVEAT, TIMING_COPY, runningTotalDisclaimer } from './live-data.js';
+import { fewLine, liveInput, LIVE_REASONS, TIMING_CAVEAT, TIMING_COPY, runningTotalDisclaimer } from './live-data.js';
 
 const read = (p) => JSON.parse(fs.readFileSync(new URL(p, import.meta.url), 'utf8'));
 const archive = read('../../fixtures/manifest.json');
@@ -130,4 +130,23 @@ test('no usable timing with a whole past month: the season against past years, t
 test('the running-total disclaimer names one unseen day without a range', () => {
   const m = { month: '2026-11', live: { values: [null, 5, 9] }, daysNotObserved: ['2026-11-01'] };
   assert.match(runningTotalDisclaimer(m), /Running total since 2 Nov only \(1 Nov not observed\)\./);
+});
+
+test('timing reason few: the 300 cutoff is named once, in the subtitle, and a month already past it says it cannot be projected', () => {
+  // The area's median month is 30 (harmonized / 10), under 300.
+  const low = result({ harmonized: { K: { value: 1.2, usable: true }, series: { ...harmonized, values: harmonized.values.map((v) => v / 10) } } });
+  const out = liveInput({ result: low, live: { manifest: lm, domain: null, tiles: { x17y13: tile } }, tileShare, now });
+  assert.deepEqual(out.disclaimer, TIMING_COPY.few);
+  assert.equal(out.sub, 'Running total of NOAA-20 detections in S-NPP units, not compared with past years. This area has under 300 fire-cell-days in a usual month.');
+  const all = [out.sub, out.disclaimer.short, out.disclaimer.text, ...out.notes, ...out.lowConfidenceReasons].join(' ');
+  assert.equal(all.match(/300/g).length, 1, 'said once');
+  // 12 days x 30 x K 1.2 = 432, already above 300.
+  const busy = { ...tile, noaa20: Array(12).fill(30) };
+  const over = liveInput({ result: low, live: { manifest: lm, domain: null, tiles: { x17y13: busy } }, tileShare, now });
+  assert.equal(over.sub, 'Running total of NOAA-20 detections in S-NPP units, not compared with past years. This area usually has under 300 fire-cell-days in November; this month is already above that, so it cannot be projected.');
+  assert.equal(fewLine('2026-02', 299.9), 'This area has under 300 fire-cell-days in a usual month.');
+  assert.match(fewLine('2026-02', 300), /in February; this month is already above that/);
+  // Other reasons add nothing to the subtitle.
+  const none = liveInput({ result: result(), live: { manifest: lm, domain: null, tiles: { x17y13: tile } }, tileShare: null, now });
+  assert.equal(none.sub, 'Running total of NOAA-20 detections in S-NPP units, not compared with past years.');
 });

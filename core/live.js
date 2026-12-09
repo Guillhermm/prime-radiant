@@ -223,7 +223,7 @@ export function liveComparison({ live, harmonized, tileShare = null, tiles = [],
     out.daysCounted = counted;
     out.daysMissing = missing;
     out.daysNotObserved = unseen;
-    if (timing.reason === 'few') reasons.push('few fire-cell-days expected here: under 300 in a usual month');
+    if (timing.reason === 'few') reasons.push('few fire-cell-days expected here');
     if (ds.length < LIVE_MIN_DAYS) reasons.push(`early in the month (fewer than ${LIVE_MIN_DAYS} days)`);
     if (unseen.length) reasons.push(`${unseen[0]} to ${unseen.at(-1)} not observed (live data starts on ${first})`);
     else if (missing.length > ds.length * LIVE_MAX_MISSING) reasons.push(`${missing.length} of ${ds.length} days so far are missing`);

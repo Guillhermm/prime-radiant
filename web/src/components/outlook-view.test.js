@@ -174,8 +174,8 @@ const SEASON = shares([10, 10, 10, 10, 20, 100, 400, 400, 400, 100, 30, 10]);
 test('per-tile season notes: onset and retreat months name the month, a steady month and a missing table say nothing', () => {
   const live = (target) => ({ ...month(target, false, [sq(-48, -10, 0.62, { median: 50 })]), live: true, basedOn: '2026-01-01', archiveEnd: target });
   const card = (target, doc) => cardModel(live(target), outlookMap([live(target)]), { area: { bbox: [-48, -10, -47, -9] }, shares: doc }).caveats;
-  assert.deepEqual(card('2026-06', SEASON), ['The fire season usually starts in June here. Month-to-month persistence is weaker in these months.']);
-  assert.deepEqual(card('2026-10', SEASON), ['The fire season usually ends in October here. Month-to-month persistence is weaker in these months.']);
+  assert.deepEqual(card('2026-06', SEASON), ['The fire season usually starts in June here, so last month says less about this one.']);
+  assert.deepEqual(card('2026-10', SEASON), ['The fire season usually ends in October here, so last month says less about this one.']);
   assert.deepEqual(card('2026-08', SEASON), [], 'August is as active as July');
   assert.deepEqual(card('2026-06', null), []);
   assert.deepEqual(card('2026-06', { tiles: {} }), [], 'no table for the tile');
@@ -188,7 +188,7 @@ test('the season note is the tile\'s own, not Brazil\'s: the same rule in Africa
   doc.tiles.x20y8[11] = { exp: 400 };
   doc.tiles.x20y8[10] = { exp: 100 };
   const a = cardModel(africa, outlookMap([africa]), { area: { bbox: [23, -8, 24, -7], name: null }, shares: doc });
-  assert.deepEqual(a.caveats, ['The fire season usually starts in December here. Month-to-month persistence is weaker in these months.'], 'a hindcast month gets it too');
+  assert.deepEqual(a.caveats, ['The fire season usually starts in December here, so last month says less about this one.'], 'a hindcast month gets it too');
 });
 
 test('low counts: a square whose median is 10 or fewer fire-cell-days gets its own caveat, separate from the season note', () => {

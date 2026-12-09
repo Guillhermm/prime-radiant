@@ -410,7 +410,7 @@ Sync **S4**: anomaly stub replaced by real core; V2, D2, Q2; deploy.
 - Acceptance: V3 verdict written; wording on screen matches it.
 - Tests: unit on band computation.
 - Files: `core/live.js`, `core/caveats.js`, `docs/method.md`.
-- Status: done. V3 re-check on 2026-11-15: accepted with caveats, live clipped to Brazil (`docs/gates/V3.md`). Worldwide since gate V5 (2026-11-15, `docs/gates/V5.md`): the live job applies the static-source mask when the published data carries it; outside Brazil only whole past months are compared.
+- Status: done. V3 re-check on 2026-11-15: accepted with caveats, live clipped to Brazil (`docs/gates/V3.md`). Worldwide since gate V5 (2026-11-15, `docs/gates/V5.md`): the live job applies the static-source mask when the published data carries it; the month to date is compared worldwide since gate V12 B (2026-12-09).
 
 ### Guilherme
 
@@ -559,7 +559,7 @@ Status (2026-11-20): every gate passed, most with caveats. Nothing below ships u
 ### Plan after judging
 
 1. **Publish what is local only**: regions (`regions/`, `overview.json` `regions[]`), the outlook tiles and the patched build manifest with `nrt_months` (section 13), then turn on the monthly outlook workflow. Refresh the demo script with production numbers (M1-G status).
-2. **Retire live caveats**: done 2026-12-09, the month to date is back outside Brazil from per-tile shares (V12 B, accepted with caveats; policy and conflict shifts still unfiltered); make `LIVE_MIN_CELLS` depend on the band median (V3 open); find the FIRMS terms for an automated daily download, or move to the keyed area API (V3 open).
+2. **Retire live caveats**: done 2026-12-09, the month to date is worldwide from per-tile shares (V12 B, accepted with caveats; policy and conflict shifts still unfiltered); the 2,000-cell cutoff is retired, low confidence now follows the timing reason `few` (worldwide refit 2026-12-09); find the FIRMS terms for an automated daily download, or move to the keyed area API (V3 open).
 3. **Narrow harmonization caveats**: R per biome (Q6) and per region outside Brazil instead of a global fallback (G1); test a time-varying R or a drift term for MODIS after 2021 and for 2002-2007 (V1); check the Sao Paulo cane-burning lead and VIIRS typing (Q9); re-measure the mask when FIRMS publishes VIIRS version 3 country files (G2 open).
 4. **NRT and SP**: measure the NRT-to-SP replacement lag and the count difference once a month exists in both; confirm whether the 2026 S-NPP gaps were real outages (V7 not checked).
 5. **Outlook model**: add climate drivers (CHIRPS rainfall, ERA5, NDVI) and compare with INPE Risco de Fogo and GWIS before any claim; source the far-north January dry-season sentence or drop it (V5 hindcast not checked).

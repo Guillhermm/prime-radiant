@@ -89,7 +89,7 @@ test('regions note and credit follow gate V6: Natural Earth credit, states do no
   const note = REGIONS_NOTE.join(' ');
   assert.match(note, /Some coastal and border squares belong to no state, so the states do not add up to the country total\./);
   assert.match(note, /per 1,000 km²/);
-  assert.match(note, /our own measure: INPE publishes state totals only/);
+  assert.match(note, /our own measure: national agencies usually publish totals only/);
   assert.match(note, /fewer than 100 squares/);
   assert.doesNotMatch(note, /grid cells/, 'the calendar uses the same unit since gate V11');
   assert.doesNotMatch(note, /Brazil/, 'the note holds for every country');

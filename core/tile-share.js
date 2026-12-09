@@ -12,8 +12,8 @@ import { parseTileId } from './grid.js';
  * 2.5 when the latest error day used is 10 and 2 at days 15 and 20 (`bandK`), e_area = √(e² + areaNoise / area median):
  * an area smaller than a tile counts fewer fires, so its timing varies more than the tile's (`areaNoise` 10).
  * k and areaNoise were fitted on the worldwide leave-one-year-out test (S-NPP, every country, 2012-2025, 214 tiles,
- * 409,818 tests): 87% of the tested year-months fell inside the band, 85/81/83/90/86% for 1°/2°/5°/tile/multi-tile
- * boxes, 80-92% in most regions and 76-81% in India (73% for 1° boxes), science re-check 2026-12-10.
+ * 409,818 tests): 87% of the tested year-months fell inside the band, 88/84/85/91/88% for 1°/2°/5°/tile/multi-tile
+ * boxes, 84-91% in most regions, 96% in Kazakhstan and 80% in India (76% for 1° boxes), science re-check 2026-12-09.
  */
 export const TIMING = Object.freeze({ minExpected: 300, minDay: 10, maxError: 0.2, maxTileY: 13, onsetRatio: 3, bandK: Object.freeze({ 10: 2.5, 15: 2, 20: 2 }), areaNoise: 10 });
 
@@ -96,12 +96,13 @@ export const SEASON_SHIFT = Object.freeze({ onsetRatio: 2, retreatRatio: 0.5, fl
  * @param {{tiles?: object}|null} doc parsed daily-share.json
  * @param {string} tile tile id the area lies in
  * @param {number} month calendar month 1..12 of the target
- * @returns {'onset'|'retreat'|null} null also when the tile lacks a table for the month or the previous one
+ * @returns {'onset'|'retreat'|null} null also when the tile has no table at all
  */
 export const seasonShift = (doc, tile, month) => {
   const rows = doc?.tiles?.[tile];
   if (!rows) return null;
-  const exp = (m) => rows[m - 1]?.exp;
+  // A month without a table has fewer than min_years years with fires, so its median is 0 (as the validation run read it).
+  const exp = (m) => rows[m - 1]?.exp ?? 0;
   const now = exp(month);
   const prev = exp(month === 1 ? 12 : month - 1);
   if (!Number.isFinite(now) || !Number.isFinite(prev)) return null;

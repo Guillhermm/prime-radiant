@@ -21,7 +21,7 @@ export const LIVE_REASONS = {
 export const TIMING_COPY = {
   missing: { short: 'Usual timing unavailable.', text: 'It could not be loaded, so the month in progress is not compared.', tone: 'caution', retry: true },
   boreal: { short: 'Boreal region.', text: 'North of 50° N fire seasons start with the snowmelt, so the timing within a month varies too much to project.' },
-  few: { short: 'Too few fires expected here.', text: 'This area usually has fewer than 300 fire-cell-days in this month, so a few detections move the total too much to project.' },
+  few: { short: 'Too few fires expected here.', text: 'A few detections move the total too much to project.' },
   onset: { short: 'Fire season starting.', text: 'Last month usually has far fewer fires than this one here, and the start of a season shifts from year to year.' },
   early: { short: 'Too early in the month.', text: 'The expected total is shown from day 10, once enough of the month is in.' },
   irregular: { short: 'Timing too irregular here.', text: 'In past years the timing of fires within this month varied too much to project.' },
@@ -31,6 +31,16 @@ for (const c of Object.values(TIMING_COPY)) c.tone ??= 'note';
 
 /** The caveat over a month to date with an expectation (gate V12 B). */
 export const TIMING_CAVEAT = { short: 'Expected so far is approximate.', text: 'Projection assumes the usual timing within the month; an early or late start, one large fire or few detections can move the final total well away from it.', tone: 'caution' };
+
+const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/**
+ * The subtitle's sentence for timing reason `few`, the one place the 300 cutoff is named: a month whose running
+ * total `soFar` already reached 300 says so, since "too few" would read as wrong there.
+ */
+export const fewLine = (ym, soFar) => (soFar >= 300
+  ? `This area usually has under 300 fire-cell-days in ${MONTH[Number(ym.slice(5, 7)) - 1]}; this month is already above that, so it cannot be projected.`
+  : 'This area has under 300 fire-cell-days in a usual month.');
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dayMon = (d) => `${Number(d.slice(8, 10))} ${MON[Number(d.slice(5, 7)) - 1]}`;
@@ -84,24 +94,27 @@ export const liveInput = ({ result, live, tileShare = null, now = new Date() }) 
   if (cmp.month) notes.push(`${cmp.daysCounted} complete day${cmp.daysCounted === 1 ? '' : 's'} counted through ${cmp.lastCompleteDay}${cmp.daysMissing.length ? `, ${cmp.daysMissing.length} missing (skipped, the expected total uses only the days counted)` : ''}.`);
   if (cells !== null && result.domain?.partial) notes.push('Only the part of the area the live data covers is counted.');
   const last = total?.live.values.findLast((v) => v !== null);
+  const few = total && cmp.timing?.reason === 'few' ? ` ${fewLine(total.month, last ?? 0)}` : '';
   if (typeof last === 'number') notes.push(`This month so far: ${Math.round(last).toLocaleString('en-US')} fire-cell-days through ${dayMon(cmp.lastCompleteDay)}, not compared yet.`);
   return {
     fetched_at: fetchedAt, live: view.live, band: view.band, provisional: true, preview: false,
     title: cmp.month ? 'This month so far against the usual pace' : 'This season against past years',
     sub: cmp.month
       ? 'Running total of NOAA-20 detections in S-NPP units. The dashed line is the total expected by each day: this area\'s median month in earlier VIIRS-era years, spread over the days as fires usually are in its 10° tiles. The band, from day 10, allows for the usual timing error.'
-      : 'Live months so far. The band is the middle half of the same months in earlier VIIRS-era years.',
+      : `Live months so far. The band is the middle half of the same months in earlier VIIRS-era years.${few}`,
     disclaimer: cmp.month ? TIMING_CAVEAT : why,
     lowConfidence: cmp.lowConfidence === true, lowConfidenceReasons: cmp.lowConfidenceReasons, notes,
   };
 };
 
 const runningTotal = ({ total, cmp, fetchedAt, why }) => {
+  const last = total.live.values.findLast((v) => v !== null) ?? 0;
+  const few = cmp.timing?.reason === 'few' ? ` ${fewLine(total.month, last)}` : '';
   const notes = [runningTotalDisclaimer(total), `${total.daysCounted} complete day${total.daysCounted === 1 ? '' : 's'} counted through ${cmp.lastCompleteDay}${total.daysMissing.length ? `, ${total.daysMissing.length} missing (skipped)` : ''}.`];
   return {
     fetched_at: fetchedAt, live: total.live, band: null, provisional: true, preview: false,
     title: 'This month so far',
-    sub: 'Running total of NOAA-20 detections in S-NPP units, not compared with past years.',
+    sub: `Running total of NOAA-20 detections in S-NPP units, not compared with past years.${few}`,
     disclaimer: why,
     lowConfidence: cmp.lowConfidence === true, lowConfidenceReasons: cmp.lowConfidenceReasons, notes,
   };

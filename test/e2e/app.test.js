@@ -1908,7 +1908,8 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
 
     await page.click('.ol-month [data-id="1"]');
     await page.until(`document.querySelector('.ol-title').textContent.startsWith('Hindcast for December 2025, checked against what happened')`, 'December');
-    assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.ol-caveat a')].map((a) => a.href)`), ['https://gwis.jrc.ec.europa.eu/'], 'an area of unknown country gets the worldwide link only');
+    // The example box is drawn, not a region; its center lies in a Brazilian region of the overview.
+    await page.until(`[...document.querySelectorAll('.ol-caveat a')].map((a) => a.href).join(' ') === 'https://terrabrasilis.dpi.inpe.br/queimadas/portal/ https://gwis.jrc.ec.europa.eu/'`, 'INPE and GWIS for the example box');
     assert.match(await page.evaluate(`document.querySelector('.ol-card').textContent`), /Brier 0\.22 \(0 is perfect\)/);
     assert.equal(await page.evaluate(`document.querySelector('.range-chip').offsetParent === null && document.querySelector('[data-slot="caveat"]').offsetParent === null`), true, 'no period chip, no MODIS x R notice');
     assert.equal(await page.evaluate(`document.querySelector('.synthetic-band, [data-slot="synthetic"] *')?.offsetParent != null`), true, 'the synthetic banner stays');
@@ -2015,6 +2016,19 @@ test('Outlook: a region in Brazil adds the INPE fire-danger link next to GWIS', 
   try {
     await page.until(HINDCAST_READY, 'outlook view with its card');
     assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.ol-caveat a')].map((a) => a.href)`), ['https://terrabrasilis.dpi.inpe.br/queimadas/portal/', 'https://gwis.jrc.ec.europa.eu/']);
+  } finally { await page.close(); }
+});
+
+test('Outlook: a box drawn over Brazil on a worldwide build gets the INPE link from the region holding its center; elsewhere GWIS alone', { skip }, async () => {
+  for (const [k, v] of outlookFiles()) synthFiles.set(k, v);
+  const links = `[...document.querySelectorAll('.ol-caveat a')].map((a) => a.href).join(' ')`;
+  // The synthetic manifest has no Brazil domain, so only the region lookup can find the country.
+  const page = await open(1280, `#${bboxHash([-48, -10, -47, -9])}&view=hindcast`, synthBase);
+  try {
+    await page.until(`${links} === 'https://terrabrasilis.dpi.inpe.br/queimadas/portal/ https://gwis.jrc.ec.europa.eu/'`, 'INPE and GWIS for a box in Tocantins');
+    await page.evaluate(`location.hash = location.hash.replace(/aoi=[^&]+/, 'aoi=bbox:-70,-30,-69,-29')`);
+    await page.until(`${links} === 'https://gwis.jrc.ec.europa.eu/'`, 'GWIS alone for a box no Brazilian region holds');
+    assert.deepEqual(page.problems, []);
   } finally { await page.close(); }
 });
 
@@ -2387,7 +2401,11 @@ test('Outlook (gate V9 rule S): a square in a tile that failed the skill gate re
       try {
         await page.until(`${HINDCAST_READY} && ${verdict} !== null`, `outlook card for ${bbox}`);
         assert.match(await page.evaluate(verdict), want);
-        assert.match(await page.evaluate(`document.querySelector('.ol-caveat').textContent`), /Predicts season timing, not extreme years; lightning and weather are not modeled\./);
+        assert.doesNotMatch(await page.evaluate(`document.querySelector('.ol-caveat').textContent`), /Predicts season timing/, 'the card carries it, not the banner');
+        // Both squares have a median of 10 or fewer: one neutral note with an info icon, no tinted caution box.
+        assert.deepEqual(await page.evaluate(`(() => { const n = document.querySelector('.view-hindcast .ol-square-note');
+          return n && { text: /^Low counts: /.test(n.textContent), icon: Boolean(n.querySelector('svg')), bg: getComputedStyle(n).backgroundColor, caution: document.querySelectorAll('.view-hindcast .ol-month-caveat').length }; })()`),
+          { text: true, icon: true, bg: 'rgba(0, 0, 0, 0)', caution: 0 });
         assert.equal(await page.evaluate(`[...document.querySelectorAll('.ol-legend li')].at(-1).textContent`), 'no skill here: little activity, or did not beat persistence');
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }

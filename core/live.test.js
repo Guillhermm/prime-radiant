@@ -187,7 +187,8 @@ test('low confidence follows the timing: few expected fire-cell-days is low, a u
   const few = run(day('2026-11-01', w), { harmonized: { ...archive(), values: archive().values.map((v) => v / 10) } });
   assert.equal(few.timing.reason, 'few');
   assert.equal(few.lowConfidence, true);
-  assert.ok(few.lowConfidenceReasons.some((r) => /under 300/.test(r)));
+  assert.ok(few.lowConfidenceReasons.includes('few fire-cell-days expected here'));
+  assert.ok(!few.lowConfidenceReasons.some((r) => /300/.test(r)), 'the cutoff is named once, in the live subtitle');
   assert.equal(run(day('2026-11-01', w)).lowConfidence, false);
   assert.equal(run(day('2026-11-01', Array(16).fill(null))).lowConfidence, null);
 });

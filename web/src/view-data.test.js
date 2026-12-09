@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { isInBrazil, nearBrazil, buildResult, sliceCells, sliceSeries, csvMeta, isSyntheticManifest, partialMonthsOf, factorFor, sourcesOf, areaSignals } from './view-data.js';
+import { countryAt, isInBrazil, nearBrazil, buildResult, sliceCells, sliceSeries, csvMeta, isSyntheticManifest, partialMonthsOf, factorFor, sourcesOf, areaSignals } from './view-data.js';
 import { validateCalendarCell, validateSeries } from '../../core/schema.js';
 import { buildGlobalLevel } from '../../pipeline/levels.js';
 import { cellAreaKm2 } from '../../core/grid.js';
@@ -332,4 +332,26 @@ test('in Brazil: known from a region\'s country or a Brazil build; the coarse bo
   assert.equal(nearBrazil({ manifest: {}, bbox: [-58, -26, -56, -24] }), true, 'Paraguay too: coarse');
   assert.equal(nearBrazil({ country: 'Paraguay', manifest: {}, bbox: [-58, -26, -56, -24] }), false);
   assert.equal(nearBrazil({ manifest: {}, bbox: [129, 61, 131, 63] }), false, 'Yakutia');
+});
+
+test('countryAt: the country of the region whose box holds the point, settled by the masks when boxes of two countries overlap', async () => {
+  const regions = [
+    { id: 'BR-MS', country: 'Brazil', bbox: [-58, -24, -50, -17] },
+    { id: 'PY-1', country: 'Paraguay', bbox: [-62, -23, -57, -19] },
+    { id: 'BR-SP', country: 'Brazil', bbox: [-53, -25, -44, -19] },
+  ];
+  // Row and column of a 0.1 degree cell from the -180, -90 corner.
+  const cell = (lon, lat) => [Math.floor((lon + 180) * 10), Math.floor((lat + 90) * 10)];
+  const maskWith = (lon, lat) => { const [x, y] = cell(lon, lat); return { res: 0.1, rows: { [y]: [[x, x]] } }; };
+  const asked = [];
+  const masks = { 'BR-MS': maskWith(-57.55, -20.55), 'PY-1': maskWith(-57.45, -20.45) };
+  const maskOf = async (id) => { asked.push(id); return masks[id]; };
+  assert.equal(await countryAt(regions, [-51, -21], maskOf), 'Brazil', 'one country among the boxes');
+  assert.deepEqual(asked, [], 'no mask needed when the boxes agree');
+  assert.equal(await countryAt(regions, [-57.45, -20.45], maskOf), 'Paraguay', 'overlapping boxes: the mask decides');
+  assert.equal(await countryAt(regions, [-57.55, -20.55], maskOf), 'Brazil');
+  assert.equal(await countryAt(regions, [-57.95, -20.95], maskOf), null, 'in both boxes, in neither mask');
+  assert.equal(await countryAt(regions, [10, 10], maskOf), null, 'no box holds it');
+  assert.equal(await countryAt(null, [10, 10], maskOf), null);
+  assert.equal(await countryAt(regions, [-57.45, -20.45], async () => { throw new Error('404'); }), null, 'a mask that fails to load counts as not holding it');
 });

@@ -5,6 +5,7 @@ import { FIRMS_ACKNOWLEDGMENT, METHOD_URL, NATURAL_EARTH_CREDIT, currentCitation
 // The acknowledgment has its own header line, so the citation line does not repeat it.
 const withoutAcknowledgment = (text) => (typeof text === 'string' ? text.replace(FIRMS_ACKNOWLEDGMENT, '').trim() : text);
 import { createMask } from '../../core/domain.js';
+import { locate } from '../../core/grid.js';
 import { KNOWN_PARTIAL_MONTHS } from '../../core/baseline.js';
 import { typicalYear } from './stats.js';
 import { BRAZIL_BOX } from './outlook-copy.js';
@@ -54,6 +55,22 @@ export const factorFor = (ratio, ym) => (ratio?.perMonth ? ratio.perMonth[Number
  */
 /** Known to be in Brazil: a region whose country is Brazil, or a Brazil-clipped build. */
 export const isInBrazil = ({ country = null, manifest = null }) => (country ? country === 'Brazil' : /brazil/i.test(manifest?.domain?.id ?? ''));
+
+/**
+ * Country of the region holding a point: the overview regions whose box holds it, settled by their 0.1° masks
+ * (`maskOf(id)`, as data-source's regionMask) when those boxes belong to more than one country. Null when no box holds it.
+ */
+export const countryAt = async (regions, [lon, lat], maskOf) => {
+  const near = (regions ?? []).filter((r) => r.country && r.bbox && lon >= r.bbox[0] && lon <= r.bbox[2] && lat >= r.bbox[1] && lat <= r.bbox[3]);
+  if (new Set(near.map((r) => r.country)).size <= 1) return near[0]?.country ?? null;
+  const p = locate(lon, lat);
+  const [x, y] = [p.tx * 100 + p.col, p.ty * 100 + p.row];
+  for (const r of near) {
+    const m = await Promise.resolve().then(() => maskOf(r.id)).catch(() => null);
+    if (m && createMask(m).has(x, y)) return r.country;
+  }
+  return null;
+};
 
 /**
  * Probably in Brazil, for the Amazon example only: known, or with no country to go by, the box

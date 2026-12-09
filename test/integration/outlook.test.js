@@ -293,3 +293,21 @@ test('liveMonths: the share comes from the tile\'s table when the tile-month pas
   const noTable = liveMonths(dir, manifest, 1, { error_days: [10, 15, 20], tiles: {} });
   assert.ok(Math.abs([...noTable.months.get(25 * 12).values()][0] - (28 * 5) / (28 / 31)) < 1e-9, 'no table for the tile: an even share');
 });
+
+test('liveMonths: each 1 deg cell is scaled by its own 10 deg tile, edge cells included; an old national daily-share.json means even shares', () => {
+  const manifest = { month0: '2000-01' };
+  const dir = liveFixture({ skip: [jan(20), jan(21), jan(22)] });
+  // A second tile whose only cell is the last 0.1 deg cell (top row, east column), the corner of 1 deg cell 99.
+  const day = Array.from({ length: 59 }, (_, d) => d);
+  fs.writeFileSync(path.join(dir, 'tiles', '0.1', 'x11y10.json'), JSON.stringify({ cell: day.map(() => 9999), day, modis: day.map(() => null), viirs: day.map(() => null), noaa20: day.map(() => 5) }));
+  const lm = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ ...lm, tiles: ['x10y10', 'x11y10'] }));
+  const doc = { error_days: [10, 15, 20], tiles: { x11y10: front(true).tiles.x10y10 } };
+  const jan25 = liveMonths(dir, manifest, 1, doc).months.get(25 * 12);
+  const s = doc.tiles.x11y10[0].s;
+  assert.deepEqual([...jan25.keys()].sort(), ['x10y10:0', 'x11y10:99']);
+  assert.ok(Math.abs(jan25.get('x11y10:99') - (28 * 5) / (1 - (s[21] - s[18]))) < 1e-9, 'its own tile\'s table');
+  assert.ok(Math.abs(jan25.get('x10y10:0') - (28 * 5) / (28 / 31)) < 1e-9, 'the neighbor tile has no table: even');
+  const old = liveMonths(dir, manifest, 1, { share: Array.from({ length: 12 }, () => Array.from({ length: 31 }, (_, d) => (d + 1) / 31)) }).months.get(25 * 12);
+  for (const v of old.values()) assert.ok(Math.abs(v - (28 * 5) / (28 / 31)) < 1e-9, 'the retired national table is not read');
+});

@@ -230,7 +230,8 @@ const cardEl = (c, { open = c.scoredOpen ?? scoredOpen() } = {}) => {
   }
   if (c.limits) nodes.push(h('p', { class: 'hint', text: c.limits }));
   if (c.notChecked) nodes.push(h('p', { class: 'hint', text: c.notChecked }));
-  for (const t of c.caveats ?? []) nodes.push(h('p', { class: 'ol-month-caveat', text: t }));
+  // The season and low-count notes are context, not a failure: one neutral note.
+  if (c.caveats?.length) nodes.push(h('p', { class: 'ol-square-note' }, icon('info'), h('span', { text: c.caveats.join(' ') })));
   if (c.dl.length) nodes.push(dlEl(c.dl));
   if (c.scored.length) nodes.push(h('details', { class: 'disclosure ol-scored', open }, h('summary', {}, h('span', { text: c.scoredTitle }), icon('chevron', 'disclosure-chevron')), dlEl(c.scored)));
   return nodes;
@@ -365,7 +366,7 @@ export const mount = (container, { data: given = null, load = async () => given,
     def.textContent = COPY.definition(m, data.months.find((x) => x.checked));
     kindTag.textContent = COPY.tagKind(m);
     caveatText.textContent = COPY.caveat(m);
-    caveatMore.replaceChildren(...[COPY.limits, ...COPY.provisional(m)].map((t) => h('span', { class: 'ol-caveat-line', text: t })));
+    caveatMore.replaceChildren(...COPY.provisional(m).map((t) => h('span', { class: 'ol-caveat-line', text: t })));
     // A new month starts from its own default fold.
     scoredState = null;
     card.replaceChildren();

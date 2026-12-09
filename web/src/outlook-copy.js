@@ -111,7 +111,7 @@ export const COPY = {
   noSquares: 'No outlook squares fall in this area.',
   notChecked: (m) => (m.live ? `Not checked yet: ${monthName(m.target)} is still under way.` : `Not checked: our archive ends ${monthName(m.archiveEnd)}.`),
   // Per-tile season shifts (method.md section 7): the month a tile's usual activity at least doubles or at most halves.
-  seasonShift: (kind, ym) => `The fire season usually ${kind === 'onset' ? 'starts' : 'ends'} in ${MONTHS[Number(ym.slice(5, 7)) - 1]} here. Month-to-month persistence is weaker in these months.`,
+  seasonShift: (kind, ym) => `The fire season usually ${kind === 'onset' ? 'starts' : 'ends'} in ${MONTHS[Number(ym.slice(5, 7)) - 1]} here, so last month says less about this one.`,
   // The cutoff of 10 is an assumption, not a measured threshold.
   lowCount: 'Low counts: this square usually has 10 fire-cell-days or fewer in this month, so a few detections decide the outcome. The cutoff of 10 is an assumption.',
   barStart: '0%',

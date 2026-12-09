@@ -38,7 +38,7 @@ import { withRegionLines } from './components/export-menu.js';
 import { preferRegions } from './components/heat-map.js';
 import { liveInput, LIVE_REASONS } from './live-data.js';
 import { loadOutlook, OUTLOOK_URLS, outlookLoader } from './outlook-data.js';
-import { buildResult, csvMeta, isInBrazil, isSyntheticManifest, sliceSeries } from './view-data.js';
+import { buildResult, countryAt, csvMeta, isInBrazil, isSyntheticManifest, sliceSeries } from './view-data.js';
 import { closeIosHint, isIOS, registerSW, showIosHint } from './pwa.js';
 
 const offerUpdate = (apply) => {
@@ -260,16 +260,28 @@ export const MOUNTS = {
   },
   // The outlook's tiles load at idle or when the tab opens, whichever comes first; the view shows its
   // placeholder until they are in.
-  hindcast: (el, { store, outlook, areaOf, source }) => {
+  hindcast: (el, { store, outlook, areaOf, source, countryOfBox = null }) => {
     let ctl = null;
     let shown = null;
-    const show = (st) => {
-      const s = areaOf(st);
-      if (!s.bbox) return;
-      const area = { bbox: s.bbox, name: s.name, inBrazil: s.inBrazil };
+    // A drawn box is in Brazil when the region holding its center is, found once per box.
+    const boxInBrazil = new Map();
+    const put = (s, area) => {
       const key = `${s.bbox.join()}|${s.name}|${area.inBrazil}`;
       if (ctl) { if (key !== shown) ctl.setArea(area); shown = key; }
       else if (s.view === 'hindcast') { ctl = outlookView.mount(el, { load: outlook, area, shares: source.dailyShare }); shown = key; }
+    };
+    const show = (st) => {
+      const s = areaOf(st);
+      if (!s.bbox) return;
+      const box = s.bbox.join();
+      put(s, { bbox: s.bbox, name: s.name, inBrazil: s.inBrazil || boxInBrazil.get(box) === true });
+      if (s.region || s.inBrazil || !countryOfBox || boxInBrazil.has(box)) return;
+      boxInBrazil.set(box, null);
+      countryOfBox(s.bbox).then((c) => {
+        boxInBrazil.set(box, c === 'Brazil');
+        const now = areaOf(store.get());
+        if (c === 'Brazil' && !now.region && now.bbox?.join() === box) put(now, { bbox: now.bbox, name: now.name, inBrazil: true });
+      }, () => boxInBrazil.delete(box));
     };
     store.subscribe(show);
     show(store.get());
@@ -480,7 +492,8 @@ export const start = async (root = document.getElementById('app')) => {
     },
   });
 
-  const ctx = { store, slots, span, data, source, preview, synthetic, views, outlook, goTo, areaOf, grids: [], verdict: null, setTabDot: shell.setTabDot };
+  const countryOfBox = async (b) => countryAt((await overviewReady)?.regions, [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], source.regionMask);
+  const ctx = { store, slots, span, data, source, preview, synthetic, views, outlook, goTo, areaOf, countryOfBox, grids: [], verdict: null, setTabDot: shell.setTabDot };
   const grid = () => ctx.grids[0]?.();
   const allGrids = () => ctx.grids.map((g) => g()).filter(Boolean);
   const detail = cellDetail.mount(slots.detail, {

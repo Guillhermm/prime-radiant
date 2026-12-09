@@ -106,7 +106,7 @@ test('validateDailyShare: a good document, then each way a month can be wrong', 
   assert.deepEqual(codes(validateDailyShare(null)), ['NOT_OBJECT']);
 });
 
-test('seasonShift: onset at twice the previous month, retreat at half, nothing when both are under 10% of the peak or the table is missing', () => {
+test('seasonShift: onset at twice the previous month, retreat at half, nothing when both are under 10% of the peak or the tile has no table', () => {
   const exps = [10, 10, 10, 10, 10, 20, 100, 400, 100, 30, 10, 10];
   const d = { tiles: { x1y1: exps.map((exp) => ({ exp })) } };
   const at = (m) => seasonShift(d, 'x1y1', m);
@@ -120,8 +120,12 @@ test('seasonShift: onset at twice the previous month, retreat at half, nothing w
   assert.equal(seasonShift(d, 'x9y9', 7), null, 'no table for the tile');
   assert.equal(seasonShift(null, 'x1y1', 7), null);
   const gap = { tiles: { x1y1: exps.map((exp, i) => (i === 6 ? null : { exp })) } };
-  assert.equal(seasonShift(gap, 'x1y1', 7), null, 'a missing month');
-  assert.equal(seasonShift(gap, 'x1y1', 8), null, 'a missing previous month');
+  assert.equal(seasonShift(gap, 'x1y1', 7), null, 'a month without a table counts as 0: 0 after 20, both under 10% of the peak');
+  assert.equal(seasonShift(gap, 'x1y1', 8), 'onset', 'a previous month without a table counts as 0: 400 after 0');
+  const dead = { tiles: { x1y1: [null, null, null, { exp: 50 }, { exp: 400 }, { exp: 300 }, null, null, null, null, null, null] } };
+  assert.equal(seasonShift(dead, 'x1y1', 4), 'onset', 'a season after months without fire starts where the table does');
+  assert.equal(seasonShift(dead, 'x1y1', 7), 'retreat');
+  assert.equal(seasonShift(dead, 'x1y1', 9), null, 'two months without fire');
   const wrap = { tiles: { x1y1: [200, 100, 10, 10, 10, 10, 10, 10, 10, 10, 10, 50].map((exp) => ({ exp })) } };
   assert.equal(seasonShift(wrap, 'x1y1', 1), 'onset', 'January reads December as the previous month');
 });
