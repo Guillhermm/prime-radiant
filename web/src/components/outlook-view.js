@@ -257,7 +257,7 @@ export const frameOf = (months) => tilesExtent(months.flatMap((m) => m.manifest?
 /**
  * mount(container, {data | load({onTile}), area}). `data` is {months, track} (outlook-data.js) already
  * loaded, drawn at once with no skeleton; otherwise load() resolves to it, and the loading plate fills
- * with the squares onTile hands it. area is {bbox, name} of the area
+ * with the squares onTile hands it. area is {bbox, name, inBrazil} of the area
  * the app has open. Returns {setArea(area), destroy()}.
  */
 export const mount = (container, { data: given = null, load = async () => given, area = null }) => {
@@ -290,6 +290,9 @@ export const mount = (container, { data: given = null, load = async () => given,
   const def = h('p', { class: 'ol-def' });
   const caveatText = h('span');
   const caveatMore = h('span', { class: 'ol-caveat-more' });
+  const dangerLinks = h('span');
+  const paintDangerLinks = () => dangerLinks.replaceChildren(...COPY.dangerLinks(Boolean(current?.inBrazil)).flatMap((l, i) => [
+    i ? ' or ' : '', h('a', { href: l.href, rel: 'noopener noreferrer', target: '_blank', text: l.text })]), '.');
   const kindTag = h('span', { class: 'tag tag-hc' });
   const liveNote = h('div', { class: 'ol-live-failed', role: 'status' });
   const card = h('section', { class: 'card ol-card', 'aria-label': 'Your area' });
@@ -390,8 +393,8 @@ export const mount = (container, { data: given = null, load = async () => given,
     layerSeg = segmented(COPY.layerControl, [{ id: 'hindcast', label: COPY.layerHindcast, on: layer === 'hindcast' }, { id: 'happened', label: COPY.layerHappened, on: layer === 'happened' }], (id) => { layer = id; paintMap(); });
     const caveat = h('aside', { class: 'ol-caveat', 'aria-label': 'About this outlook' },
       h('b', { text: `${COPY.caveatLead} ` }), caveatText,
-      h('a', { href: COPY.linkInpe.href, rel: 'noopener noreferrer', target: '_blank', text: COPY.linkInpe.text }), ' or ',
-      h('a', { href: COPY.linkGwis.href, rel: 'noopener noreferrer', target: '_blank', text: COPY.linkGwis.text }), '.', caveatMore);
+      dangerLinks, caveatMore);
+    paintDangerLinks();
     paintLiveNote();
     root.replaceChildren(
       h('p', { class: 'sr-only', role: 'status', text: COPY.loading }),
@@ -464,6 +467,7 @@ export const mount = (container, { data: given = null, load = async () => given,
     setArea(next) {
       current = next;
       picked = null;
+      paintDangerLinks();
       if (!map) return;
       placeArea();
       paintCard();

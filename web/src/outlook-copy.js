@@ -73,6 +73,8 @@ export const COPY = {
   caveat: (m) => `Chance that ${monthName(m.target)} hotspot activity in this 1° square is above its usual (median) level, learned only from past satellite hotspot counts. No rainfall, weather or drought data. Not a fire-danger rating or a count of fires. For fire danger, see `,
   linkInpe: { text: 'INPE Risco de Fogo', href: 'https://terrabrasilis.dpi.inpe.br/queimadas/portal/' },
   linkGwis: { text: 'GWIS', href: 'https://gwis.jrc.ec.europa.eu/' },
+  // GWIS is the fire-danger link everywhere; INPE Risco de Fogo only for an area known to be in Brazil.
+  dangerLinks: (inBrazil) => (inBrazil ? [COPY.linkInpe, COPY.linkGwis] : [COPY.linkGwis]),
 
   mapTitle: (m, layer) => (layer === 'happened' ? `What happened, ${monthName(m.target)}` : `Chance of above-usual activity, ${monthName(m.target)}`),
   mapSub: (m, layer) => (m.live ? `1° squares · data through ${dayName(m.basedOn)}` : layer === 'happened' ? `1° squares · outcome, ${monthName(m.target)}` : `1° squares · model trained on years to ${m.trainedTo.slice(0, 4)}`),

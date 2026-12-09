@@ -310,7 +310,7 @@ export const publishLive = async ({ dir, env, fetchFn = fetch, dryRun = false, l
     const e = validateLiveTile(read(rel), { manifest });
     if (e.length) throw new Error(`publish: ${rel} fails validation: ${e[0].code} ${e[0].path}`);
   }
-  for (const d of [manifest.domain, manifest.share_domain]) {
+  for (const d of [manifest.domain]) {
     if (!d) continue;
     if (!files.includes(d.file)) throw new Error(`publish: ${d.file} is named in the live manifest but missing`);
     const e = validateDomain(read(d.file));

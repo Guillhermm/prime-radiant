@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { plan, productsByMonth, withType, redact, loadKey, fetchArea, domainBbox, validDate, keyStatus, waitForBudget, WORLD_BBOX, TX_PER_DAY_WORLD, withCoverage, prune, fileOf, FAMILIES } from './fetch-area.mjs';
+import { plan, productsByMonth, withType, redact, loadKey, fetchArea, domainBbox, chooseBbox, validDate, keyStatus, waitForBudget, WORLD_BBOX, TX_PER_DAY_WORLD, withCoverage, prune, fileOf, FAMILIES } from './fetch-area.mjs';
 
 const dirs = [];
 const tmp = async () => { const d = await mkdtemp(join(tmpdir(), 'pr-area-')); dirs.push(d); return d; };
@@ -191,4 +191,14 @@ test('fetchArea retries a 429 and a 5xx with a growing wait, stops on a 4xx at o
   const exhausted = await run([[503, 'down']], 2);
   assert.match(exhausted.err, /HTTP 503/);
   assert.equal(exhausted.calls, 3, 'the first try plus two retries');
+});
+
+test('chooseBbox: the world by default, Brazil or a box only when asked, never two at once', async () => {
+  assert.equal(await chooseBbox({}), WORLD_BBOX);
+  assert.equal(await chooseBbox({ world: true }), WORLD_BBOX);
+  assert.deepEqual(await chooseBbox({ brazil: true }), await domainBbox());
+  assert.deepEqual(await chooseBbox({ bbox: '1,2,3,4' }), [1, 2, 3, 4]);
+  await assert.rejects(chooseBbox({ world: true, brazil: true }), /at most one/);
+  await assert.rejects(chooseBbox({ brazil: true, bbox: '1,2,3,4' }), /at most one/);
+  await assert.rejects(chooseBbox({ bbox: '1,2,3' }), /four numbers/);
 });

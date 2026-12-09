@@ -36,9 +36,9 @@ import { boundaryShort, outlineRings, regionCsvLines, regionTitle } from './regi
 import { shapeCsvLines, shapeMask, shapeParam } from './shapes.js';
 import { withRegionLines } from './components/export-menu.js';
 import { preferRegions } from './components/heat-map.js';
-import { liveInput, loadLiveTables, LIVE_REASONS } from './live-data.js';
+import { liveInput, LIVE_REASONS } from './live-data.js';
 import { loadOutlook, OUTLOOK_URLS, outlookLoader } from './outlook-data.js';
-import { buildResult, csvMeta, isSyntheticManifest, sliceSeries } from './view-data.js';
+import { buildResult, csvMeta, isInBrazil, isSyntheticManifest, sliceSeries } from './view-data.js';
 import { closeIosHint, isIOS, registerSW, showIosHint } from './pwa.js';
 
 const offerUpdate = (apply) => {
@@ -247,9 +247,9 @@ export const MOUNTS = {
     const paint = async ({ result: r }) => {
       if (!r || r === shown) return;
       shown = r;
-      const [live, t, tileShare] = await Promise.all([source.live(r.bbox), loadLiveTables(), source.dailyShare()]);
+      const [live, tileShare] = await Promise.all([source.live(r.bbox), source.dailyShare()]);
       if (shown !== r) return;
-      const input = t ? liveInput({ result: r, live, tileShare, type0: t.type0 }) : { reason: LIVE_REASONS.unavailable, fetched_at: null };
+      const input = liveInput({ result: r, live, tileShare });
       dot(input);
       if (ctl) ctl.update({ input });
       // Try again on a failed daily-share.json: the data source does not cache the failure, so a repaint fetches it anew.
@@ -266,8 +266,8 @@ export const MOUNTS = {
     const show = (st) => {
       const s = areaOf(st);
       if (!s.bbox) return;
-      const area = { bbox: s.bbox, name: s.name };
-      const key = `${s.bbox.join()}|${s.name}`;
+      const area = { bbox: s.bbox, name: s.name, inBrazil: s.inBrazil };
+      const key = `${s.bbox.join()}|${s.name}|${area.inBrazil}`;
       if (ctl) { if (key !== shown) ctl.setArea(area); shown = key; }
       else if (s.view === 'hindcast') { ctl = outlookView.mount(el, { load: outlook, area }); shown = key; }
     };
@@ -339,9 +339,9 @@ export const start = async (root = document.getElementById('app')) => {
   const hasArea = (s) => s.bbox !== null || Boolean(s.region);
   // The state as an area for the views that read bbox and name.
   const areaOf = (s) => {
-    if (!s.region) return s;
+    if (!s.region) return { ...s, inBrazil: isInBrazil({ manifest }) };
     const r = regionOf(s.region);
-    return { ...s, bbox: r?.bbox ?? null, name: r?.name ? regionTitle(r) : null };
+    return { ...s, bbox: r?.bbox ?? null, name: r?.name ? regionTitle(r) : null, inBrazil: isInBrazil({ country: r?.country || null, manifest }) };
   };
   // The committed region's stepped outline, while the form still holds its box; one ring set per region.
   const outlines = new Map();

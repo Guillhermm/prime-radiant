@@ -99,37 +99,6 @@ export function liveSeriesFromTiles(liveTiles, liveManifest, bbox, { K, cells = 
     method: { id: 'noaa20-x-K', version: 1 }, cells, lowConfidence: typeof K === 'object' && K?.usable === false };
 }
 
-/**
- * Per calendar month ratio type-0 / all types of the archive (gate V3 L5), VIIRS era, months
- * both series have, known partial months out. Index 0 = January; null when the month has no
- * all-types detections. The archive builds type 0 only today, so an all-types monthly Series
- * has to come from a separate build; without it pass nothing to liveComparison.
- * @param {{start: string, values: (number|null)[]}} allTypes
- * @param {{start: string, values: (number|null)[]}} type0 same start and length
- * @returns {(number|null)[]} 12 ratios
- */
-export function type0Share(allTypes, type0) {
-  const all = Array(12).fill(0), t0 = Array(12).fill(0);
-  allTypes.values.forEach((a, i) => {
-    const ym = addMonths(allTypes.start, i);
-    const b = type0.values[i];
-    if (a === null || b === null || b === undefined || ym < VIIRS_ERA_START || KNOWN_PARTIAL_MONTHS.includes(ym)) return;
-    all[Number(ym.slice(5)) - 1] += a;
-    t0[Number(ym.slice(5)) - 1] += b;
-  });
-  return all.map((a, m) => (a > 0 ? t0[m] / a : null));
-}
-
-/**
- * Statement of the no-type-filter bias for a calendar month (1-12), from gate V3 (docs/gates/V3.md):
- * the unfiltered NRT adds 0.4-1.5% in Aug-Nov and up to 3-10% in Feb-May; other months not measured.
- */
-export function typeBiasStatement(month) {
-  if (month >= 8 && month <= 11) return 'Not filtered by type: adds about 0.4% to 1.5% in this month (Aug-Nov 2026 check).';
-  if (month >= 2 && month <= 5) return 'Not filtered by type: adds up to 3% to 10% in this month (static sources weigh more in the wet season).';
-  return 'Not filtered by type: the bias in this month was not measured.';
-}
-
 /** Quantile of an ascending array by linear interpolation (type 7, as preview-stubs.js). */
 function quantile(sorted, q) {
   const pos = (sorted.length - 1) * q;
@@ -204,21 +173,17 @@ const inc = (row, d) => row[d - 1] - (d > 1 ? row[d - 2] : 0);
  * complete day is null); `daysCounted` and `daysMissing` are parallel arrays (missing is a count).
  * Both match the live-view.js contract: `{live, band: {p25, median, p75}, provisional}`.
  *
- * Type filter (gate V3 L5): with `type0Share` (12 monthly ratios from `type0Share()`), live values are
- * multiplied by the ratio of their calendar month and `typeAdjusted` is true. Without it values are
- * kept and `typeBias` carries the per-month bias statement.
- *
  * `lowConfidence` is true when `live.cells` (in-domain 0.1 degree cells) is under LIVE_MIN_CELLS,
  * `live.lowConfidence` is set (K not usable), or more than a third of the days so far are
  * missing; else false, or null when nothing is known about `cells`.
  *
  * @param {{live: object, harmonized: import('./index.js').Series, tileShare: object|null, tiles: string[],
- *   fetchedAt?: string|null, now?: Date, partialMonths?: string[], minYears?: number, type0Share?: (number|null)[]|null}} input
+ *   fetchedAt?: string|null, now?: Date, partialMonths?: string[], minYears?: number}} input
  * @returns {{fetched_at: string|null, stale: boolean, month: object|null, season: object|null, lastCompleteDay: string|null,
  *   daysCounted: number, daysMissing: string[], lowConfidence: boolean|null, lowConfidenceReasons: string[],
- *   typeAdjusted: boolean, typeBias: string|null, timing: {usable: boolean, reason: string|null, e: number|null}|null, reason?: string}}
+ *   timing: {usable: boolean, reason: string|null, e: number|null}|null, reason?: string}}
  */
-export function liveComparison({ live, harmonized, tileShare = null, tiles = [], fetchedAt = null, now = new Date(), partialMonths = [], minYears = LIVE_MIN_YEARS, type0Share: t0 = null }) {
+export function liveComparison({ live, harmonized, tileShare = null, tiles = [], fetchedAt = null, now = new Date(), partialMonths = [], minYears = LIVE_MIN_YEARS }) {
   if (live?.units !== LIVE_UNITS) throw new RangeError(`liveComparison: live Series must declare units "${LIVE_UNITS}" (NOAA-20 x K), got ${JSON.stringify(live?.units)}`);
   const stale = isStale(fetchedAt, now);
   const cells = live.cells ?? null;
@@ -226,7 +191,7 @@ export function liveComparison({ live, harmonized, tileShare = null, tiles = [],
   if (cells !== null && cells < LIVE_MIN_CELLS) reasons.push(`small area: ${cells} cells, under ${LIVE_MIN_CELLS}`);
   if (live.lowConfidence) reasons.push('the NOAA-20 to S-NPP scaling is uncertain here');
   const out = { fetched_at: fetchedAt, stale, month: null, season: null, lastCompleteDay: null, daysCounted: 0, daysMissing: [], daysNotObserved: [],
-    lowConfidence: null, lowConfidenceReasons: reasons, typeAdjusted: false, typeBias: null, timing: null };
+    lowConfidence: null, lowConfidenceReasons: reasons, timing: null };
   const verdict = () => { out.lowConfidence = reasons.length ? true : cells === null ? null : false; return out; };
   const days = live.values?.length ? dayList(live) : [];
   const lastData = [...days].reverse().find((d) => d.value !== null);
@@ -235,9 +200,6 @@ export function liveComparison({ live, harmonized, tileShare = null, tiles = [],
   const curNo = Number(cur.slice(5));
   const partial = new Set([...KNOWN_PARTIAL_MONTHS, ...partialMonths]);
   const meta = { id: 'live', unit: UNIT, units: LIVE_UNITS, comparable: false, method: LIVE_METHOD };
-  const ratio = (ym) => (Array.isArray(t0) && Number.isFinite(t0[Number(ym.slice(5)) - 1]) ? t0[Number(ym.slice(5)) - 1] : 1);
-  out.typeAdjusted = Array.isArray(t0) && Number.isFinite(t0[curNo - 1]);
-  out.typeBias = out.typeAdjusted ? null : typeBiasStatement(curNo);
   const dom = (d) => Number(d.day.slice(8));
   const first = days[0].day;
 
@@ -258,7 +220,7 @@ export function liveComparison({ live, harmonized, tileShare = null, tiles = [],
     const values = [], fracs = [];
     for (const d of ds) {
       if (d.value === null) values.push(null);
-      else { acc += d.value; frac += inc(row, dom(d)); values.push(acc * ratio(cur)); }
+      else { acc += d.value; frac += inc(row, dom(d)); values.push(acc); }
       fracs.push(frac);
     }
     const eAt = (day) => { const k = errorDayIndex(timing.errorDays, day); return k < 0 ? null : timing.e?.[k] ?? null; };
@@ -301,7 +263,7 @@ export function liveComparison({ live, harmonized, tileShare = null, tiles = [],
       counted.push(ok.length);
       missingN.push(mine.length - ok.length);
       if (!ok.length) { values.push(null); bands.push({ p25: null, median: null, p75: null }); continue; }
-      values.push(ok.reduce((a, d) => a + d.value, 0) * ratio(m));
+      values.push(ok.reduce((a, d) => a + d.value, 0));
       const row = shareRow(areaMonth(tileShare, tiles, no).s, m);
       bands.push(bandAt(pastYears(harmonized, m, partial), ok.reduce((f, d) => f + inc(row, dom(d)), 0), minYears));
     }

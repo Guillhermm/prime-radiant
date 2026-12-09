@@ -5,7 +5,7 @@ recorded here; never credentials.
 
 ## Sources (decided 2026-11-14, global added 2026-11-15)
 
-- **Global, full history (H3 changed 2026-11-15, the `publish-data` default):** the FIRMS
+- **Worldwide, full history (H3 changed 2026-11-15, the default build and the `publish-data` default; `tools/fetch-country.mjs` and `tools/refresh-local.mjs` default to it too):** the FIRMS
   yearly all-countries zips, public, no login:
   `https://firms.modaps.eosdis.nasa.gov/data/country/zips/{dir}_{year}_all_countries.zip`, same
   `dir` and years as the Brazil table below (48 zips). Listed in FIRMS's own index
@@ -16,7 +16,7 @@ recorded here; never credentials.
   the CSVs straight out of the zip (`pipeline/zip.js`) and clips nothing. Not verified: whether
   detections outside every country (open ocean) are in any country file.
 
-Earlier extent, two-tier (still buildable with `--scope brazil`):
+Optional Brazil extent, two-tier (`tools/fetch-country.mjs --scope brazil`, `tools/refresh-local.mjs --scope brazil`, `tools/fetch-area.mjs --brazil`):
 
 - **Brazil, full history (calendar, R, baseline):** FIRMS yearly country CSV files,
   public, no login: `https://firms.modaps.eosdis.nasa.gov/data/country/{dir}/{year}/{dir}_{year}_Brazil.csv`.
@@ -87,7 +87,7 @@ month count (2000-11 to 2026-08), so global history would be about 660 MB raw an
 month vary by season and by the sensors operating, so this is an order of magnitude only.
 
 Decision (H3, recorded): Brazil full history plus global 2026, as decided.
-Changed on 2026-11-15 to global full history (see "Global build" below).
+Changed on 2026-11-15 to worldwide full history, now the default (see "Global build" below); the Brazil build stays as the optional `--scope brazil` path.
 Node is fast enough for the pipeline; the Python fallback is not needed. Hosting (H5)
 is the web owner's spike (M0-G3) and uses these numbers.
 
@@ -190,8 +190,8 @@ tiles and a live manifest. `--fetched-at` is the time the files were fetched (de
 text files hourly (FIRMS FAQ); the job polls once a day, well under the "at most hourly" limit. It downloads
 `J1_VIIRS_C2_Global_7d.csv` (NOAA-20 only, keyless, `User-Agent: prime-radiant-live-job`), reads the published data
 version's `static-mask.json` (written by every archive build since gate G2) and builds worldwide with
-`pipeline/live.js --mask static-mask.json --mask-version <version> --share-domain pipeline/domain/brazil.geojson` (the share domain is still written, `share-domain.json`, but the app no longer reads it since gate V12 B); when the
-published version has no mask it builds with `--domain pipeline/domain/brazil.geojson` (Brazil only) as before. It merges it into the published live data with
+`pipeline/live.js --mask static-mask.json --mask-version <version>`; when the
+published version has no mask the job logs it and keeps the published live data as it was (no Brazil-only fallback). It merges it into the published live data with
 `node pipeline/live-merge.js --prev https://data.primeradiantdata.com --next <new build> --out <dir>`: per sensor and day the
 new build wins, except its first day (cut mid-day by the rolling window), where the earlier build's day is kept; days
 before the 1st of the previous month are dropped; partial days are derived again on the merged daily record counts. A
@@ -216,8 +216,7 @@ it off). Only records before 2026-01 seed the mask (`MASK_SEED_BEFORE`, gate V9 
 near-real-time, are masked but never seed it, so adding 2026 leaves 2000-2025 tiles and `static-mask.json` byte-identical. Brazil, full archive 2000-2025 (local build, 2026-11-15): 3,498 typed and 1,237 persistent cells, 267,951 records
 masked; fire-cell-days MODIS -0.44%, S-NPP -0.81%, NOAA-20 -0.83%, steady by year (MODIS -0.30% to -0.52%, S-NPP -0.73% to
 -0.92%); Brazil-wide ratio of sums S-NPP/MODIS 2013-2021 2.520 to 2.512.
-The live type-0 share (`core/data/type0-share.json`) was derived without the mask, so live values over Brazil sit about
-0.8% above the masked archive, well inside the live band.
+Live data is cut with the same mask (the live job needs it), so no type scaling is applied to live values.
 
 ### Masked share for the per-area warning (`masked.json`, gate V9 rule W)
 

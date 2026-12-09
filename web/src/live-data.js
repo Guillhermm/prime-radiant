@@ -1,16 +1,5 @@
 import { liveSeriesFromTiles, liveComparison, seriesForAoi, tilesForBbox } from '../../core/index.js';
 
-/** The type-0 shares (gate V3 L5), fetched once; null when it fails. */
-let tables = null;
-export const loadLiveTables = (fetchFn = fetch) => (tables ??= (async () => {
-  const res = await fetchFn(new URL('../../core/data/type0-share.json', import.meta.url));
-  if (!res.ok) throw new Error(`type0-share.json: HTTP ${res.status}`);
-  return { type0: (await res.json()).share };
-})().catch(() => { tables = null; return null; }));
-
-/** Type shares of 1: a live build with the static-source mask (gate G2) needs no type scaling. */
-const NO_TYPE_SCALING = Array(12).fill(1);
-
 /** The season without its last month, the current one, still open; null when no month is left. */
 const wholeMonths = (season) => {
   const n = (season?.live.values.length ?? 0) - 1;
@@ -23,7 +12,7 @@ const wholeMonths = (season) => {
 /** Live view's sentence for a reason core or the loader gives for showing no comparison. */
 export const LIVE_REASONS = {
   unavailable: 'Live data unavailable.',
-  outside: 'Live data covers Brazil only, where its method was checked. This area has no live comparison.',
+  outside: 'The live data does not cover this area, so there is no live comparison.',
   noK: 'No NOAA-20 to S-NPP ratio for this area, so live values cannot be put in archive units.',
   noDays: 'No complete live day for this area yet.',
 };
@@ -64,11 +53,13 @@ export const runningTotalDisclaimer = (month) => {
  * rule allows it; otherwise whole past months against past years, or the running total alone, with
  * the reason as the caveat. Returns {reason, fetched_at} when there is nothing to show.
  * @param {{result: object, live: {manifest: object, domain: object|null, tiles: object}|null,
- *   tileShare: object|null, type0: (number|null)[], now?: Date}} o tileShare = the build's daily-share.json
+ *   tileShare: object|null, now?: Date}} o tileShare = the build's daily-share.json
  */
-export const liveInput = ({ result, live, tileShare = null, type0, now = new Date() }) => {
+export const liveInput = ({ result, live, tileShare = null, now = new Date() }) => {
   if (!live) return { reason: LIVE_REASONS.unavailable, fetched_at: null };
   const { manifest: lm, domain, tiles } = live;
+  // Live builds before the static-source mask were scaled by a Brazil-only type table; they are not shown.
+  if (!lm.static_mask) return { reason: LIVE_REASONS.unavailable, fetched_at: lm.fetched_at };
   const fetchedAt = lm.fetched_at;
   const cells = domain ? seriesForAoi(result.bbox, {}, result.manifest, { res: 0.1, domain }).domain.inside : null;
   if (cells === 0) return { reason: LIVE_REASONS.outside, fetched_at: fetchedAt };
@@ -76,7 +67,7 @@ export const liveInput = ({ result, live, tileShare = null, type0, now = new Dat
   if (!K || !Number.isFinite(K.value) || K.value <= 0) return { reason: LIVE_REASONS.noK, fetched_at: fetchedAt };
   const series = liveSeriesFromTiles(tiles, lm, result.bbox, { K, cells });
   const cmp = liveComparison({ live: series, harmonized: result.harmonized.series, tileShare, tiles: tilesForBbox(result.bbox, result.manifest), fetchedAt, now,
-    partialMonths: result.partialMonths ?? [], type0Share: lm.static_mask ? NO_TYPE_SCALING : type0 });
+    partialMonths: result.partialMonths ?? [] });
   // Without a usable timing the month's running total is still shown, alone or as a note under the whole past months.
   let total = null;
   if (cmp.month && !cmp.timing?.usable) {
@@ -91,8 +82,7 @@ export const liveInput = ({ result, live, tileShare = null, type0, now = new Dat
   const notes = [];
   if (cmp.daysNotObserved?.length) notes.push(`${cmp.daysNotObserved[0]} to ${cmp.daysNotObserved.at(-1)} not observed: the live record starts on ${lm.coverage.noaa20?.[0] ?? lm.day0}, so only the days since are compared.`);
   if (cmp.month) notes.push(`${cmp.daysCounted} complete day${cmp.daysCounted === 1 ? '' : 's'} counted through ${cmp.lastCompleteDay}${cmp.daysMissing.length ? `, ${cmp.daysMissing.length} missing (skipped, the expected total uses only the days counted)` : ''}.`);
-  if (cmp.typeBias) notes.push(cmp.typeBias);
-  if (cells !== null && result.domain?.partial) notes.push('Only the part of the area inside Brazil is counted.');
+  if (cells !== null && result.domain?.partial) notes.push('Only the part of the area the live data covers is counted.');
   const last = total?.live.values.findLast((v) => v !== null);
   if (typeof last === 'number') notes.push(`This month so far: ${Math.round(last).toLocaleString('en-US')} fire-cell-days through ${dayMon(cmp.lastCompleteDay)}, not compared yet.`);
   return {
@@ -108,7 +98,6 @@ export const liveInput = ({ result, live, tileShare = null, type0, now = new Dat
 
 const runningTotal = ({ total, cmp, fetchedAt, why }) => {
   const notes = [runningTotalDisclaimer(total), `${total.daysCounted} complete day${total.daysCounted === 1 ? '' : 's'} counted through ${cmp.lastCompleteDay}${total.daysMissing.length ? `, ${total.daysMissing.length} missing (skipped)` : ''}.`];
-  if (cmp.typeBias) notes.push(cmp.typeBias);
   return {
     fetched_at: fetchedAt, live: total.live, band: null, provisional: true, preview: false,
     title: 'This month so far',

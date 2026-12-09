@@ -58,16 +58,18 @@ test('labels: title, row name with rank, chip, value line, boundary copy', () =>
     ['boundary', '0.1 degree squares, 9031 cells, each square assigned to the region holding its center']]);
 });
 
-test('gate V6 copy: heading, km2 sort line, footnote, the two notes (the low-year clause only for 2025)', () => {
+test('gate V6 copy: heading, km2 sort line, footnote, the two notes (the low-year clause only for 2025 with the Brazil scope)', () => {
   assert.equal(`${REGION_COPY.heading} Brazil${REGION_COPY.headingYear(2025)}`, 'Most fire activity in Brazil, 2025 (VIIRS S-NPP)');
   assert.equal(REGION_COPY.sorted('density'), 'Regions sorted by fire-cell-days per 1,000 km²');
   assert.equal(REGION_COPY.footnote(MIN_DENSITY_CELLS), '* Fewer than 100 squares: density too uncertain to rank.');
-  assert.deepEqual(REGION_COPY.notes(2025), [
+  assert.deepEqual(REGION_COPY.notes(2025, { scope: 'Brazil' }), [
     'One year only. Rankings change from year to year with weather; 2025 was a low fire year in the Amazon.',
     'Counts days with fire in each 11 km square, not area burned or fire intensity.',
   ]);
-  assert.equal(REGION_COPY.notes(2024)[0], 'One year only. Rankings change from year to year with weather.');
-  assert.equal(REGION_COPY.notes(2025, { synthetic: true })[0], 'One year only. Rankings change from year to year with weather.', 'synthetic 2025 data is not the real low year');
+  assert.equal(REGION_COPY.notes(2025)[0], 'One year only. Rankings change from year to year with weather.', 'every country at once');
+  assert.equal(REGION_COPY.notes(2025, { scope: 'Bolivia' })[0], 'One year only. Rankings change from year to year with weather.');
+  assert.equal(REGION_COPY.notes(2024, { scope: 'Brazil' })[0], 'One year only. Rankings change from year to year with weather.');
+  assert.equal(REGION_COPY.notes(2025, { synthetic: true, scope: 'Brazil' })[0], 'One year only. Rankings change from year to year with weather.', 'synthetic 2025 data is not the real low year');
 });
 
 // Fine indexes: column 1800 is lon 0, row 900 is lat 0.

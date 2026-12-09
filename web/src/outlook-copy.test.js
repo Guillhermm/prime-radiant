@@ -114,3 +114,8 @@ test('near-real-time spans read as one month, a range in one year, or across yea
   assert.equal(monthSpan(['2026-08', '2026-10']), 'Aug-Oct 2026');
   assert.equal(monthSpan(['2025-11', '2026-02']), 'Nov 2025-Feb 2026');
 });
+
+test('fire-danger links: GWIS everywhere, INPE Risco de Fogo added only for an area in Brazil', () => {
+  assert.deepEqual(COPY.dangerLinks(false).map((l) => l.text), ['GWIS']);
+  assert.deepEqual(COPY.dangerLinks(true).map((l) => l.text), ['INPE Risco de Fogo', 'GWIS']);
+});

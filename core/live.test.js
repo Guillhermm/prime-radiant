@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { liveComparison, liveCaveats, isStale, liveSeriesFromTiles, type0Share, typeBiasStatement, LIVE_MIN_CELLS } from './live.js';
+import { liveComparison, liveCaveats, isStale, liveSeriesFromTiles, LIVE_MIN_CELLS } from './live.js';
 
 // Archive: November 2012..2021 (10 years) = 100,200,...,1000; other months 0. Series starts 2012-01.
 // Pool median 550, p25 325, p75 775 (type 7). Band uses VIIRS-era years only (2012-02 on).
@@ -198,30 +198,6 @@ test('small AOI: low confidence under the cell threshold, null when unknown', ()
   assert.equal(run(day('2026-11-01', w, { cells: LIVE_MIN_CELLS - 1 })).lowConfidence, true);
   assert.equal(run(day('2026-11-01', w, { cells: LIVE_MIN_CELLS })).lowConfidence, false);
   assert.equal(run(day('2026-11-01', w)).lowConfidence, null);
-});
-
-test('type filter: without a table the value stays and the month bias is stated; with one it is scaled', () => {
-  const plain = run(day('2026-11-01', [10]));
-  assert.equal(plain.typeAdjusted, false);
-  assert.equal(plain.typeBias, typeBiasStatement(11));
-  assert.match(plain.typeBias, /0\.4% to 1\.5%/);
-  assert.deepEqual(plain.month.live.values, [10]);
-  const t0 = Array(12).fill(0.98);
-  const adj = run(day('2026-11-01', [10]), { type0Share: t0 });
-  assert.equal(adj.typeAdjusted, true);
-  assert.equal(adj.typeBias, null);
-  assert.deepEqual(adj.month.live.values, [9.8]);
-  assert.match(typeBiasStatement(3), /3% to 10%/);
-  assert.match(typeBiasStatement(1), /not measured/);
-});
-
-test('type0Share: per calendar month ratio, VIIRS era, null when no detections', () => {
-  const all = { start: '2012-01', values: [10, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
-  const t0 = { start: '2012-01', values: [9, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
-  const r = type0Share(all, t0);
-  assert.equal(r[0], 0.5); // 2012-01 is before the VIIRS era and out; 2013-01 = 10 / 20
-  assert.equal(r[1], 19 / 20); // Feb 2012 9/10 + Feb 2013 10/10
-  assert.equal(r[5], null);
 });
 
 test('liveSeriesFromTiles: NOAA-20 x K inside the bbox; partial, uncovered and fetch days are null', () => {

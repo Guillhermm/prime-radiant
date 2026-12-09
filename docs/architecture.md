@@ -107,7 +107,7 @@ tiles for this month and the archive result of the same area (its past years and
 | `publish-data` (`extent=global`, default) | FIRMS all-countries zips (`data/country/zips/`), MODIS from 2000, S-NPP from 2012, NOAA-20 from 2018, up to the newest year FIRMS has for all three (`tools/fetch-country.mjs --to latest`); FIRMS area API for January of the next year through the last complete month, SP where FIRMS has it, else NRT (`tools/fetch-area.mjs --world`, `MAP_KEY`, skipped when that window is empty); Natural Earth admin-1 v5.1.2, sha256 pinned | `v/VER/` (layout in section 5), then `versions.json`, then the root `manifest.json` | `tiles/`, `global.json`: Calendar, Sensors, Anomalies. `overview.json`: first screen and place picker. `places.json`: area name suggestions. `regions/`: region list and region areas. `masked.json`: static-source warning (rule W). `persistent.json`: persistence warning (rule P). `daily-share.json`: Live, month in progress. `hotspots/`: Export, hotspot CSV of the last complete month. `static-mask.json`: read by `live` only |
 | `publish-data` (`extent=brazil`) | FIRMS Brazil CSVs, clipped to `pipeline/domain/brazil.geojson`; no area API; admin-1 from `pipeline/domain/brazil-admin1.geojson` | same, plus `domain.json` | same |
 | `outlook` | the published root `manifest.json`, `v/VER/manifest.json` and every `v/VER/tiles/1/*.json`; the published `live/` (optional); `core/data/` tables | `outlook/manifest.json`, `report.json`, `tiles/`, `hindcast/`; only when `mode` is `forecast` and there is at least one tile | Outlook tab (view id `hindcast`), shown when `outlook/report.json` is served |
-| `live` | FIRMS `J1_VIIRS_C2_Global_7d.csv` (keyless); `v/VER/static-mask.json` of the published version (else Brazil only); the published `live/` | `live/manifest.json`, `live/v/LIVEVER/` | Live tab |
+| `live` | FIRMS `J1_VIIRS_C2_Global_7d.csv` (keyless); `v/VER/static-mask.json` of the published version (without it the job keeps the published live data); the published `live/` | `live/manifest.json`, `live/v/LIVEVER/` | Live tab |
 
 ## 3. Schedule and chaining
 
@@ -193,7 +193,6 @@ live/
   v/LIVEVER/                  current and previous only; LIVEVER from fetched_at, YYYYMMDDHHMMSS
     manifest.json
     tiles/0.1/xTXyTY.json     daily columns cell, day, modis, viirs, noaa20
-    share-domain.json         Brazil region of the old within-month table (global build with mask); unread since V12 B
     domain.json               only when built clipped to Brazil
 outlook/                      mutable, forecast only
   manifest.json
