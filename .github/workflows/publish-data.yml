@@ -52,7 +52,7 @@ jobs:
           if [ "$EXTENT" = global ]; then
             ZIP_YEAR="$(node tools/fetch-country.mjs --scope global --out raw/global --to latest)"
           else
-            ZIP_YEAR="$(node tools/fetch-country.mjs --out raw/country --to latest)"
+            ZIP_YEAR="$(node tools/fetch-country.mjs --scope brazil --out raw/country --to latest)"
           fi
           echo "ZIP_YEAR=$ZIP_YEAR" >> "$GITHUB_ENV"
           echo "Country files up to $ZIP_YEAR"

@@ -60,9 +60,9 @@ export const REGION_COPY = {
   heading: 'Most fire activity in',
   headingYear: (year, sensor = 'VIIRS S-NPP') => `, ${year} (${sensor})`,
   sub: (year) => `States and provinces. Total fire-cell-days in ${year}; density in fire-cell-days per 1,000 km², our own measure`,
-  // The low-year clause is gate V6's statement about the real 2025 data, so synthetic data never gets it.
-  notes: (year, { synthetic = false } = {}) => [
-    `One year only. Rankings change from year to year with weather${year === 2025 && !synthetic ? '; 2025 was a low fire year in the Amazon' : ''}.`,
+  // The low-year clause is gate V6's statement about the real 2025 data in Brazil, so synthetic data and other scopes never get it.
+  notes: (year, { synthetic = false, scope = '' } = {}) => [
+    `One year only. Rankings change from year to year with weather${year === 2025 && !synthetic && scope === 'Brazil' ? '; 2025 was a low fire year in the Amazon' : ''}.`,
     'Counts days with fire in each 11 km square, not area burned or fire intensity.',
   ],
   none: (scope) => `No states or provinces in the data for ${scope}.`,

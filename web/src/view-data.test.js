@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { isInBrazil, nearBrazil, buildResult, sliceCells, sliceSeries, csvMeta, isSyntheticManifest, partialMonthsOf, factorFor, sourcesOf, areaSignals } from './view-data.js';
+import { countryAt, isInBrazil, nearBrazil, buildResult, sliceCells, sliceSeries, csvMeta, isSyntheticManifest, partialMonthsOf, factorFor, sourcesOf, areaSignals } from './view-data.js';
 import { validateCalendarCell, validateSeries } from '../../core/schema.js';
 import { buildGlobalLevel } from '../../pipeline/levels.js';
 import { cellAreaKm2 } from '../../core/grid.js';
@@ -112,12 +112,12 @@ test('a synthetic-* dataVersion marks the manifest synthetic', () => {
   assert.equal(isSyntheticManifest(null), false);
 });
 
-test('synthetic Brazil record: MODIS × R before S-NPP, medians from 5 earlier years, R usable at the area', async () => {
+test('synthetic record in Brazil: MODIS × R before S-NPP, medians from 5 earlier years, R usable at the area', async () => {
   const { generate } = await import('../../tools/mock-data.mjs');
   const d = generate({ last: '2016-12', now: new Date('2026-11-14T00:00:00Z') });
-  const r = buildResult({ bbox: [-58, -20, -55, -15], from: null, to: null, manifest: d.manifest, tiles: { fine: d.tiles, coarse: d.coarse }, domain: d.domain });
+  const r = buildResult({ bbox: [-58, -20, -55, -15], from: null, to: null, manifest: d.manifest, tiles: { fine: d.tiles, coarse: d.coarse } });
   const at = (ym) => r.allCells.find((c) => `${c.year}-${String(c.month).padStart(2, '0')}` === ym);
-  assert.deepEqual([at('2001-09').value, at('2001-09').flags], [null, ['partial-domain', 'terra-only']]);
+  assert.deepEqual([at('2001-09').value, at('2001-09').flags], [null, ['terra-only']]);
   assert.equal(at('2005-09').estimated, true);
   assert.equal(at('2005-09').source.id, 'modis');
   assert.equal(at('2015-09').source.id, 'viirs');
@@ -125,7 +125,7 @@ test('synthetic Brazil record: MODIS × R before S-NPP, medians from 5 earlier y
   assert.equal(typeof at('2015-09').median, 'number');
   assert.ok(at('2015-09').medianYears.length >= 5);
   assert.ok(r.harmonized.R.value > 2 && r.harmonized.R.value < 4.5);
-  assert.equal(r.domain.partial, true, 'the box reaches into Bolivia');
+  assert.equal(r.domain.partial, false, 'a worldwide build has no domain to cross');
   assert.ok(r.typical.some((t) => t.median !== null));
 });
 
@@ -332,4 +332,26 @@ test('in Brazil: known from a region\'s country or a Brazil build; the coarse bo
   assert.equal(nearBrazil({ manifest: {}, bbox: [-58, -26, -56, -24] }), true, 'Paraguay too: coarse');
   assert.equal(nearBrazil({ country: 'Paraguay', manifest: {}, bbox: [-58, -26, -56, -24] }), false);
   assert.equal(nearBrazil({ manifest: {}, bbox: [129, 61, 131, 63] }), false, 'Yakutia');
+});
+
+test('countryAt: the country of the region whose box holds the point, settled by the masks when boxes of two countries overlap', async () => {
+  const regions = [
+    { id: 'BR-MS', country: 'Brazil', bbox: [-58, -24, -50, -17] },
+    { id: 'PY-1', country: 'Paraguay', bbox: [-62, -23, -57, -19] },
+    { id: 'BR-SP', country: 'Brazil', bbox: [-53, -25, -44, -19] },
+  ];
+  // Row and column of a 0.1 degree cell from the -180, -90 corner.
+  const cell = (lon, lat) => [Math.floor((lon + 180) * 10), Math.floor((lat + 90) * 10)];
+  const maskWith = (lon, lat) => { const [x, y] = cell(lon, lat); return { res: 0.1, rows: { [y]: [[x, x]] } }; };
+  const asked = [];
+  const masks = { 'BR-MS': maskWith(-57.55, -20.55), 'PY-1': maskWith(-57.45, -20.45) };
+  const maskOf = async (id) => { asked.push(id); return masks[id]; };
+  assert.equal(await countryAt(regions, [-51, -21], maskOf), 'Brazil', 'one country among the boxes');
+  assert.deepEqual(asked, [], 'no mask needed when the boxes agree');
+  assert.equal(await countryAt(regions, [-57.45, -20.45], maskOf), 'Paraguay', 'overlapping boxes: the mask decides');
+  assert.equal(await countryAt(regions, [-57.55, -20.55], maskOf), 'Brazil');
+  assert.equal(await countryAt(regions, [-57.95, -20.95], maskOf), null, 'in both boxes, in neither mask');
+  assert.equal(await countryAt(regions, [10, 10], maskOf), null, 'no box holds it');
+  assert.equal(await countryAt(null, [10, 10], maskOf), null);
+  assert.equal(await countryAt(regions, [-57.45, -20.45], async () => { throw new Error('404'); }), null, 'a mask that fails to load counts as not holding it');
 });

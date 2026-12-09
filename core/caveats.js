@@ -62,13 +62,13 @@ const DEFS = [
   ['live-nrt', 'live', 'Near-real-time data.',
     'Live detections are near-real-time (FIRMS NRT, within about 3 hours of the overpass). They can differ from the archive product, which uses the same algorithm but follows after a 2-3 month lag (FIRMS FAQ).'],
   ['live-approximate', 'live', 'Live comparison is approximate.',
-    'The comparison is approximate. Past whole months are compared with the median and middle half of the same month in earlier VIIRS-era years (2012 on). The month in progress is compared with the total expected by that day: the area\'s median for the month, spread over the days as fires usually are in its 10° tiles, with a band of twice the usual timing error, wider for small areas (83-88% of years in tests). The band reflects only the timing within the month, not year-to-year variation in the monthly total. Small areas deviate most (measured in Brazil: the Pantanal 25-30% either way) and are marked low confidence.'],
+    'The comparison is approximate. Past whole months are compared with the median and middle half of the same month in earlier VIIRS-era years (2012 on). The month in progress is compared with the total expected by that day: the area\'s median for the month, spread over the days as fires usually are in its 10° tiles, with a band of 2.5 times the usual timing error on day 10 and 2 times from day 15, wider for small areas. In worldwide tests 87% of year-months fell inside the band (73-92% by area size and region, weakest in India). The band reflects only the timing within the month, not year-to-year variation in the monthly total. Areas that usually have under 300 fire-cell-days in the month get no expectation and are marked low confidence.'],
   ['live-not-harmonized', 'live', 'Live is not harmonized.',
     'Live detections are NOAA-20 scaled to S-NPP units (x K), not the MODIS-and-VIIRS harmonized series, and are never added to the harmonized totals or baseline.'],
-  ['live-unfiltered', 'live', 'Live is unfiltered by type.',
-    'Near-real-time detections carry no detection type, so static sources are not removed as in the archive. Live values are multiplied by the archive\'s share of type-0 detections for the same calendar month (Brazil, S-NPP 2012-2025: 94% in April to 99% in October), an average that cannot remove one particular static source.'],
+  ['live-unfiltered', 'live', 'Live is filtered by a static-source mask, not by type.',
+    'Near-real-time detections carry no detection type, so the archive\'s type filter cannot be applied. Cells the archive build flagged as static sources (gas flares, volcanoes and industrial heat sources, by FIRMS source type and multi-year persistence) are removed instead; a static source the mask does not flag stays in the live count.'],
   ['live-provisional', 'live', 'Current period is provisional.',
-    'The current month is still open: the line ends at the last complete day of the live data (a UTC day), the day of the fetch is never counted, and a partial day is skipped, never counted as 0. Days are marked incomplete only when a satellite feed fails worldwide; a regional data gap over Brazil can show as a low day rather than a missing one.'],
+    'The current month is still open: the line ends at the last complete day of the live data (a UTC day), the day of the fetch is never counted, and a partial day is skipped, never counted as 0. Days are marked incomplete only when a satellite feed fails worldwide; a regional data gap can show as a low day rather than a missing one.'],
   ['live-sensor', 'live', 'Live uses NOAA-20 scaled to S-NPP.',
     'S-NPP near-real-time files ended on 2026-11-02, so live values are NOAA-20 detections multiplied by K to S-NPP equivalent units, the unit of the archive band.'],
   ['live-archive-lag', 'live', 'The archive follows later.',
@@ -155,14 +155,14 @@ export function caveatsFor(result, { gates = DEFAULT_GATES, live = false, flags 
   const wide = [result?.R, result?.K].some((r) => r && r.level && r.level !== 'aoi');
   const on = new Set(['unit-fire-cell-days', 'no-confidence-filter', 'detection-limits', 'archive-lag']);
   if (domain) on.add('domain-only');
-  // The global build (no domain clip): only Brazil was validated.
+  // The global build (no domain clip): validated in Brazil and, by gate V12, in eight more regions.
   if (global) on.add('global-extent');
   if (gates['not-validated'] !== 'passed') on.add('not-validated');
   if (provisional) on.add('nrt-provisional');
   if (staticSources) on.add('static-sources');
   if (have.has('estimated')) on.add('estimated-before-viirs');
   if (wide) on.add('regional-ratio');
-  // With live data on, the live-* items (liveCaveats) explain the type bias; nrt-unfiltered is the pre-M3 placeholder.
+  // With live data on, the live-* items (liveCaveats) explain the missing type filter; nrt-unfiltered is the pre-M3 placeholder.
   if (result?.anomaly) {
     for (const id of ['anomaly-rule', 'anomaly-small-n', 'anomaly-scaled-years', 'anomaly-sparse', 'anomaly-archive']) on.add(id);
     for (const l of result.anomaly.labels ?? []) for (const t of l) on.add(t);

@@ -5,7 +5,7 @@ recorded here; never credentials.
 
 ## Sources (decided 2026-11-14, global added 2026-11-15)
 
-- **Global, full history (H3 changed 2026-11-15, the `publish-data` default):** the FIRMS
+- **Worldwide, full history (H3 changed 2026-11-15, the default build and the `publish-data` default; `tools/fetch-country.mjs` and `tools/refresh-local.mjs` default to it too):** the FIRMS
   yearly all-countries zips, public, no login:
   `https://firms.modaps.eosdis.nasa.gov/data/country/zips/{dir}_{year}_all_countries.zip`, same
   `dir` and years as the Brazil table below (48 zips). Listed in FIRMS's own index
@@ -16,7 +16,7 @@ recorded here; never credentials.
   the CSVs straight out of the zip (`pipeline/zip.js`) and clips nothing. Not verified: whether
   detections outside every country (open ocean) are in any country file.
 
-Earlier extent, two-tier (still buildable with `--scope brazil`):
+Optional Brazil extent, two-tier (`tools/fetch-country.mjs --scope brazil`, `tools/refresh-local.mjs --scope brazil`, `tools/fetch-area.mjs --brazil`):
 
 - **Brazil, full history (calendar, R, baseline):** FIRMS yearly country CSV files,
   public, no login: `https://firms.modaps.eosdis.nasa.gov/data/country/{dir}/{year}/{dir}_{year}_Brazil.csv`.
@@ -87,7 +87,7 @@ month count (2000-11 to 2026-08), so global history would be about 660 MB raw an
 month vary by season and by the sensors operating, so this is an order of magnitude only.
 
 Decision (H3, recorded): Brazil full history plus global 2026, as decided.
-Changed on 2026-11-15 to global full history (see "Global build" below).
+Changed on 2026-11-15 to worldwide full history, now the default (see "Global build" below); the Brazil build stays as the optional `--scope brazil` path.
 Node is fast enough for the pipeline; the Python fallback is not needed. Hosting (H5)
 is the web owner's spike (M0-G3) and uses these numbers.
 
@@ -190,8 +190,8 @@ tiles and a live manifest. `--fetched-at` is the time the files were fetched (de
 text files hourly (FIRMS FAQ); the job polls once a day, well under the "at most hourly" limit. It downloads
 `J1_VIIRS_C2_Global_7d.csv` (NOAA-20 only, keyless, `User-Agent: prime-radiant-live-job`), reads the published data
 version's `static-mask.json` (written by every archive build since gate G2) and builds worldwide with
-`pipeline/live.js --mask static-mask.json --mask-version <version> --share-domain pipeline/domain/brazil.geojson` (the share domain is still written, `share-domain.json`, but the app no longer reads it since gate V12 B); when the
-published version has no mask it builds with `--domain pipeline/domain/brazil.geojson` (Brazil only) as before. It merges it into the published live data with
+`pipeline/live.js --mask static-mask.json --mask-version <version>`; when the
+published version has no mask the job logs it and keeps the published live data as it was (no Brazil-only fallback). It merges it into the published live data with
 `node pipeline/live-merge.js --prev https://data.primeradiantdata.com --next <new build> --out <dir>`: per sensor and day the
 new build wins, except its first day (cut mid-day by the rolling window), where the earlier build's day is kept; days
 before the 1st of the previous month are dropped; partial days are derived again on the merged daily record counts. A
@@ -200,13 +200,10 @@ not observed (method 6b). Then the tests run and `pipeline/publish.js --live` pu
 
 ## Daily share table (gate V3, L1)
 
-`core/data/daily-share.json` is a derived constant, committed, read only by `pipeline/outlook.js` (to scale live months with missing days); the app uses the per-tile `daily-share.json` of the build instead (below). `share[m][d-1]` is the mean, over complete S-NPP months of
-calendar month m+1, of the cumulative fire-cell-days by the end of day d divided by the month's total (a day past the end
-of a month is 1). Source: FIRMS archive national S-NPP files `raw/country/viirs-snpp_{2012..2025}_Brazil.csv`, `type = 0`,
-Brazil domain clip, the archive dedupe; months in `partial_months.viirs` of a Brazil build's manifest (11 months) and empty
-months are left out. 14 years, 168 months. Command (2 minutes), after a Brazil build into `raw/build-brazil`:
-`node pipeline/daily-share.js --in raw/country --years 2012-2025 --domain pipeline/domain/brazil.geojson --manifest raw/build-brazil/manifest.json --out core/data/daily-share.json`.
-Day 14: July 0.350, September 0.471, November 0.501 (an independent check: about 0.36, 0.48, 0.50).
+Retired on 2026-12-09. The Brazil-only national table (`core/data/daily-share.json`, with its generator
+`pipeline/daily-share.js`) and the live type-0 table (`core/data/type0-share.json`) are deleted: the app and
+`pipeline/outlook.js` use the per-tile `daily-share.json` of the build (below), and live builds are cut with the
+static-source mask instead of a type scaling.
 
 ## Static-source mask (gate G2)
 
@@ -216,8 +213,7 @@ it off). Only records before 2026-01 seed the mask (`MASK_SEED_BEFORE`, gate V9 
 near-real-time, are masked but never seed it, so adding 2026 leaves 2000-2025 tiles and `static-mask.json` byte-identical. Brazil, full archive 2000-2025 (local build, 2026-11-15): 3,498 typed and 1,237 persistent cells, 267,951 records
 masked; fire-cell-days MODIS -0.44%, S-NPP -0.81%, NOAA-20 -0.83%, steady by year (MODIS -0.30% to -0.52%, S-NPP -0.73% to
 -0.92%); Brazil-wide ratio of sums S-NPP/MODIS 2013-2021 2.520 to 2.512.
-The live type-0 share (`core/data/type0-share.json`) was derived without the mask, so live values over Brazil sit about
-0.8% above the masked archive, well inside the live band.
+Live data is cut with the same mask (the live job needs it), so no type scaling is applied to live values.
 
 ### Masked share for the per-area warning (`masked.json`, gate V9 rule W)
 
@@ -481,7 +477,7 @@ The `publish-data` workflow no longer fixes the years: `tools/fetch-country.mjs 
 answered "Invalid day range. Expects [1..5]" to 10), SP where it exists, else NRT: MODIS SP to 2026-08-31, VIIRS SP (S-NPP and
 NOAA-20) to 2026-07-31 on 2026-11-17. Each run reads the SP end dates from the FIRMS data availability endpoint
 (`/api/data_availability/csv/<key>/ALL`, columns `data_id,min_date,max_date`), so days that become SP replace their NRT files.
-`--world` (or `--bbox w,s,e,n`) replaces the Brazil box; with it a world day of one product costs 36 transactions (measured 2026-12-07), so a 5-day window costs 180. The CLI reads `/mapserver/mapkey_status/?MAP_KEY=` (`transaction_limit`, `current_transactions`) before each request and polls every minute until the window has room; the 1.5 s `--delay` is not enough for the world. January to November at world scale is about 200 requests, 36,000 transactions, 70 to 80 minutes and about 4.6 GB of CSV; `.github/workflows/publish-data.yml` runs it monthly (`docs/deploy.md`). The `mapkey_status` response fields were not re-read from the live endpoint in this change (no network in the suite); the tool does not wait if the answer is not the expected JSON.
+The default box is the whole world (`--world`, a world day of one product costs 36 transactions (measured 2026-12-07), so a 5-day window costs 180); `--brazil` or `--bbox w,s,e,n` narrows it to the Brazil box or a custom box (estimated at 1 transaction per day). The first runs below used the Brazil box. The CLI reads `/mapserver/mapkey_status/?MAP_KEY=` (`transaction_limit`, `current_transactions`) before each request and polls every minute until the window has room; the 1.5 s `--delay` is not enough for the world. January to November at world scale is about 200 requests, 36,000 transactions, 70 to 80 minutes and about 4.6 GB of CSV; `.github/workflows/publish-data.yml` runs it monthly (`docs/deploy.md`). The `mapkey_status` response fields were not re-read from the live endpoint in this change (no network in the suite); the tool does not wait if the answer is not the expected JSON.
 Windows never cross a month end. Files: `raw/area-2026/<source>/<source>_<start>_<end>.csv`; a file the current plan does not
 name (NRT that SP now covers, a window cut short by an earlier `--to`) is deleted before downloading, so a manual run with a later `--from` deletes the earlier months. Plus `products.json` (product per sensor and month, for
 the science gate). `tools/refresh-local.mjs` runs this monthly through the end of the previous month (`docs/deploy.md`). First full run on 2026-11-17

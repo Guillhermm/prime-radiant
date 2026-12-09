@@ -36,6 +36,11 @@ jobs:
           for id in $(node -e 'console.log(JSON.parse(require("fs").readFileSync("raw/build/manifest.json","utf8")).tiles.join(" "))'); do
             curl -fsS -o "raw/build/tiles/1/$id.json" "$BASE/v/$VERSION/tiles/1/$id.json"
           done
+          # Live months are scaled by each tile's timing; without the file they use even shares.
+          if ! curl -fsS -o raw/build/daily-share.json "$BASE/v/$VERSION/daily-share.json"; then
+            rm -f raw/build/daily-share.json
+            echo "no daily-share.json in $VERSION: live months use even shares"
+          fi
           node --input-type=module -e '
             import { readLive, writeLive } from "./pipeline/live-merge.js";
             const live = await readLive(process.argv[1]);

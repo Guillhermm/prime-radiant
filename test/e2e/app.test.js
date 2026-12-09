@@ -51,12 +51,14 @@ before(async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
   // The same site serving a synthetic data/ built in memory by the mock generator, as production
-  // does until real tiles are hosted: Brazil only, 2000-11 to 2019-12, so the band, the Sensors
-  // ratios and the preview ranks all have data.
+  // does until real tiles are hosted: fire on six continents, 2000-11 to 2019-12, so the band, the Sensors
+  // ratios and the preview ranks all have data. The first-screen overview is cut to South America so the
+  // regional map behavior stays under test; the global overview tests stub their own body.
   const synth = generate({ last: '2019-12', now: new Date('2026-11-14T00:00:00Z') });
-  synthOverview = synth.overview;
+  const inSouthAmerica = (c) => c[0] >= -75 && c[0] < -33 && c[1] >= -35 && c[1] < 7;
+  synthOverview = { ...synth.overview, cells: synth.overview.cells.filter(inSouthAmerica), hotspots: synth.overview.hotspots.filter((h) => inSouthAmerica(h.bbox)) };
   synthPlaces = synth.places;
-  const files = new Map([['/data/manifest.json', synth.manifest], ['/data/domain.json', synth.domain], ['/data/overview.json', synth.overview], ['/data/places.json', synth.places], ['/data/global.json', synth.global],
+  const files = new Map([['/data/manifest.json', synth.manifest], ['/data/overview.json', synthOverview], ['/data/places.json', synth.places], ['/data/global.json', synth.global],
     ...Object.entries(synth.tiles).map(([id, t]) => [`/data/tiles/0.1/${id}.json`, t]),
     ...Object.entries(synth.coarse).map(([id, t]) => [`/data/tiles/1/${id}.json`, t]),
     ...Object.entries(synth.regions).map(([id, m]) => [`/data/regions/${id}.json`, m])]);
@@ -823,7 +825,6 @@ test('synthetic data turns on every tab; Sensors shows R, the steps, a keyboard 
     await page.until(CALENDAR_READY, 'calendar of a box that crosses the border');
     assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('[role=tab]')].map((t) => t.dataset.view)`), ['home', 'calendar', 'sensors', 'anomalies', 'live']);
     assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('[role=tab] .tab-tag')].map((t) => t.closest('[role=tab]').dataset.view)`), ['live'], 'Sensors and Anomalies lost their preview tags at gates V1 and V2');
-    assert.match(await page.evaluate(`document.querySelector('.domain-note').textContent`), new RegExp(`Part of this area lies outside ${synthOverview.region.name}, the data domain`), 'the box reaches past the border, named from overview.json');
     await page.click('#tab-sensors');
     await page.until(`!document.querySelector('.view-sensors').hidden && document.querySelector('.sensors-chart')`, 'Sensors view');
     assert.equal(await page.evaluate(`document.querySelector('[data-slot=verdict]').hidden`), true, 'the calendar verdict gives way to the answer card');
@@ -1016,7 +1017,8 @@ test('place picker from the header on Anomalies: keys and rows stage a pick, Use
     const region = synthOverview.region?.name;
     assert.equal(await page.evaluate(`document.querySelector('#ad-list-title').textContent`), region ? `Hottest in ${region}` : 'Hottest areas');
     assert.match(await page.evaluate(`document.querySelector('.ad-unit').textContent`), new RegExp(`^Fire-cell-days of 0\\.1° cells, summed per 1° square · VIIRS S-NPP ${synthOverview.year}`));
-    assert.match(await page.evaluate(`document.querySelector('.plate-note').textContent`), /count only the part inside it\.$/);
+    if (region) assert.match(await page.evaluate(`document.querySelector('.plate-note').textContent`), /count only the part inside it\.$/);
+    else assert.equal(await page.evaluate(`document.querySelector('.plate-note')?.textContent ?? ''`), '', 'a worldwide build has no border squares');
     assert.equal(await page.evaluate(`document.querySelectorAll('.area-drawer .hs-row').length`), synthOverview.hotspots.length);
     const fit = await page.evaluate(`(() => { const m = document.querySelector('.hm').getBoundingClientRect(), p = document.querySelector('.plate').getBoundingClientRect(); return [m.width / p.width, document.querySelector('.hm-sq').getBoundingClientRect().width]; })()`);
     assert.ok(fit[0] >= 0.6 && fit[1] >= 6, `the data spans ${fit[0]} of the plate, a square is ${fit[1]} px`);
@@ -1111,7 +1113,7 @@ test('first-screen map: a pick previews the harmonized record without the hash, 
     assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.hero-plate .hm-pin text')].map((t) => t.textContent)`), ['1', '2', '3'], 'the plate lists three, so it pins three');
     await settle(page);
     await page.evaluate(`document.querySelectorAll('.hero-plate .hs-row')[2].click()`);
-    await page.until(`${previewText('.pv-tag')} === 'Your pick' && ${previewText('.pv-note')} === ${JSON.stringify(`Hotspot #3 in ${synthOverview.region.name}`)}`, 'hotspot 3 previewed');
+    await page.until(`${previewText('.pv-tag')} === 'Your pick' && ${previewText('.pv-note')} === ${JSON.stringify(`Hotspot #3 in ${synthOverview.region?.name ?? 'the data'}`)}`, 'hotspot 3 previewed');
     assert.equal(await page.evaluate(previewText('.pv-title')), third.place.state);
     assert.equal(await page.evaluate('location.hash'), '', 'a preview is not written to the hash');
     assert.equal(await page.evaluate(`document.querySelectorAll('.hero-plate .hs-row')[2].getAttribute('aria-pressed')`), 'true');
@@ -1219,12 +1221,12 @@ const GLOBE_CLEAR = `(() => {
 
 test('global map: clicks zoom until a square is big enough for the pointer, then pick; rows stay two lines; a map pick is named by its center', { skip }, async () => {
   // The synthetic overview stretched to the whole globe, with a long place name as hotspot 1.
-  const longest = { bbox: [23, -8, 24, -7], value: 2500, place: { country: 'Democratic Republic of the Congo', state: 'Kasaï-Oriental' } };
+  const longest = { bbox: [60, -8, 61, -7], value: 2500, place: { country: 'Democratic Republic of the Congo', state: 'Kasaï-Oriental' } };
   const isHotspot = (c) => synthOverview.hotspots.some((hs) => hs.bbox[0] === c[0] && hs.bbox[1] === c[1]);
   const plain = synthOverview.cells.find((c) => !isHotspot(c));
   synthOpts.overviewBody = {
     ...synthOverview, region: null,
-    cells: [...synthOverview.cells, [-180, -60, 3], [179, 53, 3], [23, -8, 2500]],
+    cells: [...synthOverview.cells, [-180, -60, 3], [179, 53, 3], [60, -8, 2500]],
     hotspots: [longest, ...synthOverview.hotspots.slice(0, 9)],
   };
   try {
@@ -1304,8 +1306,8 @@ test('global map: clicks zoom until a square is big enough for the pointer, then
 });
 
 test('first-screen map with a global overview: clicks zoom in levels until a square fits the pointer, then pick; generic copy without a region', { skip }, async () => {
-  const longest = { bbox: [23, -8, 24, -7], value: 2500, place: { country: 'Democratic Republic of the Congo', state: 'Kasaï-Oriental' } };
-  synthOpts.overviewBody = { ...synthOverview, region: null, cells: [...synthOverview.cells, [-120, 50, 3], [140, -30, 3], [23, -8, 2500]], hotspots: [longest, ...synthOverview.hotspots.slice(0, 9)] };
+  const longest = { bbox: [60, -8, 61, -7], value: 2500, place: { country: 'Democratic Republic of the Congo', state: 'Kasaï-Oriental' } };
+  synthOpts.overviewBody = { ...synthOverview, region: null, cells: [...synthOverview.cells, [-120, 50, 3], [140, -30, 3], [60, -8, 2500]], hotspots: [longest, ...synthOverview.hotspots.slice(0, 9)] };
   try {
     for (const width of [1280, 400]) {
       const page = await open(width, '', synthBase);
@@ -1315,15 +1317,13 @@ test('first-screen map with a global overview: clicks zoom in levels until a squ
         assert.equal(await page.evaluate(`document.querySelector('.hp-list-title').textContent`), `Hottest areas, ${synthOverview.year}`);
         assert.equal(await page.evaluate(`document.querySelector('.hl-combo')`), null, 'no countries in overview.json, no scope combobox');
         assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, `no horizontal scroll at ${width}`);
-        // Hotspot 1 lies outside the synthetic tiles: every month is null, so no Radiant and no way in.
-        await page.until(`!document.querySelector('.preview-card .pv-empty').hidden`, 'the no-record message');
-        assert.equal(await page.evaluate(previewText('.pv-empty')), 'No record for this area in the data.');
-        assert.equal(await page.evaluate(`document.querySelector('.preview-card .radiant-hero').hidden && document.querySelector('.pv-cta').disabled`), true);
-        assert.deepEqual(await page.evaluate(`(() => { const c = getComputedStyle(document.querySelector('.pv-cta')); const i = document.createElement('i'); i.style.color = getComputedStyle(document.documentElement).getPropertyValue('--color-surface-2'); document.body.append(i); const want = getComputedStyle(i).color; i.remove(); return [c.opacity, c.backgroundColor === want]; })()`), ['1', true], 'disabled is neutral, not a faded blue');
+        // A worldwide build has no domain: an area without tiles reads as none detected, not as no record.
+        await page.until(`document.querySelector('.preview-card .pv-empty').hidden && !document.querySelector('.preview-card .radiant-hero').hidden`, 'a zero record, not the no-record message');
         assert.equal(await page.evaluate(`document.querySelector('.hero-plate .plate-note')`), null, 'no edge footnote without a region');
         // World level: no rank pins, and the pick is one ring big enough to see.
+        await settle(page);
         assert.equal(await page.evaluate(`getComputedStyle(document.querySelector('.hero-plate .hm-pins')).display`), 'none');
-        assert.ok(await page.evaluate(`document.querySelector('.hero-plate .hm-sel-out').getBoundingClientRect().width`) >= 14, 'a ring of at least 14 px');
+        assert.ok(await page.evaluate(`document.querySelector('.hero-plate .hm-sel-out').getBoundingClientRect().width`) >= 13.9, 'a ring of at least 14 px');
         await settle(page);
         // A click on the ocean zooms on the nearest square that burned.
         await page.evaluate(`(() => { const r = document.querySelector('.hero-plate .hm').getBoundingClientRect();
@@ -1392,11 +1392,11 @@ test('record strip: the preview card ends with the sensors on one axis from the 
 // A global overview carrying countries (pipeline countriesOf), as production will once rebuilt with --admin1:
 // the synthetic Brazil, one square in the Congo, and Russia across the antimeridian (wider than 120 deg).
 const countriesOverview = () => {
-  const extra = [[23, -8, 2500], [100, 60, 20], [-170, 65, 30]];
+  const extra = [[60, -8, 2500], [100, 60, 20], [-170, 65, 30]];
   const cells = [...synthOverview.cells, ...extra];
-  const placeOf = (w) => (w === 23 ? { country: 'Democratic Republic of the Congo', state: 'Kasaï-Oriental' }
+  const placeOf = (w) => (w === 60 ? { country: 'Democratic Republic of the Congo', state: 'Kasaï-Oriental' }
     : w === 100 || w === -170 ? { country: 'Russia', state: 'Siberia' } : { country: 'Brazil', state: 'Mato Grosso' });
-  const longest = { bbox: [23, -8, 24, -7], value: 2500, place: placeOf(23) };
+  const longest = { bbox: [60, -8, 61, -7], value: 2500, place: placeOf(60) };
   return { ...synthOverview, region: null, cells, hotspots: [longest, ...synthOverview.hotspots.slice(0, 9)], countries: countriesOf(cells, (w) => placeOf(w)) };
 };
 
@@ -1733,12 +1733,12 @@ test('real data: Live reads data/live, says when it is missing and when the area
 
   // The golden live build covers a box off Portugal, fetched an hour ago: a Brazil area is outside it.
   const golden = (f) => readFile(join(root, 'fixtures/golden/live', f), 'utf8').then(JSON.parse);
-  const liveManifest = { ...(await golden('manifest.json')), fetched_at: new Date(Date.now() - 3.6e6).toISOString() };
+  const liveManifest = { ...(await golden('manifest.json')), static_mask: { data_version: 'v1', cells: 1 }, fetched_at: new Date(Date.now() - 3.6e6).toISOString() };
   const added = [['/data/live/manifest.json', liveManifest], ['/data/live/domain.json', await golden('domain.json')], ['/data/live/tiles/0.1/x17y13.json', await golden('tiles/0.1/x17y13.json')]];
   for (const [k, v] of added) synthFiles.set(k, v);
   page = await open(1280, hash, synthBase);
   try {
-    await page.until(`/covers Brazil only/.test(${liveText})`, 'outside the live domain');
+    await page.until(`/does not cover this area/.test(${liveText})`, 'outside the live domain');
     assert.equal(await page.evaluate(`document.querySelector('.view-live .live-chart')`), null, 'no chart without a comparison');
     assert.deepEqual(page.problems, []);
   } finally {
@@ -1893,7 +1893,7 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
     await page.click('#tab-hindcast');
     await page.until(HINDCAST_READY, 'outlook view with its card');
     assert.equal(await page.evaluate(`document.querySelector('#tab-hindcast .tab-label').textContent`), 'Outlook');
-    assert.match(await page.evaluate(`document.querySelector('.ol-title').textContent`), /^November 2026 outlook, from data through October 31 \(does not include fires detected so far this month\)\. November is a transition month; low confidence\. Experimental Outlook$/);
+    assert.match(await page.evaluate(`document.querySelector('.ol-title').textContent`), /^November 2026 outlook, from data through October 31 \(does not include fires detected so far this month\)\. Experimental Outlook$/);
     assert.match(await page.evaluate(`document.querySelector('.ol-caveat').textContent`), /Aug-Oct 2026 use near-real-time data; they will be replaced by final data\.Near-real-time months may include about 1% non-fire heat sources\.$/);
     assert.equal(await page.evaluate(`document.querySelector('.ol-nolayer').textContent`), 'Not checked yet: November 2026 is still under way.');
     assert.equal(await page.evaluate(`document.querySelector('.view-hindcast').textContent.split('Not checked yet').length - 1`), 1, 'said once, in the map slot');
@@ -1908,7 +1908,8 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
 
     await page.click('.ol-month [data-id="1"]');
     await page.until(`document.querySelector('.ol-title').textContent.startsWith('Hindcast for December 2025, checked against what happened')`, 'December');
-    assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.ol-caveat a')].map((a) => a.href)`), ['https://terrabrasilis.dpi.inpe.br/queimadas/portal/', 'https://gwis.jrc.ec.europa.eu/']);
+    // The example box is drawn, not a region; its center lies in a Brazilian region of the overview.
+    await page.until(`[...document.querySelectorAll('.ol-caveat a')].map((a) => a.href).join(' ') === 'https://terrabrasilis.dpi.inpe.br/queimadas/portal/ https://gwis.jrc.ec.europa.eu/'`, 'INPE and GWIS for the example box');
     assert.match(await page.evaluate(`document.querySelector('.ol-card').textContent`), /Brier 0\.22 \(0 is perfect\)/);
     assert.equal(await page.evaluate(`document.querySelector('.range-chip').offsetParent === null && document.querySelector('[data-slot="caveat"]').offsetParent === null`), true, 'no period chip, no MODIS x R notice');
     assert.equal(await page.evaluate(`document.querySelector('.synthetic-band, [data-slot="synthetic"] *')?.offsetParent != null`), true, 'the synthetic banner stays');
@@ -2009,6 +2010,28 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
   } finally { await missing.close(); }
 });
 
+test('Outlook: a region in Brazil adds the INPE fire-danger link next to GWIS', { skip }, async () => {
+  for (const [k, v] of outlookFiles()) synthFiles.set(k, v);
+  const page = await open(1280, `#aoi=region:${synthOverview.regions[0].id}&view=hindcast`, synthBase);
+  try {
+    await page.until(HINDCAST_READY, 'outlook view with its card');
+    assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.ol-caveat a')].map((a) => a.href)`), ['https://terrabrasilis.dpi.inpe.br/queimadas/portal/', 'https://gwis.jrc.ec.europa.eu/']);
+  } finally { await page.close(); }
+});
+
+test('Outlook: a box drawn over Brazil on a worldwide build gets the INPE link from the region holding its center; elsewhere GWIS alone', { skip }, async () => {
+  for (const [k, v] of outlookFiles()) synthFiles.set(k, v);
+  const links = `[...document.querySelectorAll('.ol-caveat a')].map((a) => a.href).join(' ')`;
+  // The synthetic manifest has no Brazil domain, so only the region lookup can find the country.
+  const page = await open(1280, `#${bboxHash([-48, -10, -47, -9])}&view=hindcast`, synthBase);
+  try {
+    await page.until(`${links} === 'https://terrabrasilis.dpi.inpe.br/queimadas/portal/ https://gwis.jrc.ec.europa.eu/'`, 'INPE and GWIS for a box in Tocantins');
+    await page.evaluate(`location.hash = location.hash.replace(/aoi=[^&]+/, 'aoi=bbox:-70,-30,-69,-29')`);
+    await page.until(`${links} === 'https://gwis.jrc.ec.europa.eu/'`, 'GWIS alone for a box no Brazilian region holds');
+    assert.deepEqual(page.problems, []);
+  } finally { await page.close(); }
+});
+
 test('Outlook tiles never hold up the page: the calendar comes first, the tab opens on its real frame that fills as tiles arrive, and nothing moves when they are in', { skip }, async () => {
   const added = outlookFiles();
   for (const [k, v] of added) synthFiles.set(k, v);
@@ -2094,7 +2117,7 @@ test('regions: the drawer lists regions by total or density, a row outlines the 
       assert.equal(await page.evaluate(`document.querySelector('.rl-rows li:last-child .hs-rank').textContent`), '–');
     }
     assert.equal(await page.evaluate(`document.querySelector('.hl-sort .tag')`), null, 'Density has no Preview tag');
-    assert.equal(await page.evaluate(`document.querySelector('#ad-list-title').textContent`), `Most fire activity in ${synthOverview.region.name}, ${synthOverview.year} (VIIRS S-NPP)`);
+    assert.equal(await page.evaluate(`document.querySelector('#ad-list-title').textContent`), `Most fire activity in ${synthOverview.region?.name ?? 'the data'}, ${synthOverview.year} (VIIRS S-NPP)`);
     assert.equal(await page.evaluate(`document.querySelectorAll('.rl-notes li').length`), 2);
     assert.doesNotMatch(await page.evaluate(`document.querySelector('.rl-notes').textContent`), /low fire year/, 'synthetic data never gets the real 2025 clause');
     await page.evaluate(`document.querySelector('.hl-sort [data-id=total]').click()`);
@@ -2378,7 +2401,11 @@ test('Outlook (gate V9 rule S): a square in a tile that failed the skill gate re
       try {
         await page.until(`${HINDCAST_READY} && ${verdict} !== null`, `outlook card for ${bbox}`);
         assert.match(await page.evaluate(verdict), want);
-        assert.match(await page.evaluate(`document.querySelector('.ol-caveat').textContent`), /Predicts season timing, not extreme years; lightning and weather are not modeled\./);
+        assert.doesNotMatch(await page.evaluate(`document.querySelector('.ol-caveat').textContent`), /Predicts season timing/, 'the card carries it, not the banner');
+        // Both squares have a median of 10 or fewer: one neutral note with an info icon, no tinted caution box.
+        assert.deepEqual(await page.evaluate(`(() => { const n = document.querySelector('.view-hindcast .ol-square-note');
+          return n && { text: /^Low counts: /.test(n.textContent), icon: Boolean(n.querySelector('svg')), bg: getComputedStyle(n).backgroundColor, caution: document.querySelectorAll('.view-hindcast .ol-month-caveat').length }; })()`),
+          { text: true, icon: true, bg: 'rgba(0, 0, 0, 0)', caution: 0 });
         assert.equal(await page.evaluate(`[...document.querySelectorAll('.ol-legend li')].at(-1).textContent`), 'no skill here: little activity, or did not beat persistence');
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }

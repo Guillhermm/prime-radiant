@@ -114,7 +114,7 @@ export const mergeLive = (prev, next) => {
   const sources = [...nm.sources, ...(pm.merged_sources ?? []), { file: `live ${pm.fetched_at}`, records: null, has_type: false }];
   const manifest = buildLiveManifest({
     fetchedAt: nm.fetched_at, days, dayCounts, tiles: tileIds, sources: nm.sources, domain: nm.domain, baseUrl: nm.base_url,
-    stats: { merged_from: pm.fetched_at, merged_sources: sources.slice(nm.sources.length).slice(-60), ...(nm.static_mask ? { static_mask: nm.static_mask } : {}), ...(nm.share_domain ? { share_domain: nm.share_domain } : {}) },
+    stats: { merged_from: pm.fetched_at, merged_sources: sources.slice(nm.sources.length).slice(-60), ...(nm.static_mask ? { static_mask: nm.static_mask } : {}) },
   });
   for (const s of SENSORS) manifest.partial_days[s] = [...new Set([...manifest.partial_days[s], ...forcedPartial[s]])].filter((d) => source[s].has(d)).sort();
   const cov = Object.fromEntries(SENSORS.map((s) => [s, manifest.coverage[s]?.map(dayNumber) ?? null]));
@@ -154,7 +154,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     if (!next) throw new Error(`live-merge: no manifest in ${values.next}`);
     const merged = mergeLive(prev, next);
     const out = writeLive(merged, values.out);
-    for (const d of [merged.manifest.domain, merged.manifest.share_domain]) if (d) fs.copyFileSync(path.join(values.next, d.file), path.join(values.out, d.file));
+    for (const d of [merged.manifest.domain]) if (d) fs.copyFileSync(path.join(values.next, d.file), path.join(values.out, d.file));
     console.log(JSON.stringify({ prev: prev?.manifest.fetched_at ?? null, ...out }));
   })().catch((e) => { console.error(e.message); process.exit(1); });
 }

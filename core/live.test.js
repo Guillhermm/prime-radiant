@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { liveComparison, liveCaveats, isStale, liveSeriesFromTiles, type0Share, typeBiasStatement, LIVE_MIN_CELLS } from './live.js';
+import { liveComparison, liveCaveats, isStale, liveSeriesFromTiles } from './live.js';
 
 // Archive: November 2012..2021 (10 years) = 100,200,...,1000; other months 0. Series starts 2012-01.
 // Pool median 550, p25 325, p75 775 (type 7). Band uses VIIRS-era years only (2012-02 on).
@@ -21,17 +21,6 @@ const NOW = new Date('2026-11-15T12:00:00Z');
 const run = (live, o = {}) => liveComparison({ live, harmonized: archive(), tileShare: DOC, tiles: TILES, now: NOW, ...o });
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
 
-test('real daily-share table, when present, is 12 x 31 and cumulative', () => {
-  const f = new URL('./data/daily-share.json', import.meta.url);
-  if (!existsSync(f)) return;
-  const t = JSON.parse(readFileSync(f, 'utf8')).share;
-  assert.equal(t.length, 12);
-  for (const row of t) {
-    assert.equal(row.length, 31);
-    row.forEach((v, i) => { if (i) assert.ok(v >= row[i - 1]); });
-  }
-});
-
 test('month to date before day 10: running total and the share of the days counted, no expectation', () => {
   const r = run(day('2026-11-01', [2, 0, 5]), { fetchedAt: '2026-11-15T06:00:00Z' });
   const m = r.month;
@@ -47,7 +36,7 @@ test('month to date before day 10: running total and the share of the days count
   assert.equal(r.stale, false);
 });
 
-test('from day 10: expected so far = the area median x the share counted, band ±2 e_area at the latest error day', () => {
+test('from day 10: expected so far = the area median x the share counted, band ±k e_area at the latest error day (k 2.5 at day 10, else 2)', () => {
   const r = run(day('2026-11-01', Array(16).fill(1)));
   const b = r.month.band;
   assert.equal(b.kind, 'timing');
@@ -55,18 +44,18 @@ test('from day 10: expected so far = the area median x the share counted, band �
   b.median.forEach((v, i) => close(v, 550 * (i + 1) / 31));
   assert.deepEqual(b.p25.slice(0, 9), Array(9).fill(null), 'no band before the first error day');
   // e_area = √(e² + 10 / 550)
-  const w = (e) => 2 * Math.sqrt(e * e + 10 / 550);
-  close(b.p25[9], 550 * 10 / 31 * (1 - w(0.15)));
-  close(b.p75[13], 550 * 14 / 31 * (1 + w(0.15)));
-  close(b.p25[14], 550 * 15 / 31 * (1 - w(0.1)));
-  close(b.p75[15], 550 * 16 / 31 * (1 + w(0.1)));
+  const w = (k, e) => k * Math.sqrt(e * e + 10 / 550);
+  close(b.p25[9], 550 * 10 / 31 * (1 - w(2.5, 0.15)));
+  close(b.p75[13], 550 * 14 / 31 * (1 + w(2.5, 0.15)));
+  close(b.p25[14], 550 * 15 / 31 * (1 - w(2, 0.1)));
+  close(b.p75[15], 550 * 16 / 31 * (1 + w(2, 0.1)));
 });
 
 test('the timing band is floored at 0', () => {
   const doc = { error_days: [10, 15, 20], tiles: { x17y13: Array(12).fill(rowOf({ e: [0.6, 0.1, 0.05] })) } };
   const r = run(day('2026-11-01', Array(16).fill(1)), { tileShare: doc });
   assert.equal(r.month.band.p25[10], 0);
-  close(r.month.band.p75[10], 550 * 11 / 31 * (1 + 2 * Math.sqrt(0.36 + 10 / 550)));
+  close(r.month.band.p75[10], 550 * 11 / 31 * (1 + 2.5 * Math.sqrt(0.36 + 10 / 550)));
   assert.ok(r.month.band.p25[15] > 0);
 });
 
@@ -193,35 +182,15 @@ test('units must be snpp-equivalent: others are refused', () => {
   assert.throws(() => run({ ...day('2026-11-01', [1]), units: undefined }), /snpp-equivalent/);
 });
 
-test('small AOI: low confidence under the cell threshold, null when unknown', () => {
-  const w = Array(7).fill(1);
-  assert.equal(run(day('2026-11-01', w, { cells: LIVE_MIN_CELLS - 1 })).lowConfidence, true);
-  assert.equal(run(day('2026-11-01', w, { cells: LIVE_MIN_CELLS })).lowConfidence, false);
-  assert.equal(run(day('2026-11-01', w)).lowConfidence, null);
-});
-
-test('type filter: without a table the value stays and the month bias is stated; with one it is scaled', () => {
-  const plain = run(day('2026-11-01', [10]));
-  assert.equal(plain.typeAdjusted, false);
-  assert.equal(plain.typeBias, typeBiasStatement(11));
-  assert.match(plain.typeBias, /0\.4% to 1\.5%/);
-  assert.deepEqual(plain.month.live.values, [10]);
-  const t0 = Array(12).fill(0.98);
-  const adj = run(day('2026-11-01', [10]), { type0Share: t0 });
-  assert.equal(adj.typeAdjusted, true);
-  assert.equal(adj.typeBias, null);
-  assert.deepEqual(adj.month.live.values, [9.8]);
-  assert.match(typeBiasStatement(3), /3% to 10%/);
-  assert.match(typeBiasStatement(1), /not measured/);
-});
-
-test('type0Share: per calendar month ratio, VIIRS era, null when no detections', () => {
-  const all = { start: '2012-01', values: [10, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
-  const t0 = { start: '2012-01', values: [9, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
-  const r = type0Share(all, t0);
-  assert.equal(r[0], 0.5); // 2012-01 is before the VIIRS era and out; 2013-01 = 10 / 20
-  assert.equal(r[1], 19 / 20); // Feb 2012 9/10 + Feb 2013 10/10
-  assert.equal(r[5], null);
+test('low confidence follows the timing: few expected fire-cell-days is low, a usual area is not, nothing assessed is null', () => {
+  const w = Array(16).fill(1);
+  const few = run(day('2026-11-01', w), { harmonized: { ...archive(), values: archive().values.map((v) => v / 10) } });
+  assert.equal(few.timing.reason, 'few');
+  assert.equal(few.lowConfidence, true);
+  assert.ok(few.lowConfidenceReasons.includes('few fire-cell-days expected here'));
+  assert.ok(!few.lowConfidenceReasons.some((r) => /300/.test(r)), 'the cutoff is named once, in the live subtitle');
+  assert.equal(run(day('2026-11-01', w)).lowConfidence, false);
+  assert.equal(run(day('2026-11-01', Array(16).fill(null))).lowConfidence, null);
 });
 
 test('liveSeriesFromTiles: NOAA-20 x K inside the bbox; partial, uncovered and fetch days are null', () => {

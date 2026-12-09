@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { areaError, areaMonth, liveTiming, timingBand, TIMING } from './tile-share.js';
+import { areaError, areaMonth, liveTiming, seasonShift, timingBand, TIMING } from './tile-share.js';
 import { validateDailyShare } from './schema.js';
 
 const ramp = (a) => Array.from({ length: 31 }, (_, i) => Math.min(1, +(a * (i + 1)).toFixed(3)));
@@ -68,15 +68,18 @@ test('liveTiming on production rows: Brazil in September, Punjab at the October 
   assert.equal(liveTiming(doc, { tiles: ['x25y12'], month: 11, day: 15 }).usable, true);
 });
 
-test('timingBand: expected x (1 ∓ 2 e_area), e_area = √(e² + 10 / area median), floored at 0', () => {
-  assert.equal(TIMING.bandK, 2);
+test('timingBand: expected x (1 ∓ k e_area), k 2.5 at error day 10 and 2 at 15 and 20, e_area = √(e² + 10 / area median), floored at 0', () => {
+  assert.deepEqual({ ...TIMING.bandK }, { 10: 2.5, 15: 2, 20: 2 });
   assert.equal(TIMING.areaNoise, 10);
   // A small area (median 50): e_area = √(0.01 + 0.2) = 0.458, well above e.
   const small = areaError(0.1, 50);
   assert.ok(Math.abs(small - Math.sqrt(0.21)) < 1e-12 && small > 0.4);
-  const b = timingBand(100, 0.1, 50);
+  const b = timingBand(100, 0.1, 50, 15);
   assert.ok(Math.abs(b.hi - 100 * (1 + 2 * small)) < 1e-9);
   assert.equal(b.lo, 100 * (1 - 2 * small));
+  const early = timingBand(100, 0.1, 50, 10);
+  assert.ok(Math.abs(early.hi - 100 * (1 + 2.5 * small)) < 1e-9, 'day 10 is wider');
+  assert.equal(timingBand(100, 0.1, 50).hi, timingBand(100, 0.1, 50, 20).hi, 'day 20 is the default');
   // A large area (median 100,000): e_area ≈ e.
   assert.ok(Math.abs(areaError(0.1, 1e5) - 0.1) < 1e-3);
   const big = timingBand(100, 0.1, 1e5);
@@ -101,4 +104,28 @@ test('validateDailyShare: a good document, then each way a month can be wrong', 
   assert.deepEqual(codes(validateDailyShare({ ...doc({}), unit: 'x', schema: 2 })), ['BAD_SCHEMA', 'BAD_FIELD']);
   assert.deepEqual(codes(validateDailyShare({ ...doc({}), error_days: [] })), ['BAD_FIELD']);
   assert.deepEqual(codes(validateDailyShare(null)), ['NOT_OBJECT']);
+});
+
+test('seasonShift: onset at twice the previous month, retreat at half, nothing when both are under 10% of the peak or the tile has no table', () => {
+  const exps = [10, 10, 10, 10, 10, 20, 100, 400, 100, 30, 10, 10];
+  const d = { tiles: { x1y1: exps.map((exp) => ({ exp })) } };
+  const at = (m) => seasonShift(d, 'x1y1', m);
+  assert.equal(at(6), null, 'both under 10% of the 400 peak is not a shift, even at twice');
+  assert.equal(at(7), 'onset', '100 over 20');
+  assert.equal(at(8), 'onset', '400 over 100');
+  assert.equal(at(9), 'retreat', '100 under half of 400');
+  assert.equal(at(10), 'retreat', '30 under half of 100');
+  assert.equal(at(11), null, '30 to 10 is a retreat in ratio, but both are under 40, 10% of the peak');
+  assert.equal(at(1), null, 'December 10 to January 10');
+  assert.equal(seasonShift(d, 'x9y9', 7), null, 'no table for the tile');
+  assert.equal(seasonShift(null, 'x1y1', 7), null);
+  const gap = { tiles: { x1y1: exps.map((exp, i) => (i === 6 ? null : { exp })) } };
+  assert.equal(seasonShift(gap, 'x1y1', 7), null, 'a month without a table counts as 0: 0 after 20, both under 10% of the peak');
+  assert.equal(seasonShift(gap, 'x1y1', 8), 'onset', 'a previous month without a table counts as 0: 400 after 0');
+  const dead = { tiles: { x1y1: [null, null, null, { exp: 50 }, { exp: 400 }, { exp: 300 }, null, null, null, null, null, null] } };
+  assert.equal(seasonShift(dead, 'x1y1', 4), 'onset', 'a season after months without fire starts where the table does');
+  assert.equal(seasonShift(dead, 'x1y1', 7), 'retreat');
+  assert.equal(seasonShift(dead, 'x1y1', 9), null, 'two months without fire');
+  const wrap = { tiles: { x1y1: [200, 100, 10, 10, 10, 10, 10, 10, 10, 10, 10, 50].map((exp) => ({ exp })) } };
+  assert.equal(seasonShift(wrap, 'x1y1', 1), 'onset', 'January reads December as the previous month');
 });

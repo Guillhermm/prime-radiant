@@ -52,7 +52,7 @@ export const regionList = ({ regions, sort, year, synthetic = false, scopeName, 
     head,
     h('ol', { class: 'ad-rows rl-rows', 'data-kind': 'regions' }, rows.map((r) => h('li', {}, r))),
     footnote,
-    h('ul', { class: 'rl-notes' }, REGION_COPY.notes(year, { synthetic }).map((t) => h('li', { text: t }))));
+    h('ul', { class: 'rl-notes' }, REGION_COPY.notes(year, { synthetic, scope: scopeName }).map((t) => h('li', { text: t }))));
   const press = (id) => rows.forEach((r) => r.setAttribute('aria-pressed', String(Boolean(id) && r.dataset.region === id)));
   press(pressed);
   return { el, rows, press };

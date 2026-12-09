@@ -53,30 +53,31 @@ not checked end to end), **assumption** (a choice the team made) or **unverified
 
 ## 2b. Spatial domain
 
-- Every input, history and 2026 alike, is clipped by point-in-polygon to one Brazil
-  outline (Natural Earth admin-0 10m, v5.1.2, public domain; `pipeline/domain/`). A
-  0.1 degree cell is in the domain when it intersects the outline; outside, every value
-  is null (no data), never 0. **Assumption**: the FIRMS country files use a border close
-  to Natural Earth's; detections between the two lines are dropped and counted.
+- The default build is worldwide: nothing is clipped and no domain is written. The optional
+  Brazil build (`--scope brazil`, `docs/data.md`) clips every input, history and 2026 alike,
+  by point-in-polygon to one Brazil outline (Natural Earth admin-0 10m, v5.1.2, public domain;
+  `pipeline/domain/`). A 0.1 degree cell is in the domain when it intersects the outline;
+  outside, every value is null (no data), never 0. **Assumption**: the FIRMS country files
+  use a border close to Natural Earth's; detections between the two lines are dropped and counted.
 
 ## 2c. Regions (M4-G1, gate V6)
 
-- A region is one admin-1 polygon (`pipeline/domain/brazil-admin1.geojson`, Natural Earth
-  10m v5.1.2, id `iso_3166_2`). Its mask is a set of grid cells (`core/regions.js`).
+- A region is one admin-1 polygon (the worldwide build reads the Natural Earth 10m v5.1.2
+  admin-1 file, the Brazil build `pipeline/domain/brazil-admin1.geojson`; id `iso_3166_2`). Its mask is a set of grid cells (`core/regions.js`).
   Polygons that share an `iso_3166_2` id form one region (the global file has 50 such ids, such as
   the nine cantons coded BA-BIH), named by their distinct names ("Southern Darfur / Eastern Darfur").
 - Every region is built at 0.1 degrees, Amazonas included: it owns the 0.1 degree cells whose
   **center** it contains. A cell goes to the first region (file order) that contains its center,
   so no cell is counted for two regions and the regions never overlap. (A 1 degree majority
   variant for large regions was dropped: it double-counted 1,773 fire-cell-days.)
-- Some coastal and border cells belong to no state, so the states do not add up to Brazil
-  (the domain cells outside every admin-1 polygon; see `docs/data.md`). Never add regions up to a country.
+- Some coastal and border cells belong to no state, so the states do not add up to the country total
+  (the cells outside every admin-1 polygon; see `docs/data.md`). Never add regions up to a country.
 - Ranking value: the one sensor and year of the overview (section above), summed over the mask by
   `seriesForAoi(..., {mask})`, so the number in the list is the number the region shows when
   opened. Observed counts, no harmonization factor.
 - Density is per km2, not per cell: `area_km2` is the sum over the region's in-domain 0.1 degree
   cells of (0.1 x 111.32 km)^2 x cos(center latitude), and the app shows fire-cell-days per
-  1,000 km2. It is our own measure (INPE publishes totals only). Since gate V11 the calendar's color
+  1,000 km2. It is our own measure (national agencies usually publish totals only). Since gate V11 the calendar's color
   density uses the same unit over the area's counted cells (`areaKm2` in `core/aggregate.js`,
   `web/src/bins.js`); see section 2d.
 - Gate V6 (2026-11-17, accepted with caveats): membership and the per-km2 divisor are the changes above;
@@ -322,12 +323,14 @@ The `hotspots/` files (docs/data.md) are the FIRMS detections themselves for the
   app does not know the area's share of a tile (the earlier Brazil method used one national table, no tile weights).
   Expected so far = the area's median of the same calendar month in earlier VIIRS-era years (the season's pool)
   x the sum of the share increments of the days counted. For whole tiles that median is close to Σ exp (ratio:
-  median 1.006, 0.977 to 1.067 from p10 to p90). The band is expected x (1 ∓ 2 e_area), floored at 0, with
-  e_area = √(e² + 10 / area median) and e the exp-weighted mean of the tiles' `e` at the latest error day not
-  after the day (none before day 10). The second term widens the band for areas smaller than a tile, which count
-  fewer fires: with each year left out, ±2e covered about 80% of years at day 15 for whole tiles but only 57-72%
-  for areas inside one tile, while ±2 e_area covers 83-88% in every size class. The constant 10 was fitted on
-  Brazil only, so it is supported, not verified elsewhere. The gate still uses the tile e (at most 0.20). The band
+  median 1.006, 0.977 to 1.067 from p10 to p90). The band is expected x (1 ∓ k e_area), floored at 0, with
+  k = 2.5 when the latest error day used is 10 and 2 at days 15 and 20, e_area = √(e² + 10 / area median) and e the
+  exp-weighted mean of the tiles' `e` at the latest error day not after the day (none before day 10). The second
+  term widens the band for areas smaller than a tile, which count fewer fires. Refit worldwide on 2026-12-09 (S-NPP, every
+  country, 2012-2025, 214 tiles, 409,818 leave-one-year-out tests): the constant 10 stays, and the band covers 87% of the
+  tested year-months overall; by box size (1° / 2° / 5° / tile / several tiles) 88 / 84 / 85 / 91 / 88%; by region 84-91% in most, Kazakhstan 96%, India weakest at 80% (76% for 1° boxes). Not checked in that test: the static-source mask, NOAA-20 x K, the
+  overlapping nested boxes (the tests are not independent), and the S-NPP median stands in for the app's harmonized
+  area median. The earlier Brazil-only fit (83-88%) is superseded. The gate still uses the tile e (at most 0.20). The band
   reflects only the timing within the month, not year-to-year variation in the monthly total. `liveTiming` (`core/tile-share.js`) shows the expectation only when
   every condition holds, on the day of the last complete day:
   - every tile has a table for this month (n >= 5);
@@ -340,20 +343,16 @@ The `hotspots/` files (docs/data.md) are the FIRMS detections themselves for the
   why: "Too early in the month", "Fire season starting", "Boreal region", "Too few fires expected here" (no table,
   under 300, or no error measured; an area touching any tile without a table for the month gets this too, which is
   conservative), "Timing too irregular here" (e over 0.20), or "Usual timing unavailable" (the
-  file did not load: shown as a caution with a Try again button; the other reasons are a neutral note). With the expectation the caveat reads "Expected so far is approximate. Projection assumes
+  file did not load: shown as a caution with a Try again button; the other reasons are a neutral note). With `few` the subtitle adds "This area has under 300 fire-cell-days in a usual month.", or, once the running total has reached 300, "This area usually has under 300 fire-cell-days in {Month}; this month is already above that, so it cannot be projected."; the cutoff is named nowhere else. With the expectation the caveat reads "Expected so far is approximate. Projection assumes
   the usual timing within the month; an early or late start, one large fire or few detections can move the final
-  total well away from it." Before gate V12 B the month to date used the national Brazil table
-  (`core/data/daily-share.json`, gate V3 L1) and only areas mostly inside Brazil got it.
-- **Low confidence**: K not usable (method 4.2), more than a third of the days so far missing, fewer than 7 days so far in the month (about 8% error at p90 with one of 7 days missing), or an area under 2,000 in-domain 0.1 degree cells (about 20,000 km2, an internal choice not
-  yet validated; the Pantanal was 25-30% off either way).
-- **Type filter**: with the static-source mask (gate G2) published next to the archive tiles, the live
-  job drops NRT records in masked cells instead (manifest `static_mask`), and no type scaling is applied.
+  total well away from it." Before gate V12 B the month to date used one national Brazil table and only areas mostly inside Brazil got it.
+- **Low confidence**: K not usable (method 4.2), more than a third of the days so far missing, fewer than 7 days so far in the month (about 8% error at p90 with one of 7 days missing), or no expectation because the area usually has under 300 fire-cell-days in the month (timing reason `few`). The earlier cell-count cutoff (2,000 in-domain cells) is retired.
+- **Type filter**: the live job needs the static-source mask (gate G2) published next to the archive tiles and
+  drops NRT records in masked cells instead (manifest `static_mask`); no type scaling is applied. When the
+  published data version has no mask, the job keeps the live data as it was, and the app does not show a live
+  build whose manifest lacks `static_mask`.
   Measured on 2024 VIIRS archive cell-days outside the mask, all types over type 0 only: Algeria 1.0035,
-  Iraq 1.0009, Nigeria 1.0003, Angola 1.0000, India 1.0007, Brazil 1.0015 (gate V5). Without the mask,
-  live values are multiplied by the archive's type-0 share of their calendar month,
-  `core/data/type0-share.json` (S-NPP archive 2012-2025 over Brazil, 0.94 in April to 0.99 in October;
-  an assumption, stated on screen). Without either, `liveComparison` keeps the values and states the
-  per-month bias (`typeBiasStatement`).
+  Iraq 1.0009, Nigeria 1.0003, Angola 1.0000, India 1.0007, Brazil 1.0015 (gate V5).
 - **Live starting mid-month**: days of the current month before the first live day are not observed
   (`daysNotObserved`), skipped like a missing day, and the band uses only the days counted. Under 7
   counted days (`LIVE_MIN_COUNTED_DAYS`) the month is null with a reason; otherwise it is low confidence.
@@ -363,8 +362,8 @@ The `hotspots/` files (docs/data.md) are the FIRMS detections themselves for the
   total since {first day counted} only ({days} not observed). Not a monthly total, no comparison to past years.
   Static heat sources are masked from the archive; newer flares or eruptions can leak in." (gate V5 addendum,
   2026-11-16). Once a whole live month exists it is compared against past years and the running total becomes a
-  note. Without the mask, Brazil only (the live build is clipped to the Brazil domain). Partial days are found on
-  global record counts, before any clip. The live manifest's `share_domain` is no longer read by the app.
+  note. Partial days are found on
+  global record counts, before any clip.
 - **Wording**: approximate; NOAA-20 scaled to S-NPP; near-real-time; unfiltered by type; last complete
   day; S-NPP NRT ended 2026-11-02; FIRMS documentation says an Earthdata Login is required; the
   archive follows after a 2-3 month lag (FIRMS FAQ). Caveat items `live-*` in `core/caveats.js`.
@@ -384,13 +383,15 @@ The `hotspots/` files (docs/data.md) are the FIRMS detections themselves for the
 
 ## 7. Fire outlook (experimental)
 
-M4-K2, gate V4 passed with caveats after fixes O1-O5 (`docs/gates/V4.md`). The web app's Outlook tab shows the current outlook (gate V7) and the December 2025 hindcast (gate V5), copy in `web/src/outlook-copy.js` (the medians' years come from the manifests' `median_years` and the near-real-time lines from the outlook manifest's `nrt_months`; the December 2025 reference scores and the per-calendar-month season caveats (`SEASON_CAVEATS`, gate V5) are written by hand; they describe Brazil, so only squares inside the box 74-34 W, 34 S-6 N get them). The outlook covers wherever the published outlook has tiles, with no Brazil clip in the app. Wherever a chance is shown (the card and the caveat box) the app adds the physical-plausibility condition from gate V9 C3: "Predicts season timing, not extreme years; lightning and weather are not modeled." A square whose tile passed adds "This 10° area beat persistence in 2022-2025." (years from `report.json` `test`); the app never shows a tile's BSS or calls it accuracy, because choosing tiles on 2022-2025 inflates their score (math re-check of V9 C3). The map has one hatch for no-skill squares; its key reads "no skill here: little activity, or did not beat persistence" once a square's tile failed the skill gate, else "no skill here". The tab appears only when data/outlook loads, and data/outlook is not published yet, so production has no Outlook tab. Code: `core/outlook.js` (features, logistic regression, scores, bootstrap), `core/outlook-gbt.js` (boosted trees), `pipeline/outlook.js` (CLI), the shipped model and its metrics in `core/data/outlook-model.json` (field `model` says which).
+M4-K2, gate V4 passed with caveats after fixes O1-O5 (`docs/gates/V4.md`). The web app's Outlook tab shows the current outlook (gate V7) and the December 2025 hindcast (gate V5), copy in `web/src/outlook-copy.js` (the medians' years come from the manifests' `median_years` and the near-real-time lines from the outlook manifest's `nrt_months`; the December 2025 reference scores are written by hand; the season notes come from each tile's own daily-share.json, below). The outlook covers wherever the published outlook has tiles, with no Brazil clip in the app. Wherever the card or the chance map shows a chance (the map in its legend) the app adds the physical-plausibility condition from gate V9 C3: "Predicts season timing, not extreme years; lightning and weather are not modeled." A square whose tile passed adds "This 10° area beat persistence in 2022-2025." (years from `report.json` `test`); the app never shows a tile's BSS or calls it accuracy, because choosing tiles on 2022-2025 inflates their score (math re-check of V9 C3). The map has one hatch for no-skill squares; its key reads "no skill here: little activity, or did not beat persistence" once a square's tile failed the skill gate, else "no skill here". The tab appears only when data/outlook loads, and data/outlook is not published yet, so production has no Outlook tab. Code: `core/outlook.js` (features, logistic regression, scores, bootstrap), `core/outlook-gbt.js` (boosted trees), `pipeline/outlook.js` (CLI; `--model-out <file>` writes the fitted model and its metrics, field `model` says which; nothing in the app reads that file, so none is committed).
 
 - **What it predicts**: per 1 deg cell, the probability that the target month's fire-cell-days are above the cell's baseline median (section 5) for that calendar month. Not ignitions, not fire danger. It uses no rainfall, weather or drought data, so the default model cannot see rain onset, ENSO or policy changes and misses turning points. For fire danger see INPE Risco de Fogo or GWIS.
-- **Required UI wording (V4)**: "Experimental. Chance that next month's hotspot activity in this 1 deg cell is above its usual (median) level, learned only from past satellite hotspot counts. No rainfall, weather or drought data. Not a fire-danger rating or a count of fires. For fire danger, see INPE Risco de Fogo or GWIS." Add to it: "Less reliable in transition months (Oct-Dec, Feb-Apr), when rain onset or retreat, which this model cannot see, decides the month." and "Issued <issued_at date>, based on data to <based_on_data_to>." In `hindcast` mode name the target month ("the chance that <target_month>'s ...") instead of "next month's". Never "fire risk" or "fire forecast".
-- **Where it is weaker**: persistence is strong in the dry season and weak at the transitions (damped persistence by target month: Jul 0.35, Aug 0.38, Sep 0.39, Nov 0.25, Feb 0.13, Mar 0.17; gate V4 recomputation), so the model is less reliable in Oct-Dec and Feb-Apr.
+- **Required UI wording (V4)**: "Experimental. Chance that next month's hotspot activity in this 1 deg cell is above its usual (median) level, learned only from past satellite hotspot counts. No rainfall, weather or drought data. Not a fire-danger rating or a count of fires. For fire danger, see GWIS." (the app adds INPE Risco de Fogo only for an area known to be in Brazil: a region of Brazil, a Brazil build, or a drawn box whose center lies in a Brazilian region, by the overview regions' boxes and, where boxes of two countries overlap, their 0.1° masks). Add to it, per square, the season shift note below and the low-count note, and "Issued <issued_at date>, based on data to <based_on_data_to>." In `hindcast` mode name the target month ("the chance that <target_month>'s ...") instead of "next month's". Never "fire risk" or "fire forecast".
+- **Where it is weaker**: persistence is strong in the dry season and weak at the transitions (damped persistence by target month: Jul 0.35, Aug 0.38, Sep 0.39, Nov 0.25, Feb 0.13, Mar 0.17; gate V4 recomputation), so the model is less reliable where the season starts or ends.
+- **Season shift note (per 10° tile, `seasonShift` in `core/tile-share.js`)**: read from the published `daily-share.json` `exp` (the tile's expected fire-cell-days per calendar month, S-NPP 2012-2025), for the tile that holds the square, so no area combining is needed. A month is an onset when its exp is at least twice the previous month's and a retreat when it is at most half; a month where both values are under 10% of the tile's peak exp is ignored. The note reads "The fire season usually starts in {Month} here" or "usually ends in {Month} here" (the month named is the target month, where activity at least doubles or halves), followed by ", so last month says less about this one." This is an empirical definition, not a published one. Giglio et al. 2006 (doi:10.1029/2005JG000142) define the season as the months at or above 10% of the annual mean; on VIIRS that test flagged only 4% of month pairs and missed Punjab's May and October, which that paper itself confirms, so it was not used. Pooled lag-1 correlation of the monthly series is .32 [.29, .35] in flagged months against .37 [.35, .39] in the others. Accepted with caveats. A month without a table (fewer than 5 years with fires) counts as exp 0, as in the validation run, so a season that starts after months without fire still gets its onset; a tile without any table shows no note. It applies to hindcast months too.
+- **Low-count note**: a square whose median for the target month is 10 fire-cell-days or fewer gets "Low counts: ...". Both notes share one neutral note under the chance (info icon, muted text); the tinted caution box is kept for failures. The cutoff of 10 is an assumption, not a measured threshold.
 - **Series**: VIIRS era only, no MODIS x R. S-NPP as observed; NOAA-20 x K where S-NPP is partial or ended (K = 0.984, one scalar); months partial for the supplying sensor are null. Medians come from `baseline()` (5-year minimum), so the first usable target is 2018-02: **3 training years** (2018-02 to 2020-12).
-- **Latest months (O3)**: after the archive ends, `--live` adds monthly values from the live tiles: NOAA-20 detections of the counted days, summed per 1 deg cell, x K x the calendar month's type-0 share (`core/data/type0-share.json`), divided by the daily-share increments of the counted days (`core/data/daily-share.json`), so a month with skipped partial days is scaled to a whole month, as `core/live.js`. A month with more than a third of its days missing, or not ended before the fetch day, is not usable. The target is the month after the latest complete month. If the newest usable month is older than that, the output is labeled `hindcast` and says which months it covers. Live months are never mixed into the training or test data (all before 2026).
+- **Latest months (O3)**: after the archive ends, `--live` adds monthly values from the live tiles: NOAA-20 detections of the counted days, summed per 1 deg cell, x K, divided by the share of the cell's 10 deg tile month that the counted days normally hold (the `s` curve of the build's `daily-share.json`, used only where the tile-month passes the timing rule of section 6b, else an even share over the days), so a month with skipped partial days is scaled to a whole month. No type scaling is applied: live builds carry the static-source mask, and a live build without it is not used. A month with more than 3 days missing, or not ended before the fetch day, is not usable (a tighter cap than the app's one third, because the share is applied per tile). The target is the month after the latest complete month. If the newest usable month is older than that, the output is labeled `hindcast` and says which months it covers. Live months are never mixed into the training or test data (all before 2026).
 - **Every output** (manifest, report, each tile) carries `target_month`, `last_observed_month`, `issued_at` (passed in by the CLI, no clock in pure code) and `based_on_data_to` (last day of `last_observed_month`); the manifest also carries `mode` (`forecast` or `hindcast`).
 - **Features** (own data only, standardized): this month's anomaly `log1p(v) - log1p(median)`; mean anomaly of the last 3 months; sin and cos of the target month; `log1p` of the target month's median; the target calendar month's anomaly one year earlier. Missing any input drops the sample.
 - **Model**: logistic regression, full-batch gradient descent, L2 = 1e-3, 400 iterations, lr 0.5, zero start: deterministic, no random seed needed. Trained on cells with median above 0.
@@ -422,7 +423,7 @@ M4-K2, gate V4 passed with caveats after fixes O1-O5 (`docs/gates/V4.md`). The w
 
   The skill over a calibrated persistence is real but small. The first version's 0.37 was against 0/1 persistence and is withdrawn. The V4 gate's own check (recomputation, all samples, other bootstrap) reported 0.040 (0.027-0.054) vs persistence and 0.124 (0.104-0.146) vs constant. In cells with median 1 or less the model is worse than both references, which is why they are labeled `no-skill`.
 - **Limits**: one region, one split, 3 training years, a base rate that is not stationary; cells are not independent (the bootstrap blocks by tile x year but not neighbors across tiles); the model is trained once and not refit as months arrive. The 2026-08 month could be checked against MODIS only (V4): one month, not a skill test. **Next step**: climate drivers (rainfall, temperature, humidity, fuel dryness).
-- **Run**: `node pipeline/outlook.js --data data/brazil --live data/live --out data/outlook --model-out core/data/outlook-model.json`. Add `--model gbt|logistic|auto` (default `gbt`). Output (manifest and report also carry `model`): `manifest.json`, `report.json`, `tiles/<id>.json` = `{target_month, last_observed_month, issued_at, based_on_data_to, cell[], p[], no_skill[], median[]}` (`median` is the cell's baseline median for the target month, the "usual" level).
+- **Run**: `node pipeline/outlook.js --data data/brazil --live data/live --out data/outlook`. Add `--model gbt|logistic|auto` (default `gbt`). Output (manifest and report also carry `model`): `manifest.json`, `report.json`, `tiles/<id>.json` = `{target_month, last_observed_month, issued_at, based_on_data_to, cell[], p[], no_skill[], median[]}` (`median` is the cell's baseline median for the target month, the "usual" level).
 - **Hindcast with observed outcome**: `hindcast/manifest.json` and `hindcast/tiles/<id>.json` = `{target_month, based_on_data_to, trained_to, cell[], p[], no_skill[], observed[], median[], value[]}` for the latest target month of the test window (2025-12 on the 2026-11 build), predicted by the shipped model trained to 2020-12, so out of sample. `observed` is 1 when the month's fire-cell-days (`value`) were above `median`, else 0; `no_skill` as above. Cells with a median of 0 have no outcome and are absent. The manifest gives counts, `share_above_median`, the cells with p at least 0.5 and how many of them were above (`p_ge_half_hit_share`), and the Brier score of that month over all cells and over the non-`no_skill` cells. Single-month counts only: no skill score, no interval. 2026-11 run (2025-12): 662 cells, 230 above median (34.7%); 202 cells with p >= 0.5, 110 of them above (54.5%); Brier 0.2192 (0.2188 on the 609 skill cells).
 
 ## 8. Open questions

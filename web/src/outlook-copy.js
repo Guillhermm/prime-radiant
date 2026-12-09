@@ -26,15 +26,8 @@ export const MONTH_FACTS = {
   },
 };
 
-/** Gate V5 season caveats, by calendar month (1-12), so any year's December or January gets its own. */
-export const SEASON_CAVEATS = {
-  12: "December is late season in the Northeast and after the rains begin in central Brazil, so 'usual' means very different amounts of fire from region to region.",
-  1: 'January is the rainy season across most of Brazil but the start of the dry season in the far north. Less reliable here.',
-};
-export const seasonCaveat = (ym) => SEASON_CAVEATS[Number(ym.slice(5, 7))] ?? null;
-// The season caveats describe Brazil; a 1° square outside this box does not get them.
+// The box of the Amazon example (view-data.js nearBrazil); the outlook's season notes come from each tile's own timing.
 export const BRAZIL_BOX = [-74, -34, -34, 6];
-export const inBrazilBox = (w, s) => w >= BRAZIL_BOX[0] && w < BRAZIL_BOX[2] && s >= BRAZIL_BOX[1] && s < BRAZIL_BOX[3];
 
 /** "Aug-Oct 2026", "Oct 2026" or "Nov 2025-Feb 2026" for a [first, last] pair of "YYYY-MM". */
 export const monthSpan = ([a, b]) => {
@@ -44,8 +37,6 @@ export const monthSpan = ([a, b]) => {
   return `${short(a)} ${a.slice(0, 4)}-${short(b)} ${b.slice(0, 4)}`;
 };
 
-// Transition months, when rain onset or retreat decides the month (method.md section 7, gate V4).
-export const isTransition = (ym) => [10, 11, 12, 2, 3, 4].includes(Number(ym.slice(5, 7)));
 const fullDay = (d) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}`;
 
 export const COPY = {
@@ -53,7 +44,7 @@ export const COPY = {
   tagExperimental: 'Experimental',
   tagKind: (m) => (m.live ? 'Outlook' : 'Hindcast'),
   title: (m) => (m.live
-    ? `${monthName(m.target)} outlook, from data through ${fullDay(m.basedOn)} (does not include fires detected so far this month).${isTransition(m.target) ? ` ${MONTHS[Number(m.target.slice(5, 7)) - 1]} is a transition month; low confidence.` : ''}`
+    ? `${monthName(m.target)} outlook, from data through ${fullDay(m.basedOn)} (does not include fires detected so far this month).`
     : m.checked ? `Hindcast for ${monthName(m.target)}, checked against what happened` : `Hindcast for ${monthName(m.target)}, not checked: our archive ends ${monthName(m.archiveEnd)}.`),
   definition: (m, checked = null) => (m.live
     ? `An outlook runs the model on the latest complete month.${checked ? ` The ${monthName(checked.target)} hindcast shows how the same model did on a month we can check.` : ''}`
@@ -73,6 +64,8 @@ export const COPY = {
   caveat: (m) => `Chance that ${monthName(m.target)} hotspot activity in this 1° square is above its usual (median) level, learned only from past satellite hotspot counts. No rainfall, weather or drought data. Not a fire-danger rating or a count of fires. For fire danger, see `,
   linkInpe: { text: 'INPE Risco de Fogo', href: 'https://terrabrasilis.dpi.inpe.br/queimadas/portal/' },
   linkGwis: { text: 'GWIS', href: 'https://gwis.jrc.ec.europa.eu/' },
+  // GWIS is the fire-danger link everywhere; INPE Risco de Fogo only for an area known to be in Brazil.
+  dangerLinks: (inBrazil) => (inBrazil ? [COPY.linkInpe, COPY.linkGwis] : [COPY.linkGwis]),
 
   mapTitle: (m, layer) => (layer === 'happened' ? `What happened, ${monthName(m.target)}` : `Chance of above-usual activity, ${monthName(m.target)}`),
   mapSub: (m, layer) => (m.live ? `1° squares · data through ${dayName(m.basedOn)}` : layer === 'happened' ? `1° squares · outcome, ${monthName(m.target)}` : `1° squares · model trained on years to ${m.trainedTo.slice(0, 4)}`),
@@ -117,7 +110,10 @@ export const COPY = {
   outside: 'The outlook has no squares in this area.',
   noSquares: 'No outlook squares fall in this area.',
   notChecked: (m) => (m.live ? `Not checked yet: ${monthName(m.target)} is still under way.` : `Not checked: our archive ends ${monthName(m.archiveEnd)}.`),
-  lowConfidence: 'Low confidence.',
+  // Per-tile season shifts (method.md section 7): the month a tile's usual activity at least doubles or at most halves.
+  seasonShift: (kind, ym) => `The fire season usually ${kind === 'onset' ? 'starts' : 'ends'} in ${MONTHS[Number(ym.slice(5, 7)) - 1]} here, so last month says less about this one.`,
+  // The cutoff of 10 is an assumption, not a measured threshold.
+  lowCount: 'Low counts: this square usually has 10 fire-cell-days or fewer in this month, so a few detections decide the outcome. The cutoff of 10 is an assumption.',
   barStart: '0%',
   barMid: '50% even chance',
   barEnd: '100%',

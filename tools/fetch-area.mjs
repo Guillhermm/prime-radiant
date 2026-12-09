@@ -1,7 +1,7 @@
 // Fills the archive gap after the yearly country files with the FIRMS area API (needs MAP_KEY in the
 // environment or in .env; the key is never logged, written or left in an error message).
 //   node tools/fetch-area.mjs --from 2026-01-01 --to 2026-10-31 [--out raw/area] [--delay 1500]
-//       [--world | --bbox w,s,e,n]   (default: the Brazil domain box)
+//       [--world | --brazil | --bbox w,s,e,n]   (default: the whole world; --brazil is the Brazil domain box)
 // Pacing: before each request the key's transaction count is read from /mapserver/mapkey_status; when the
 // request (estimated at TX_PER_DAY_WORLD per day and product for the whole world, 1 per day otherwise)
 // would push the 10-minute window over its limit, the run polls until it fits.
@@ -200,21 +200,26 @@ export const domainBbox = async (file = 'pipeline/domain/brazil.geojson') => {
   return [r(w, 'floor'), r(s, 'floor'), r(e, 'ceil'), r(n, 'ceil')];
 };
 
+/** The box to fetch from the CLI flags: the world unless --brazil or --bbox says otherwise. */
+export const chooseBbox = async ({ world = false, brazil = false, bbox } = {}) => {
+  const custom = bbox?.split(',').map(Number);
+  if (Number(world) + Number(brazil) + Number(!!bbox) > 1 || (custom && !(custom.length === 4 && custom.every(Number.isFinite)))) {
+    throw new Error('fetch-area: use at most one of --world, --brazil and --bbox w,s,e,n (four numbers)');
+  }
+  return brazil ? domainBbox() : custom ?? WORLD_BBOX;
+};
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { values } = parseArgs({ options: { from: { type: 'string' }, to: { type: 'string' }, out: { type: 'string', default: 'raw/area' }, delay: { type: 'string', default: '1500' }, world: { type: 'boolean', default: false }, bbox: { type: 'string' } } });
+  const { values } = parseArgs({ options: { from: { type: 'string' }, to: { type: 'string' }, out: { type: 'string', default: 'raw/area' }, delay: { type: 'string', default: '1500' }, world: { type: 'boolean', default: false }, brazil: { type: 'boolean', default: false }, bbox: { type: 'string' } } });
   const delay = Number(values.delay);
   if (!validDate(values.from) || !validDate(values.to) || values.from > values.to || !(delay >= 0)) {
     console.error('fetch-area: --from and --to are required, as real YYYY-MM-DD dates, from <= to; --delay is milliseconds >= 0');
     process.exit(2);
   }
-  const custom = values.bbox?.split(',').map(Number);
-  if (values.world && values.bbox || (custom && !(custom.length === 4 && custom.every(Number.isFinite)))) {
-    console.error('fetch-area: use either --world or --bbox w,s,e,n (four numbers)');
-    process.exit(2);
-  }
+  let bbox;
+  try { bbox = await chooseBbox(values); } catch (e) { console.error(e.message); process.exit(2); }
   const key = await loadKey();
-  const bbox = values.world ? WORLD_BBOX : custom ?? await domainBbox();
-  fetchArea({ from: values.from, to: values.to, out: values.out, bbox, key, delay, perDay: values.world ? TX_PER_DAY_WORLD : 1, pace: true, retries: 5 })
+  fetchArea({ from: values.from, to: values.to, out: values.out, bbox, key, delay, perDay: bbox === WORLD_BBOX ? TX_PER_DAY_WORLD : 1, pace: true, retries: 5 })
     .then((r) => console.log(`fetch-area: ${r.windows} windows, ${r.fetched} fetched`))
     .catch((e) => { console.error(redact(e.message, key)); process.exit(1); });
 }

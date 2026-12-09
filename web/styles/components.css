@@ -517,6 +517,8 @@
 }
 .ol-bar-at { position: absolute; inset-block: -0.3125rem; inset-inline-start: calc(var(--at, 0.5) * 100%); inline-size: 3px; margin-inline-start: -1.5px; border-radius: 2px; background: var(--color-text); box-shadow: 0 0 0 2px var(--color-surface); }
 .ol-ticks { display: flex; justify-content: space-between; color: var(--color-text-muted); font-size: 0.6875rem; }
+.ol-square-note { display: flex; align-items: flex-start; gap: 0.5rem; margin: 0; color: var(--color-text-muted); font-size: 0.8125rem; line-height: 1.45; }
+.ol-square-note .icon { flex: none; inline-size: 1rem; block-size: 1rem; margin-block-start: 0.0625rem; }
 .ol-month-caveat { padding: 0.625rem 0.75rem; border-radius: var(--radius-ctl); border-inline-start: 3px solid var(--color-caveat-border); background: var(--color-caveat-bg); font-size: 0.8125rem; line-height: 1.45; }
 .ol-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.5rem 0.875rem; padding-block-start: 0.75rem; border-block-start: 1px solid var(--color-border); font-size: 0.8125rem; line-height: 1.45; }
 .ol-dl dt { color: var(--color-text-muted); }

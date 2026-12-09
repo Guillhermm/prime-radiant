@@ -19,7 +19,7 @@ Deployed at https://primeradiant.zenus.systems (Vercel, from `main`; see [docs/d
 
 ## Run
 
-Requires Node.js 22 or later. Locally the app reads the gitignored `data/`. Fill it with synthetic demo data (about 17 MB, labeled "Synthetic demo data" in the app), or with a real build (`node tools/fetch-country.mjs`, then `node pipeline/build.js --in raw/country --out data --domain pipeline/domain/brazil.geojson --admin1 pipeline/domain/brazil-admin1.geojson`, about 3 GB of downloads; the global build is in `docs/data.md`):
+Requires Node.js 22 or later. Locally the app reads the gitignored `data/`. Fill it with synthetic demo data (fire on six continents, about 25 MB, labeled "Synthetic demo data" in the app), or with a real build (the worldwide build in `docs/data.md`, about 10 GB of downloads; the optional Brazil build is `node tools/fetch-country.mjs --scope brazil`, then `node pipeline/build.js --in raw/country --out data --domain pipeline/domain/brazil.geojson --admin1 pipeline/domain/brazil-admin1.geojson`, about 3 GB):
 
 ```sh
 npm run mock && npm run serve

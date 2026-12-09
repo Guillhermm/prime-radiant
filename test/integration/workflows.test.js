@@ -41,6 +41,11 @@ test('outlook runs after a successful publish-data run and keeps its own monthly
   assert.match(outlook, /- cron: '15 4 3 \* \*'/);
 });
 
+test('outlook downloads the build\'s daily-share.json for the live months, and runs on without it', () => {
+  assert.match(outlook, /if ! curl -fsS -o raw\/build\/daily-share\.json "\$BASE\/v\/\$VERSION\/daily-share\.json"; then\n\s+rm -f raw\/build\/daily-share\.json/);
+  assert.ok(outlook.indexOf('raw/build/daily-share.json') < outlook.indexOf('node pipeline/outlook.js --data raw/build'));
+});
+
 test('outlook publishes only a forecast that has tiles', () => {
   assert.match(outlook, /if \[ "\$MODE" != "forecast" \]; then/);
   assert.match(outlook, /if \[ "\$TILES" = "0" \]; then/);
