@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: If you use Prime Radiant, please cite it as below, together with the NASA FIRMS data it uses (see docs/data.md).
+type: software
+title: "Prime Radiant: harmonized MODIS and VIIRS active-fire calendars"
+abstract: >-
+  A web app and data pipeline that harmonize MODIS and VIIRS active-fire detections from
+  NASA FIRMS into one monthly burning-activity record per area, worldwide: a calendar with a
+  multi-year median baseline, a sensor comparison, anomaly ranks, the month in progress from
+  near-real-time data, and a next-month outlook.
+authors:
+  - given-names: Guilherme A.
+    family-names: Zeni
+  - given-names: Kauê
+    family-names: Melo
+version: 1.0.0
+license: Apache-2.0
+repository-code: https://github.com/Guillhermm/prime-radiant
+url: https://primeradiant.zenus.systems
+keywords:
+  - active fire
+  - MODIS
+  - VIIRS
+  - NASA FIRMS
+  - harmonization
+  - fire seasonality

@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = new URL('../../', import.meta.url).pathname;
-const targets = ['docs', 'README.md', 'web', 'core', 'pipeline', 'tools', '.github'];
-const textExt = new Set(['.md', '.js', '.mjs', '.json', '.css', '.html', '.yml', '.yaml', '.txt', '.webmanifest', '.svg']);
+const targets = ['docs', 'README.md', 'CITATION.cff', 'web', 'core', 'pipeline', 'tools', '.github'];
+const textExt = new Set(['.md', '.js', '.mjs', '.json', '.css', '.html', '.yml', '.yaml', '.txt', '.webmanifest', '.svg', '.cff']);
 const banned = /dev master|mathematician|physicist|reviewer|designer|second foundation|\bfoundation\b|science team|(?<!user[- ])\bagents?\b|claude|\b(?:the|for the) humans\b|humans should|\bAI\b/i;
 
 // Path prefixes and lines that match for another reason: font license files name the font designer, vendored libraries are not ours.
