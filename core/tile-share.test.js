@@ -68,15 +68,18 @@ test('liveTiming on production rows: Brazil in September, Punjab at the October 
   assert.equal(liveTiming(doc, { tiles: ['x25y12'], month: 11, day: 15 }).usable, true);
 });
 
-test('timingBand: expected x (1 ∓ 2 e_area), e_area = √(e² + 10 / area median), floored at 0', () => {
-  assert.equal(TIMING.bandK, 2);
+test('timingBand: expected x (1 ∓ k e_area), k 2.5 at error day 10 and 2 at 15 and 20, e_area = √(e² + 10 / area median), floored at 0', () => {
+  assert.deepEqual({ ...TIMING.bandK }, { 10: 2.5, 15: 2, 20: 2 });
   assert.equal(TIMING.areaNoise, 10);
   // A small area (median 50): e_area = √(0.01 + 0.2) = 0.458, well above e.
   const small = areaError(0.1, 50);
   assert.ok(Math.abs(small - Math.sqrt(0.21)) < 1e-12 && small > 0.4);
-  const b = timingBand(100, 0.1, 50);
+  const b = timingBand(100, 0.1, 50, 15);
   assert.ok(Math.abs(b.hi - 100 * (1 + 2 * small)) < 1e-9);
   assert.equal(b.lo, 100 * (1 - 2 * small));
+  const early = timingBand(100, 0.1, 50, 10);
+  assert.ok(Math.abs(early.hi - 100 * (1 + 2.5 * small)) < 1e-9, 'day 10 is wider');
+  assert.equal(timingBand(100, 0.1, 50).hi, timingBand(100, 0.1, 50, 20).hi, 'day 20 is the default');
   // A large area (median 100,000): e_area ≈ e.
   assert.ok(Math.abs(areaError(0.1, 1e5) - 0.1) < 1e-3);
   const big = timingBand(100, 0.1, 1e5);

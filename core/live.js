@@ -15,12 +15,6 @@ export const LIVE_MIN_YEARS = 5;
 export const LIVE_UNITS = 'snpp-equivalent';
 /** Band years start here: the first complete S-NPP month (gate V3 L4, the V2 VIIRS-era decision). */
 export const VIIRS_ERA_START = '2012-02';
-/**
- * An AOI with fewer in-domain 0.1 degree cells than this gets a low-confidence label. Chosen by
- * an internal choice, not validated: gate V3 measured the Pantanal (25-30% off either way) as too small
- * and Brazil-wide as fine; 2,000 cells is about 20,000 km2. Revisit after review.
- */
-export const LIVE_MIN_CELLS = 2000;
 /** Fewer days than this so far in the month make the month to date low confidence (gate V3 final check). */
 export const LIVE_MIN_DAYS = 7;
 /** More than this fraction of the days so far missing (null) makes the comparison low confidence. */
@@ -173,9 +167,9 @@ const inc = (row, d) => row[d - 1] - (d > 1 ? row[d - 2] : 0);
  * complete day is null); `daysCounted` and `daysMissing` are parallel arrays (missing is a count).
  * Both match the live-view.js contract: `{live, band: {p25, median, p75}, provisional}`.
  *
- * `lowConfidence` is true when `live.cells` (in-domain 0.1 degree cells) is under LIVE_MIN_CELLS,
- * `live.lowConfidence` is set (K not usable), or more than a third of the days so far are
- * missing; else false, or null when nothing is known about `cells`.
+ * `lowConfidence` is true when the timing reason is 'few' (the area's median, or a tile's, is under 300
+ * fire-cell-days), `live.lowConfidence` is set (K not usable), or more than a third of the days so far are
+ * missing; else false, or null while no month to date was assessed.
  *
  * @param {{live: object, harmonized: import('./index.js').Series, tileShare: object|null, tiles: string[],
  *   fetchedAt?: string|null, now?: Date, partialMonths?: string[], minYears?: number}} input
@@ -186,13 +180,11 @@ const inc = (row, d) => row[d - 1] - (d > 1 ? row[d - 2] : 0);
 export function liveComparison({ live, harmonized, tileShare = null, tiles = [], fetchedAt = null, now = new Date(), partialMonths = [], minYears = LIVE_MIN_YEARS }) {
   if (live?.units !== LIVE_UNITS) throw new RangeError(`liveComparison: live Series must declare units "${LIVE_UNITS}" (NOAA-20 x K), got ${JSON.stringify(live?.units)}`);
   const stale = isStale(fetchedAt, now);
-  const cells = live.cells ?? null;
   const reasons = [];
-  if (cells !== null && cells < LIVE_MIN_CELLS) reasons.push(`small area: ${cells} cells, under ${LIVE_MIN_CELLS}`);
   if (live.lowConfidence) reasons.push('the NOAA-20 to S-NPP scaling is uncertain here');
   const out = { fetched_at: fetchedAt, stale, month: null, season: null, lastCompleteDay: null, daysCounted: 0, daysMissing: [], daysNotObserved: [],
     lowConfidence: null, lowConfidenceReasons: reasons, timing: null };
-  const verdict = () => { out.lowConfidence = reasons.length ? true : cells === null ? null : false; return out; };
+  const verdict = () => { out.lowConfidence = reasons.length ? true : out.timing ? false : null; return out; };
   const days = live.values?.length ? dayList(live) : [];
   const lastData = [...days].reverse().find((d) => d.value !== null);
   if (!lastData) { verdict(); return { ...out, reason: 'no complete live day' }; }
@@ -224,12 +216,14 @@ export function liveComparison({ live, harmonized, tileShare = null, tiles = [],
       fracs.push(frac);
     }
     const eAt = (day) => { const k = errorDayIndex(timing.errorDays, day); return k < 0 ? null : timing.e?.[k] ?? null; };
+    const errorDayAt = (day) => timing.errorDays[errorDayIndex(timing.errorDays, day)];
     out.timing = { usable: timing.usable, reason: timing.reason, e: timing.usable ? eAt(dom(lastData)) : null };
     const unseen = notObserved.map((d) => d.day);
     const missing = ds.filter((d) => d.value === null && d.day >= first).map((d) => d.day);
     out.daysCounted = counted;
     out.daysMissing = missing;
     out.daysNotObserved = unseen;
+    if (timing.reason === 'few') reasons.push('few fire-cell-days expected here: under 300 in a usual month');
     if (ds.length < LIVE_MIN_DAYS) reasons.push(`early in the month (fewer than ${LIVE_MIN_DAYS} days)`);
     if (unseen.length) reasons.push(`${unseen[0]} to ${unseen.at(-1)} not observed (live data starts on ${first})`);
     else if (missing.length > ds.length * LIVE_MAX_MISSING) reasons.push(`${missing.length} of ${ds.length} days so far are missing`);
@@ -239,7 +233,7 @@ export function liveComparison({ live, harmonized, tileShare = null, tiles = [],
       fracs.forEach((f, i) => {
         const med = f > 0 ? expected * f : null;
         const e = med === null ? null : eAt(i + 1);
-        const b = e === null ? null : timingBand(med, e, expected);
+        const b = e === null ? null : timingBand(med, e, expected, errorDayAt(i + 1));
         band.median.push(med);
         band.p25.push(b ? b.lo : null);
         band.p75.push(b ? b.hi : null);

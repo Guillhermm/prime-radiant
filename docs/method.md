@@ -323,12 +323,15 @@ The `hotspots/` files (docs/data.md) are the FIRMS detections themselves for the
   app does not know the area's share of a tile (the earlier Brazil method used one national table, no tile weights).
   Expected so far = the area's median of the same calendar month in earlier VIIRS-era years (the season's pool)
   x the sum of the share increments of the days counted. For whole tiles that median is close to Σ exp (ratio:
-  median 1.006, 0.977 to 1.067 from p10 to p90). The band is expected x (1 ∓ 2 e_area), floored at 0, with
-  e_area = √(e² + 10 / area median) and e the exp-weighted mean of the tiles' `e` at the latest error day not
-  after the day (none before day 10). The second term widens the band for areas smaller than a tile, which count
-  fewer fires: with each year left out, ±2e covered about 80% of years at day 15 for whole tiles but only 57-72%
-  for areas inside one tile, while ±2 e_area covers 83-88% in every size class. The constant 10 was fitted on
-  Brazil only, so it is supported, not verified elsewhere. The gate still uses the tile e (at most 0.20). The band
+  median 1.006, 0.977 to 1.067 from p10 to p90). The band is expected x (1 ∓ k e_area), floored at 0, with
+  k = 2.5 when the latest error day used is 10 and 2 at days 15 and 20, e_area = √(e² + 10 / area median) and e the
+  exp-weighted mean of the tiles' `e` at the latest error day not after the day (none before day 10). The second
+  term widens the band for areas smaller than a tile, which count fewer fires. Refit worldwide on 2026-12-10 (S-NPP, every
+  country, 2012-2025, 214 tiles, 409,818 leave-one-year-out tests): the constant 10 stays, and the band covers 87% of the
+  tested year-months overall; by box size (1° / 2° / 5° / tile / several tiles) 85 / 81 / 83 / 90 / 86%; by region 80-92% in
+  most, India weakest at 76-81% (73% for 1° boxes). Not checked in that test: the static-source mask, NOAA-20 x K, the
+  overlapping nested boxes (the tests are not independent), and the S-NPP median stands in for the app's harmonized
+  area median. The earlier Brazil-only fit (83-88%) is superseded. The gate still uses the tile e (at most 0.20). The band
   reflects only the timing within the month, not year-to-year variation in the monthly total. `liveTiming` (`core/tile-share.js`) shows the expectation only when
   every condition holds, on the day of the last complete day:
   - every tile has a table for this month (n >= 5);
@@ -343,10 +346,8 @@ The `hotspots/` files (docs/data.md) are the FIRMS detections themselves for the
   conservative), "Timing too irregular here" (e over 0.20), or "Usual timing unavailable" (the
   file did not load: shown as a caution with a Try again button; the other reasons are a neutral note). With the expectation the caveat reads "Expected so far is approximate. Projection assumes
   the usual timing within the month; an early or late start, one large fire or few detections can move the final
-  total well away from it." Before gate V12 B the month to date used the national Brazil table
-  (`core/data/daily-share.json`, gate V3 L1) and only areas mostly inside Brazil got it.
-- **Low confidence**: K not usable (method 4.2), more than a third of the days so far missing, fewer than 7 days so far in the month (about 8% error at p90 with one of 7 days missing), or an area under 2,000 in-domain 0.1 degree cells (about 20,000 km2, an internal choice not
-  yet validated; the Pantanal was 25-30% off either way).
+  total well away from it." Before gate V12 B the month to date used one national Brazil table and only areas mostly inside Brazil got it.
+- **Low confidence**: K not usable (method 4.2), more than a third of the days so far missing, fewer than 7 days so far in the month (about 8% error at p90 with one of 7 days missing), or no expectation because the area usually has under 300 fire-cell-days in the month (timing reason `few`). The earlier cell-count cutoff (2,000 in-domain cells) is retired.
 - **Type filter**: the live job needs the static-source mask (gate G2) published next to the archive tiles and
   drops NRT records in masked cells instead (manifest `static_mask`); no type scaling is applied. When the
   published data version has no mask, the job keeps the live data as it was, and the app does not show a live

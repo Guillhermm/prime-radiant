@@ -8,11 +8,14 @@ import { parseTileId } from './grid.js';
 /**
  * Gate V12 B rule: from day 10, at least 300 expected fire-cell-days, every tile below 50 N
  * (tile row 13 or lower), not an onset month (last month's exp over a third of this month's), and
- * the tile error at the latest error day not after today at most 0.20. The band is ±2 e_area (`bandK`),
- * e_area = √(e² + areaNoise / area median): an area smaller than a tile counts fewer fires, so its timing
- * varies more than the tile's (`areaNoise` fitted on Brazil only, science re-check 2026-12-09).
+ * the tile error at the latest error day not after today at most 0.20. The band is ±k e_area with k
+ * 2.5 when the latest error day used is 10 and 2 at days 15 and 20 (`bandK`), e_area = √(e² + areaNoise / area median):
+ * an area smaller than a tile counts fewer fires, so its timing varies more than the tile's (`areaNoise` 10).
+ * k and areaNoise were fitted on the worldwide leave-one-year-out test (S-NPP, every country, 2012-2025, 214 tiles,
+ * 409,818 tests): 87% of the tested year-months fell inside the band, 85/81/83/90/86% for 1°/2°/5°/tile/multi-tile
+ * boxes, 80-92% in most regions and 76-81% in India (73% for 1° boxes), science re-check 2026-12-10.
  */
-export const TIMING = Object.freeze({ minExpected: 300, minDay: 10, maxError: 0.2, maxTileY: 13, onsetRatio: 3, bandK: 2, areaNoise: 10 });
+export const TIMING = Object.freeze({ minExpected: 300, minDay: 10, maxError: 0.2, maxTileY: 13, onsetRatio: 3, bandK: Object.freeze({ 10: 2.5, 15: 2, 20: 2 }), areaNoise: 10 });
 
 /** Why the timing is not used, in the order checked. */
 export const TIMING_REASONS = ['missing', 'boreal', 'few', 'onset', 'early', 'irregular'];
@@ -71,10 +74,11 @@ export const liveTiming = (doc, { tiles, month, day, areaExpected = null }) => {
 export const areaError = (e, areaMedian) => Math.sqrt(e * e + TIMING.areaNoise / areaMedian);
 
 /**
- * Lower and upper edge of the timing band around an expected value: expected × (1 ∓ bandK × e_area), floored at 0.
+ * Lower and upper edge of the timing band around an expected value: expected × (1 ∓ k × e_area), floored at 0,
+ * k from the latest error day used (`TIMING.bandK`; 2 for a day that is not listed).
  * @returns {{lo: number, hi: number}}
  */
-export const timingBand = (expected, e, areaMedian) => {
-  const w = TIMING.bandK * areaError(e, areaMedian);
+export const timingBand = (expected, e, areaMedian, errorDay = 20) => {
+  const w = (TIMING.bandK[errorDay] ?? 2) * areaError(e, areaMedian);
   return { lo: Math.max(0, expected * (1 - w)), hi: expected * (1 + w) };
 };
