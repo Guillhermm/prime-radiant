@@ -1,6 +1,6 @@
 {
   "name": "prime-radiant",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "Harmonized MODIS and VIIRS hotspot calendar (NASA Space Apps Challenge 2026)",
