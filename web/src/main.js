@@ -241,15 +241,15 @@ export const MOUNTS = {
       }, liveView, el);
       return;
     }
-    // Real data: the NOAA-20 live record over Brazil against the archive band (gate V3).
+    // Real data: the NOAA-20 live record against the archive (gates V3, V12 B).
     let ctl = null;
     let shown = null;
     const paint = async ({ result: r }) => {
       if (!r || r === shown) return;
       shown = r;
-      const [live, t] = await Promise.all([source.live(r.bbox), loadLiveTables()]);
+      const [live, t, tileShare] = await Promise.all([source.live(r.bbox), loadLiveTables(), source.dailyShare()]);
       if (shown !== r) return;
-      const input = t ? liveInput({ result: r, live, share: t.share, type0: t.type0 }) : { reason: LIVE_REASONS.unavailable, fetched_at: null };
+      const input = t ? liveInput({ result: r, live, tileShare, type0: t.type0 }) : { reason: LIVE_REASONS.unavailable, fetched_at: null };
       dot(input);
       if (ctl) ctl.update({ input });
       else ctl = liveView.mount(el, { input });

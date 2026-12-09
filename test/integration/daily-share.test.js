@@ -7,7 +7,7 @@ import path from 'node:path';
 import { build } from '../../pipeline/build.js';
 import { loadBuild } from '../../pipeline/publish.js';
 import { validateDailyShare, validateManifest } from '../../core/schema.js';
-import { areaShare } from '../../core/tile-share.js';
+import { areaMonth, liveTiming } from '../../core/tile-share.js';
 
 const HEAD = 'latitude,longitude,acq_date,acq_time,satellite,type';
 const pad = (n) => String(n).padStart(2, '0');
@@ -55,12 +55,14 @@ test('the build writes daily-share.json with the hand-computed March curve and l
   assert.deepEqual(loadBuild(out).files.includes('daily-share.json'), true);
 });
 
-test('the area function reads the built table', async () => {
+test('the timing rule reads the built table', async () => {
   const { out } = await run();
   const table = JSON.parse(fs.readFileSync(path.join(out, 'daily-share.json'), 'utf8'));
-  const r = areaShare(table, { tiles: [{ tile: 'x17y13', weight: 400 }], month: 3, day: 15 });
-  assert.deepEqual([r.usable, r.share, r.errorBand], [true, 0.733, 0.111]);
-  assert.equal(areaShare(table, { tiles: [{ tile: 'x17y13', weight: 400 }], month: 1, day: 15 }).reason, 'no-table');
+  const m = areaMonth(table, ['x17y13'], 3);
+  assert.deepEqual([m.complete, m.exp, m.s[14], m.e[1]], [true, 30, 0.733, 0.111]);
+  assert.equal(liveTiming(table, { tiles: ['x17y13'], month: 3, day: 15 }).reason, 'few', 'a median of 30 fire-cell-days');
+  assert.equal(liveTiming(table, { tiles: ['x17y13', 'x17y14'], month: 3, day: 15 }).reason, 'boreal');
+  assert.equal(areaMonth(table, ['x17y13'], 1).complete, false, 'January has 4 complete years');
 });
 
 test('dailyShare: false writes no file and no manifest field; publish rejects a field with no file', async () => {

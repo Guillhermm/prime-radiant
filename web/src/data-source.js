@@ -1,4 +1,4 @@
-import { validateManifest, validateTile, validateDomain, validateRegionMask, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile, validateMasked, validatePersistent, validateExcluded, validateHotspots } from '../../core/schema.js';
+import { validateManifest, validateTile, validateDomain, validateRegionMask, validateOverview, validatePlaces, validateGlobalLevel, validateLiveManifest, validateLiveTile, validateMasked, validatePersistent, validateExcluded, validateDailyShare, validateHotspots } from '../../core/schema.js';
 import { tilesForBbox, cellCount, fallbackLevels, MAX_FINE_CELLS } from '../../core/index.js';
 import { createDomain } from '../../core/domain.js';
 import { parseTileId } from '../../core/grid.js';
@@ -84,6 +84,9 @@ export const domainUrl = (manifest, root = '') => {
 
 /** URL of masked.json (gate V9 rule W), next to the tiles; validateManifest pins its name. Null when the build has none. */
 export const maskedUrl = (manifest, root = '') => (manifest.masked ? `${baseOf(manifest, root)}${manifest.masked.file}` : null);
+
+/** URL of daily-share.json (gate V12 B), next to the tiles. Null when the build has none. */
+export const dailyShareUrl = (manifest, root = '') => (manifest.daily_share ? `${baseOf(manifest, root)}${manifest.daily_share.file}` : null);
 
 /** URL of persistent.json (gate V10 rule P), next to the tiles. Null when the build has none. */
 export const persistentUrl = (manifest, root = '') => (manifest.persistent ? `${baseOf(manifest, root)}persistent.json` : null);
@@ -299,6 +302,15 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
     return persistentPromise;
   };
 
+  // daily-share.json for the Live month in progress (gate V12 B): without it the month is not compared, so a
+  // failure is null and is not cached, so the next area tries again.
+  let dailySharePromise = null;
+  const dailyShare = () => (dailySharePromise ??= (async () => {
+    const m = await manifest();
+    const url = dailyShareUrl(m, root);
+    return url ? getJson(url, undefined, (f) => invalid('daily-share', url, validateDailyShare(f))) : null;
+  })().catch(() => { dailySharePromise = null; return null; }));
+
   // excluded.json only for an area core reads at 1 deg (it is large, and 0.1 deg reads drop the cells themselves).
   // Without it the ranks of that area are not excluded and view-data's caveat says so; a failure is null and
   // is not cached, so the next load tries again.
@@ -444,10 +456,7 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
         if (validateLiveManifest(m).length) return null;
         const url = domainUrl(m, root);
         const d = url ? await getJson(url) : null;
-        // A global live build names the region its within-month shares were measured in.
-        const sUrl = m.share_domain ? domainUrl({ ...m, domain: m.share_domain }, root) : null;
-        const sd = sUrl ? await getJson(sUrl) : null;
-        return { manifest: m, domain: d && !validateDomain(d).length ? d : null, shareDomain: sd && !validateDomain(sd).length ? sd : null };
+        return { manifest: m, domain: d && !validateDomain(d).length ? d : null };
       })().catch((err) => { liveManifestPromise = null; throw err; });
       const lm = await liveManifestPromise;
       if (!lm) return null;
@@ -461,11 +470,11 @@ export const createDataSource = ({ manifestUrl, root = '', withOverview = true, 
         }
         tiles[id] = liveTileCache.get(id);
       }
-      return { manifest: lm.manifest, domain: lm.domain, shareDomain: lm.shareDomain, tiles };
+      return { manifest: lm.manifest, domain: lm.domain, tiles };
     } catch {
       return null;
     }
   };
 
-  return { manifest, overview, places, live, hotspots, domain: async () => domain(await manifest()), load, loadRegion, loadShape, regionMask, cancel: () => current?.abort() };
+  return { manifest, overview, places, live, dailyShare, hotspots, domain: async () => domain(await manifest()), load, loadRegion, loadShape, regionMask, cancel: () => current?.abort() };
 };

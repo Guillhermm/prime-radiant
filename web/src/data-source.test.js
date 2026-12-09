@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createDataSource, tilesNeeded, chunkUrl, bboxChunkFilter, maskChunkFilter, joinChunks, tileUrl, domainUrl, maskedUrl, persistentUrl, excludedUrl, hotspotUrl, overviewUrl, placesUrl, globalUrl, regionUrl, dataSourceConfig, DataSourceError } from './data-source.js';
+import { createDataSource, tilesNeeded, chunkUrl, bboxChunkFilter, maskChunkFilter, joinChunks, tileUrl, domainUrl, maskedUrl, persistentUrl, dailyShareUrl, excludedUrl, hotspotUrl, overviewUrl, placesUrl, globalUrl, regionUrl, dataSourceConfig, DataSourceError } from './data-source.js';
 import { buildGlobalLevel } from '../../pipeline/levels.js';
 
 const bare = (u) => u.split('?')[0];
@@ -352,6 +352,26 @@ test('persistent.json (gate V10 rule P): only with a manifest entry, fetched onc
   assert.equal((await src(withExtra(entry, { 'persistent.json': 404 })).load(BOX)).persistent, null);
   assert.equal((await src(withExtra(entry, { 'persistent.json': { ...PERSIST, unit: 'x' } })).load(BOX)).persistent, null, 'invalid');
   assert.equal((await src(withExtra(entry, { 'persistent.json': { ...PERSIST, from: '2022-08', to: '2023-07' } })).load(BOX)).persistent, null, 'other window');
+});
+
+test('daily-share.json (gate V12 B): only with a manifest entry, validated, fetched once; a failure is null and tried again', async () => {
+  const DS = { schema: 1, dataVersion: 'fixture-1', unit: 'fire-cell-days', sensor: 'viirs', min_years: 5, error_days: [10, 15, 20], expected: 'median', tiles: {} };
+  const plain = fakeFetch();
+  assert.equal(await src(plain).dailyShare(), null);
+  assert.ok(!plain.calls.some((u) => u.includes('daily-share')));
+  assert.equal(dailyShareUrl(manifest), null);
+  const entry = { daily_share: { file: 'daily-share.json', min_years: 5, error_days: [10, 15, 20], expected: 'median' } };
+  const ok = withExtra(entry, { 'daily-share.json': DS });
+  const ds = src(ok);
+  assert.deepEqual(await ds.dailyShare(), DS);
+  assert.deepEqual(await ds.dailyShare(), DS);
+  assert.deepEqual(ok.calls.filter((u) => u.endsWith('daily-share.json')), ['../fixtures/daily-share.json']);
+  const bad = withExtra(entry, { 'daily-share.json': { ...DS, unit: 'x' } });
+  const b = src(bad);
+  assert.equal(await b.dailyShare(), null, 'invalid');
+  assert.equal(await b.dailyShare(), null);
+  assert.ok(bad.calls.filter((u) => u.includes('daily-share.json')).length >= 2, 'not cached after a failure');
+  assert.equal(await src(withExtra(entry, { 'daily-share.json': 404 })).dailyShare(), null);
 });
 
 test('excluded.json (gate V12 claim C): fetched only for an area read at 1 deg, once, anything wrong is null', async () => {

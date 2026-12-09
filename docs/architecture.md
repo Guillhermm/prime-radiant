@@ -98,12 +98,13 @@ flowchart LR
 Three workflows write to R2 and one (`ci`) only tests. `publish-data` produces everything the
 archive views read; `outlook` and `live` each build on what `publish-data` already published, so a
 failed archive run leaves them reading the previous version. The Live tab combines both: the live
-tiles for this month and the archive result of the same area for the comparison band.
+tiles for this month and the archive result of the same area (its past years and the build's
+`daily-share.json`) for the comparison.
 
 | Workflow | Input | Output in R2 | Shown in |
 |---|---|---|---|
 | `ci` | the repository | none | none (test status) |
-| `publish-data` (`extent=global`, default) | FIRMS all-countries zips (`data/country/zips/`), MODIS from 2000, S-NPP from 2012, NOAA-20 from 2018, up to the newest year FIRMS has for all three (`tools/fetch-country.mjs --to latest`); FIRMS area API for January of the next year through the last complete month, SP where FIRMS has it, else NRT (`tools/fetch-area.mjs --world`, `MAP_KEY`, skipped when that window is empty); Natural Earth admin-1 v5.1.2, sha256 pinned | `v/VER/` (layout in section 5), then `versions.json`, then the root `manifest.json` | `tiles/`, `global.json`: Calendar, Sensors, Anomalies. `overview.json`: first screen and place picker. `places.json`: area name suggestions. `regions/`: region list and region areas. `masked.json`: static-source warning (rule W). `persistent.json`: persistence warning (rule P). `hotspots/`: Export, hotspot CSV of the last complete month. `static-mask.json`: read by `live` only |
+| `publish-data` (`extent=global`, default) | FIRMS all-countries zips (`data/country/zips/`), MODIS from 2000, S-NPP from 2012, NOAA-20 from 2018, up to the newest year FIRMS has for all three (`tools/fetch-country.mjs --to latest`); FIRMS area API for January of the next year through the last complete month, SP where FIRMS has it, else NRT (`tools/fetch-area.mjs --world`, `MAP_KEY`, skipped when that window is empty); Natural Earth admin-1 v5.1.2, sha256 pinned | `v/VER/` (layout in section 5), then `versions.json`, then the root `manifest.json` | `tiles/`, `global.json`: Calendar, Sensors, Anomalies. `overview.json`: first screen and place picker. `places.json`: area name suggestions. `regions/`: region list and region areas. `masked.json`: static-source warning (rule W). `persistent.json`: persistence warning (rule P). `daily-share.json`: Live, month in progress. `hotspots/`: Export, hotspot CSV of the last complete month. `static-mask.json`: read by `live` only |
 | `publish-data` (`extent=brazil`) | FIRMS Brazil CSVs, clipped to `pipeline/domain/brazil.geojson`; no area API; admin-1 from `pipeline/domain/brazil-admin1.geojson` | same, plus `domain.json` | same |
 | `outlook` | the published root `manifest.json`, `v/VER/manifest.json` and every `v/VER/tiles/1/*.json`; the published `live/` (optional); `core/data/` tables | `outlook/manifest.json`, `report.json`, `tiles/`, `hindcast/`; only when `mode` is `forecast` and there is at least one tile | Outlook tab (view id `hindcast`), shown when `outlook/report.json` is served |
 | `live` | FIRMS `J1_VIIRS_C2_Global_7d.csv` (keyless); `v/VER/static-mask.json` of the published version (else Brazil only); the published `live/` | `live/manifest.json`, `live/v/LIVEVER/` | Live tab |
@@ -184,6 +185,7 @@ v/VER/                        one archive build, immutable; VER is the build's U
   masked.json                 what the static-source mask removed (rule W)
   static-mask.json            the mask itself, for the live job
   persistent.json             cells flagged by rule P over the last 12 months
+  daily-share.json            per-tile within-month timing, for the Live month in progress (V12 B)
   hotspots/xTXyTY.json        raw rows of the last complete month, per 10° tile
   domain.json                 Brazil build only; the global build has none
 live/
@@ -191,7 +193,7 @@ live/
   v/LIVEVER/                  current and previous only; LIVEVER from fetched_at, YYYYMMDDHHMMSS
     manifest.json
     tiles/0.1/xTXyTY.json     daily columns cell, day, modis, viirs, noaa20
-    share-domain.json         region the within-month shares were measured in (global build with mask)
+    share-domain.json         Brazil region of the old within-month table (global build with mask); unread since V12 B
     domain.json               only when built clipped to Brazil
 outlook/                      mutable, forecast only
   manifest.json
@@ -299,7 +301,7 @@ accepted the step; no number reaches the app before its gate.
 | Worldwide extent, no domain clip | `pipeline/build.js` | [G1](gates/G1.md) |
 | Static-source mask | `pipeline/static-mask.js` | [G2](gates/G2.md) |
 | Anomaly ranks, flags, year rank | `core/anomaly.js`, `core/partial.js` | [V2](gates/V2.md) |
-| Live comparison (Brazil, then worldwide) | `pipeline/live.js`, `core/live.js` | [V3](gates/V3.md), [V5](gates/V5.md) |
+| Live comparison (Brazil, then worldwide) | `pipeline/live.js`, `pipeline/tile-share.js`, `core/live.js`, `core/tile-share.js` | [V3](gates/V3.md), [V5](gates/V5.md), [V12](gates/V12.md) |
 | Outlook and its hindcast | `pipeline/outlook.js`, `core/outlook.js` | [V4](gates/V4.md), [V5](gates/V5.md), [V7](gates/V7.md) |
 | Region ranking | `core/regions.js`, `pipeline/overview.js` | [V6](gates/V6.md) |
 | NRT splice after the yearly files | `tools/fetch-area.mjs` | [V7](gates/V7.md), [V9](gates/V9.md) |

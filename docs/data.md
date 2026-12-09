@@ -190,7 +190,7 @@ tiles and a live manifest. `--fetched-at` is the time the files were fetched (de
 text files hourly (FIRMS FAQ); the job polls once a day, well under the "at most hourly" limit. It downloads
 `J1_VIIRS_C2_Global_7d.csv` (NOAA-20 only, keyless, `User-Agent: prime-radiant-live-job`), reads the published data
 version's `static-mask.json` (written by every archive build since gate G2) and builds worldwide with
-`pipeline/live.js --mask static-mask.json --mask-version <version> --share-domain pipeline/domain/brazil.geojson`; when the
+`pipeline/live.js --mask static-mask.json --mask-version <version> --share-domain pipeline/domain/brazil.geojson` (the share domain is still written, `share-domain.json`, but the app no longer reads it since gate V12 B); when the
 published version has no mask it builds with `--domain pipeline/domain/brazil.geojson` (Brazil only) as before. It merges it into the published live data with
 `node pipeline/live-merge.js --prev https://data.primeradiantdata.com --next <new build> --out <dir>`: per sensor and day the
 new build wins, except its first day (cut mid-day by the rolling window), where the earlier build's day is kept; days
@@ -200,7 +200,7 @@ not observed (method 6b). Then the tests run and `pipeline/publish.js --live` pu
 
 ## Daily share table (gate V3, L1)
 
-`core/data/daily-share.json` is a derived constant, committed: `share[m][d-1]` is the mean, over complete S-NPP months of
+`core/data/daily-share.json` is a derived constant, committed, read only by `pipeline/outlook.js` (to scale live months with missing days); the app uses the per-tile `daily-share.json` of the build instead (below). `share[m][d-1]` is the mean, over complete S-NPP months of
 calendar month m+1, of the cumulative fire-cell-days by the end of day d divided by the month's total (a day past the end
 of a month is 1). Source: FIRMS archive national S-NPP files `raw/country/viirs-snpp_{2012..2025}_Brazil.csv`, `type = 0`,
 Brazil domain clip, the archive dedupe; months in `partial_months.viirs` of a Brazil build's manifest (11 months) and empty
@@ -266,7 +266,7 @@ an area instead of all of them (`core/schema.js` `validateGlobalLevel`).
 
 ### Within-month share per tile (`daily-share.json`, gate V12 claim B)
 
-`pipeline/build.js` writes `daily-share.json` on every build (`--no-daily-share` skips it) and lists it in the manifest as `daily_share: {file, min_years: 5, error_days: [10, 15, 20], expected: "median"}`; `validateDailyShare` checks it and `publish.js` uploads and validates it. It is not read by the app yet (planned: V12 requires the error to be measured by tile first). It must not be confused with the committed Brazil constant `core/data/daily-share.json`, which the app uses today.
+`pipeline/build.js` writes `daily-share.json` on every build (`--no-daily-share` skips it) and lists it in the manifest as `daily_share: {file, min_years: 5, error_days: [10, 15, 20], expected: "median"}`; `validateDailyShare` checks it and `publish.js` uploads and validates it. `expected: "median"` names how `exp` is computed (the median monthly total, empty years as 0); it says nothing about `s`, which is a mean. The app fetches the file next to the tiles (`web/src/data-source.js` `dailyShare`, validated, not cached after a failure) for the Live month in progress (`docs/method.md` 6b, gate V12 B). It must not be confused with the committed Brazil constant `core/data/daily-share.json`, which only the outlook pipeline reads.
 
 Source: the S-NPP type-0 records the build already streams, after the domain clip and the static-source mask, one per unique 0.1 deg cell per UTC day (the build's own dedupe decides). The accumulator holds one 31-day counter per tile and month, so memory grows with tiles x months, not with records. Document: `{schema: 1, dataVersion, unit: "fire-cell-days", sensor: "viirs", min_years, error_days, expected: "median", tiles: {"x17y13": [month x 12]}}`, January first, each month `null` or `{n, exp, s, e}`:
 

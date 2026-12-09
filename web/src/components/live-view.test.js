@@ -191,3 +191,18 @@ test('no band: the running total alone, with no band or median paths, labels, ke
   assert.deepEqual(t.rows.map((r) => r.cells), [['No data'], ['No data'], ['12'], ['30']]);
   assert.match(t.caption, /^Running total of fire-cell-days, not compared with past years\.$/);
 });
+
+test('timing band: expected so far and the usual timing range in labels, points, answer and table', () => {
+  const day = input({ live: { id: 'live', unit: 'fire-cell-days', comparable: false, step: 'day', start: '2026-11-01', values: [10, 20, null, 150] },
+    band: { kind: 'timing', p25: [null, null, 90, 96], median: [30, 60, 100, 120], p75: [null, null, 110, 144] } });
+  const m = liveModel({ ...day, now: NOW });
+  assert.equal(m.timing, true);
+  assert.ok(['This month', 'Expected so far'].every((t) => m.labels.some((l) => l.text === t)));
+  assert.ok(liveModel({ ...day, now: NOW, width: 360 }).key.some((k) => k.text === 'Usual timing range'));
+  assert.match(m.points.at(-1).aria, /expected so far 120, usual timing range 96 to 144$/);
+  assert.equal(liveAnswer(day).delta, '+25% vs the expected so far');
+  const t = liveTableModel({ ...day, preview: false });
+  assert.deepEqual(t.columns, ['This month', 'Expected so far', 'Range low', 'Range high']);
+  assert.match(t.caption, /^This month's fire-cell-days against the total expected by each day\.$/);
+  assert.equal(liveModel({ ...input(), now: NOW }).timing, false);
+});

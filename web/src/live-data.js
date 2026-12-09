@@ -1,12 +1,12 @@
-import { liveSeriesFromTiles, liveComparison, seriesForAoi } from '../../core/index.js';
+import { liveSeriesFromTiles, liveComparison, seriesForAoi, tilesForBbox } from '../../core/index.js';
 
-/** The daily-share table and the type-0 shares (gate V3 L1, L5), fetched once; null when either fails. */
+/** The type-0 shares (gate V3 L5), fetched once; null when it fails. */
 let tables = null;
-export const loadLiveTables = (fetchFn = fetch) => (tables ??= Promise.all(['daily-share.json', 'type0-share.json'].map(async (f) => {
-  const res = await fetchFn(new URL(`../../core/data/${f}`, import.meta.url));
-  if (!res.ok) throw new Error(`${f}: HTTP ${res.status}`);
-  return (await res.json()).share;
-})).then(([share, type0]) => ({ share, type0 })).catch(() => { tables = null; return null; }));
+export const loadLiveTables = (fetchFn = fetch) => (tables ??= (async () => {
+  const res = await fetchFn(new URL('../../core/data/type0-share.json', import.meta.url));
+  if (!res.ok) throw new Error(`type0-share.json: HTTP ${res.status}`);
+  return { type0: (await res.json()).share };
+})().catch(() => { tables = null; return null; }));
 
 /** Type shares of 1: a live build with the static-source mask (gate G2) needs no type scaling. */
 const NO_TYPE_SCALING = Array(12).fill(1);
@@ -16,7 +16,7 @@ const wholeMonths = (season) => {
   const n = (season?.live.values.length ?? 0) - 1;
   if (n <= 0) return null;
   const cut = (a) => a.slice(0, n);
-  return { ...season, live: { ...season.live, values: cut(season.live.values) }, band: Object.fromEntries(Object.entries(season.band).map(([k, v]) => [k, cut(v)])),
+  return { ...season, live: { ...season.live, values: cut(season.live.values) }, band: Object.fromEntries(Object.entries(season.band).map(([k, v]) => [k, Array.isArray(v) ? cut(v) : v])),
     daysCounted: cut(season.daysCounted), daysMissing: cut(season.daysMissing) };
 };
 
@@ -26,15 +26,27 @@ export const LIVE_REASONS = {
   outside: 'Live data covers Brazil only, where its method was checked. This area has no live comparison.',
   noK: 'No NOAA-20 to S-NPP ratio for this area, so live values cannot be put in archive units.',
   noDays: 'No complete live day for this area yet.',
-  wholeMonths: (since) => `Live data covers the whole world${since ? ` since ${since}` : ''}. Outside Brazil it is compared by whole months only, because the timing of fires within a month was measured over Brazil, so this area gets its first comparison once a whole month of live data is in.`,
 };
+
+/** Why the month in progress has no expectation (core's liveTiming reasons, gate V12 B): a short line and one sentence. */
+export const TIMING_COPY = {
+  missing: { short: 'No usual timing for this month.', text: 'The table of how fires usually spread over a month did not load, so the month in progress is not compared.' },
+  boreal: { short: 'Boreal region.', text: 'North of 50° N fire seasons start with the snowmelt, so the timing within a month varies too much to project.' },
+  few: { short: 'Too few fires expected here.', text: 'This area usually has fewer than 300 fire-cell-days in this month, so a few detections move the total too much to project.' },
+  onset: { short: 'Fire season starting.', text: 'Last month usually has far fewer fires than this one here, and the start of a season shifts from year to year.' },
+  early: { short: 'Too early in the month.', text: 'The expected total is shown from day 10, once enough of the month is in.' },
+  irregular: { short: 'Timing too irregular here.', text: 'In past years the timing of fires within this month varied too much to project.' },
+};
+
+/** The caveat over a month to date with an expectation (gate V12 B). */
+export const TIMING_CAVEAT = { short: 'Expected so far is approximate.', text: 'Projection assumes the usual timing within the month; an early or late start, one large fire or few detections can move the final total well away from it.' };
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dayMon = (d) => `${Number(d.slice(8, 10))} ${MON[Number(d.slice(5, 7)) - 1]}`;
 
 /**
- * The disclaimer over an uncompared running total outside the share region (gate V5 addendum,
- * 2026-11-16): from the first day counted, naming the days of the month not observed.
+ * The note under an uncompared running total (gate V5 addendum, 2026-11-16): from the first day
+ * counted, naming the days of the month not observed.
  */
 export const runningTotalDisclaimer = (month) => {
   const firstDay = month.live.values.findIndex((v) => v !== null);
@@ -45,67 +57,61 @@ export const runningTotalDisclaimer = (month) => {
 };
 
 /**
- * live-view input from the archive result and the live data (gate V3): NOAA-20 x K over the
- * area, clipped to the live domain, against the archive band. Month to date when core gives it,
- * else the season by month. Returns {reason, fetched_at} when there is nothing to compare.
+ * live-view input from the archive result and the live data (gates V3, V12 B): NOAA-20 x K over the
+ * area, clipped to the live domain. The month to date against the expected total when core's timing
+ * rule allows it; otherwise whole past months against past years, or the running total alone, with
+ * the reason as the caveat. Returns {reason, fetched_at} when there is nothing to show.
  * @param {{result: object, live: {manifest: object, domain: object|null, tiles: object}|null,
- *   share: number[][], type0: (number|null)[], now?: Date}} o
+ *   tileShare: object|null, type0: (number|null)[], now?: Date}} o tileShare = the build's daily-share.json
  */
-export const liveInput = ({ result, live, share, type0, now = new Date() }) => {
+export const liveInput = ({ result, live, tileShare = null, type0, now = new Date() }) => {
   if (!live) return { reason: LIVE_REASONS.unavailable, fetched_at: null };
-  const { manifest: lm, domain, shareDomain = null, tiles } = live;
+  const { manifest: lm, domain, tiles } = live;
   const fetchedAt = lm.fetched_at;
   const cells = domain ? seriesForAoi(result.bbox, {}, result.manifest, { res: 0.1, domain }).domain.inside : null;
   if (cells === 0) return { reason: LIVE_REASONS.outside, fetched_at: fetchedAt };
   const K = result.harmonized.K;
   if (!K || !Number.isFinite(K.value) || K.value <= 0) return { reason: LIVE_REASONS.noK, fetched_at: fetchedAt };
-  // A global live build: the measured shares hold where most of the area lies in their region.
-  let measured = true;
-  if (!domain && lm.share_domain) {
-    const d = shareDomain ? seriesForAoi(result.bbox, {}, result.manifest, { res: 0.1, domain: shareDomain }).domain : null;
-    measured = d !== null && d.inside * 2 >= d.cells;
-  }
   const series = liveSeriesFromTiles(tiles, lm, result.bbox, { K, cells });
-  const cmp = liveComparison({ live: series, harmonized: result.harmonized.series, share, fetchedAt, now,
+  const cmp = liveComparison({ live: series, harmonized: result.harmonized.series, tileShare, tiles: tilesForBbox(result.bbox, result.manifest), fetchedAt, now,
     partialMonths: result.partialMonths ?? [], type0Share: lm.static_mask ? NO_TYPE_SCALING : type0 });
-  // The share table was measured over Brazil; elsewhere fires ramp differently within a month (gate V5:
-  // Punjab in October reads 2-3 times low), so only whole past months are compared there.
-  // The month's running total does not use the shares, so it is still shown there, without a band.
+  // Without a usable timing the month's running total is still shown, alone or as a note under the whole past months.
   let total = null;
-  if (!measured) {
+  if (cmp.month && !cmp.timing?.usable) {
     total = cmp.month;
     cmp.month = null;
     cmp.season = wholeMonths(cmp.season);
-    if (!cmp.season && !total) return { reason: LIVE_REASONS.wholeMonths(lm.coverage?.noaa20?.[0] ?? lm.day0), fetched_at: fetchedAt };
   }
-  if (total && !cmp.season) return runningTotal({ total, cmp, fetchedAt });
+  const why = TIMING_COPY[cmp.timing?.reason] ?? null;
+  if (total && !cmp.season) return runningTotal({ total, cmp, fetchedAt, why });
   const view = cmp.month ?? cmp.season;
   if (!view) return { reason: cmp.reason ? `${LIVE_REASONS.noDays} (${cmp.reason}.)` : LIVE_REASONS.noDays, fetched_at: fetchedAt };
   const notes = [];
   if (cmp.daysNotObserved?.length) notes.push(`${cmp.daysNotObserved[0]} to ${cmp.daysNotObserved.at(-1)} not observed: the live record starts on ${lm.coverage.noaa20?.[0] ?? lm.day0}, so only the days since are compared.`);
-  if (cmp.month) notes.push(`${cmp.daysCounted} complete day${cmp.daysCounted === 1 ? '' : 's'} counted through ${cmp.lastCompleteDay}${cmp.daysMissing.length ? `, ${cmp.daysMissing.length} missing (skipped, the band uses only the days counted)` : ''}.`);
+  if (cmp.month) notes.push(`${cmp.daysCounted} complete day${cmp.daysCounted === 1 ? '' : 's'} counted through ${cmp.lastCompleteDay}${cmp.daysMissing.length ? `, ${cmp.daysMissing.length} missing (skipped, the expected total uses only the days counted)` : ''}.`);
   if (cmp.typeBias) notes.push(cmp.typeBias);
   if (cells !== null && result.domain?.partial) notes.push('Only the part of the area inside Brazil is counted.');
   const last = total?.live.values.findLast((v) => v !== null);
-  if (typeof last === 'number') notes.push(`This month so far: ${Math.round(last).toLocaleString('en-US')} fire-cell-days through ${dayMon(cmp.lastCompleteDay)}, not compared with past years outside Brazil.`);
+  if (typeof last === 'number') notes.push(`This month so far: ${Math.round(last).toLocaleString('en-US')} fire-cell-days through ${dayMon(cmp.lastCompleteDay)}, not compared yet.`);
   return {
     fetched_at: fetchedAt, live: view.live, band: view.band, provisional: true, preview: false,
-    title: cmp.month ? 'This month so far against past years' : 'This season against past years',
+    title: cmp.month ? 'This month so far against the usual pace' : 'This season against past years',
     sub: cmp.month
-      ? 'Running total of NOAA-20 detections in S-NPP units. The band is the middle half of the same days in earlier VIIRS-era years.'
+      ? 'Running total of NOAA-20 detections in S-NPP units. The line is the total expected by each day: this area\'s median month in earlier VIIRS-era years, spread over the days as fires usually are in its 10° tiles. The band allows for the usual timing error.'
       : 'Live months so far. The band is the middle half of the same months in earlier VIIRS-era years.',
+    disclaimer: cmp.month ? TIMING_CAVEAT : why,
     lowConfidence: cmp.lowConfidence === true, lowConfidenceReasons: cmp.lowConfidenceReasons, notes,
   };
 };
 
-const runningTotal = ({ total, cmp, fetchedAt }) => {
-  const notes = [`${total.daysCounted} complete day${total.daysCounted === 1 ? '' : 's'} counted through ${cmp.lastCompleteDay}${total.daysMissing.length ? `, ${total.daysMissing.length} missing (skipped)` : ''}.`];
+const runningTotal = ({ total, cmp, fetchedAt, why }) => {
+  const notes = [runningTotalDisclaimer(total), `${total.daysCounted} complete day${total.daysCounted === 1 ? '' : 's'} counted through ${cmp.lastCompleteDay}${total.daysMissing.length ? `, ${total.daysMissing.length} missing (skipped)` : ''}.`];
   if (cmp.typeBias) notes.push(cmp.typeBias);
   return {
     fetched_at: fetchedAt, live: total.live, band: null, provisional: true, preview: false,
     title: 'This month so far',
-    sub: 'Running total of NOAA-20 detections in S-NPP units. Outside Brazil there is no comparison with past years yet.',
-    disclaimer: runningTotalDisclaimer(total),
+    sub: 'Running total of NOAA-20 detections in S-NPP units, not compared with past years.',
+    disclaimer: why,
     lowConfidence: cmp.lowConfidence === true, lowConfidenceReasons: cmp.lowConfidenceReasons, notes,
   };
 };

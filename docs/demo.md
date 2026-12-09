@@ -19,6 +19,6 @@ Notes:
 - "Sees more of them": VIIRS pixels are 375 m against about 1 km for MODIS; over Brazil VIIRS counts about 2.5 times what MODIS counts for the same area and month (`docs/data.md`, R 2.51 on the masked Brazil build). Joined without harmonization, the record would jump in 2012, when VIIRS data starts, without more fire.
 - "Twenty-five years": MODIS from November 2000 to the latest archive month, December 2025.
 - "Against past years": the Live band uses the VIIRS-era years, 2012 on.
-- Live outside Brazil shows a running total without past-year comparison until a whole month of live data is in; record Live on one of the Brazilian example links the Live view offers.
+- Live compares the month in progress only from day 10 and where the usual timing is known (below 50° N, no season onset, 300+ fire-cell-days expected); elsewhere it shows the running total with the reason. Record Live on a Brazilian area after the 10th.
 - The fire outlook is not in the app; do not mention it as a feature.
 - Fallback without network: `npm run mock && npm run serve`, and say the data is synthetic; better to re-record later than to show synthetic numbers as real.

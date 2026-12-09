@@ -16,13 +16,15 @@ import { liveStatus, mount as mountStates } from './states.js';
  *       start: 'YYYY-MM' | 'YYYY-MM-DD',// matches step
  *       values: (number|null)[],        // the current season so far; null = no data, 0 = none detected
  *     },
- *     band: {                           // historical band, index-aligned with live.values (same length)
+ *     band: {                           // band, index-aligned with live.values (same length)
+ *       kind?: 'percentiles' | 'timing',// default 'percentiles': median and quartiles of past years;
+ *                                       // 'timing': median = expected so far, p25 and p75 = the edges of the timing range
  *       p25: (number|null)[], median: (number|null)[], p75: (number|null)[],
  *     },
  *     provisional?: boolean,            // default true: the last value is the current, still-open period
  *     preview?: boolean,                // default true: tags the statistics Preview (false once gate V3 passed)
  *     band may be null: the live line alone, with no comparison (outside the share region).
- *     disclaimer?: string,              // shown in the chart card, above the chart
+ *     disclaimer?: string | {short, text}, // shown in the chart card, above the chart: a bold short line and one sentence
  *     reason?: string,                  // instead of live and band: why there is no comparison
  *     title?, sub?: string, lowConfidence?: boolean, lowConfidenceReasons?: string[], notes?: string[],
  *   }
@@ -79,7 +81,14 @@ export const fetchedLabel = (fetchedAt, now = new Date()) => {
   return `Fetched ${ago} · ${t.getUTCDate()} ${MONTH_ABBR[t.getUTCMonth()]}, ${hh}:${mm} UTC`;
 };
 
-/** Answer card texts: the latest period against its median (a Preview statistic). */
+/** Chart and table words for each band kind. */
+const WORDS = {
+  percentiles: { live: 'Current season', median: 'Historical median', band: 'Middle half of past years', medianAria: 'historical median', bandAria: 'middle half', lo: '25th percentile', hi: '75th percentile' },
+  timing: { live: 'This month', median: 'Expected so far', band: 'Usual timing range', medianAria: 'expected so far', bandAria: 'usual timing range', lo: 'Range low', hi: 'Range high' },
+};
+const wordsOf = (band) => WORDS[band?.kind === 'timing' ? 'timing' : 'percentiles'];
+
+/** Answer card texts: the latest period against its median or expected value (a Preview statistic). */
 export const liveAnswer = ({ live, band, provisional = true }) => {
   const step = live.step ?? 'month';
   const last = live.values.length - 1;
@@ -88,7 +97,7 @@ export const liveAnswer = ({ live, band, provisional = true }) => {
   const day = periodLabel(live.start, step, last);
   // Daily values are the month's running total, so the answer names the month and the last day.
   const when = step === 'day' ? `${monthLabel(Number(day.slice(0, 4)), Number(day.slice(5, 7)))} through day ${Number(day.slice(8))}` : day;
-  const name = step === 'month' ? `${MONTH_NAMES[(Number(live.start.slice(5, 7)) - 1 + last) % 12]} median` : 'median of the same days in past years';
+  const name = step === 'month' ? `${MONTH_NAMES[(Number(live.start.slice(5, 7)) - 1 + last) % 12]} median` : band?.kind === 'timing' ? 'expected so far' : 'median of the same days in past years';
   const headline = typeof v === 'number' ? `${when}${provisional ? ' so far' : ''}: ${formatCount(v)} fire-cell-days` : `${when}: no data yet`;
   let delta = null;
   if (typeof v === 'number' && typeof med === 'number' && med > 0) {
@@ -141,6 +150,7 @@ export const liveModel = ({ fetched_at: fetchedAt = null, live, band, provisiona
   if (reason) return { available: false, status, state: { kind: 'live-unavailable', fetchedAt, now, reason } };
   validate({ live, band });
   const compared = band !== null;
+  const words = wordsOf(band);
   band = compared ? band : noBand(live.values.length);
   const step = live.step ?? 'month';
   const n = live.values.length;
@@ -176,8 +186,8 @@ export const liveModel = ({ fetched_at: fetchedAt = null, live, band, provisiona
     const when = periodLabel(live.start, step, i);
     const bits = [`${when}, ${formatCount(v)} fire-cell-days`];
     if (isProv) bits.push('provisional, the period is still open');
-    if (typeof band.median[i] === 'number') bits.push(`historical median ${formatCount(band.median[i])}`);
-    if (typeof band.p25[i] === 'number' && typeof band.p75[i] === 'number') bits.push(`middle half ${formatCount(band.p25[i])} to ${formatCount(band.p75[i])}`);
+    if (typeof band.median[i] === 'number') bits.push(`${words.medianAria} ${formatCount(band.median[i])}`);
+    if (typeof band.p25[i] === 'number' && typeof band.p75[i] === 'number') bits.push(`${words.bandAria} ${formatCount(band.p25[i])} to ${formatCount(band.p75[i])}`);
     points.push({ i, x: x(i), y: y(v), value: v, label: when, provisional: isProv, aria: bits.join(', ') });
   });
 
@@ -190,16 +200,16 @@ export const liveModel = ({ fetched_at: fetchedAt = null, live, band, provisiona
   const raw = [];
   const lv = live.values[last];
   const tail = (arr) => arr[last];
-  if (typeof lv === 'number') raw.push({ text: compared ? 'Current season' : 'Running total', cls: 'live', y: y(lv) + 4 });
-  if (typeof tail(band.median) === 'number') raw.push({ text: 'Historical median', cls: 'median', y: y(tail(band.median)) + 4 });
+  if (typeof lv === 'number') raw.push({ text: compared ? words.live : 'Running total', cls: 'live', y: y(lv) + 4 });
+  if (typeof tail(band.median) === 'number') raw.push({ text: words.median, cls: 'median', y: y(tail(band.median)) + 4 });
   // The band is named inside itself where it is widest; when it is too thin there, it gets a direct label.
   let widest = null;
   band.p25.forEach((lo, i) => {
     const hi = band.p75[i];
     if (typeof lo === 'number' && typeof hi === 'number' && (!widest || y(lo) - y(hi) > widest.h)) widest = { i, h: y(lo) - y(hi), top: y(hi) };
   });
-  const bandLabel = !compact && widest && widest.h >= 36 ? { text: 'Middle half of past years', x: x(widest.i), y: widest.top + 16 } : null;
-  if (!bandLabel && typeof tail(band.p75) === 'number') raw.push({ text: 'Middle half of past years', cls: 'band', y: y(tail(band.p75)) + 4 });
+  const bandLabel = !compact && widest && widest.h >= 36 ? { text: words.band, x: x(widest.i), y: widest.top + 16 } : null;
+  if (!bandLabel && typeof tail(band.p75) === 'number') raw.push({ text: words.band, cls: 'band', y: y(tail(band.p75)) + 4 });
   const labels = compact ? [] : spreadLabels(raw, 16).map((l) => ({ ...l, x: labelX }));
   const key = compact ? raw.map(({ text, cls }) => ({ text, cls })) : [];
 
@@ -208,7 +218,7 @@ export const liveModel = ({ fetched_at: fetchedAt = null, live, band, provisiona
     : null;
 
   return {
-    available: true, compared, status, fetchedText: fetchedLabel(fetchedAt, now), step, current, bandLabel,
+    available: true, compared, timing: compared && words === WORDS.timing, status, fetchedText: fetchedLabel(fetchedAt, now), step, current, bandLabel,
     badge: provisional ? 'Provisional' : null,
     note: 'Live detections are shown on their own. They are never added to the harmonized totals.',
     width, height, left, innerW, bottom: top + innerH, compact,
@@ -230,12 +240,14 @@ export const liveTableModel = ({ live, band, provisional = true, preview = true 
       rows: live.values.map((v, i) => ({ header: header(i), cells: [typeof v === 'number' ? formatCount(v) : 'No data'] })),
     });
   }
-  // A null live value means no data; a null band value means too few past years to compute it.
+  // A null live value means no data; a null band value means too few past years (or days) to compute it.
   const cell = (v, missing) => (typeof v === 'number' ? formatCount(v) : missing);
+  const w = wordsOf(band);
+  const what = band.kind === 'timing' ? 'This month\'s fire-cell-days against the total expected by each day.' : 'Current season fire-cell-days against past years.';
   return tableModel({
-    caption: `Current season fire-cell-days against past years.${synthetic ? ' Synthetic data, not real fire detections.' : ''}${preview ? ' Median and percentiles are a Preview.' : ''}`,
+    caption: `${what}${synthetic ? ' Synthetic data, not real fire detections.' : ''}${preview ? ' Median and percentiles are a Preview.' : ''}`,
     corner: step === 'day' ? 'Day' : 'Month',
-    columns: ['Current season', 'Historical median', '25th percentile', '75th percentile'],
+    columns: [w.live, w.median, w.lo, w.hi],
     rows: live.values.map((v, i) => ({
       header: `${periodLabel(live.start, step, i)}${provisional && i === last ? ' (provisional)' : ''}`,
       cells: [cell(v, 'No data'), cell(band.median[i], 'Not available'), cell(band.p25[i], 'Not available'), cell(band.p75[i], 'Not available')],
@@ -263,6 +275,12 @@ const s = (tag, attrs = {}, ...kids) => {
 const text = (t, attrs, tag = 'text') => { const el = s(tag, attrs); el.textContent = t; return el; };
 
 const tagEl = (t, cls = '') => h('span', { class: `tag ${cls}`.trim(), text: t });
+
+const disclaimerEl = (d) => {
+  if (!d) return null;
+  if (typeof d === 'string') return h('p', { class: 'live-disclaimer' }, icon('info'), h('span', { text: d }));
+  return h('p', { class: 'live-disclaimer' }, icon('info'), h('span', {}, h('strong', { text: d.short }), ` ${d.text}`));
+};
 
 /**
  * mount(container, {input, now, synthetic}). `input` is the contract above; update(next) takes a
@@ -300,8 +318,10 @@ export const mount = (container, deps = {}) => {
       role: 'img', 'aria-label': p.aria, 'data-k': k,
     }));
     const prefix = synthetic ? 'Synthetic data. ' : '';
-    const svg = s('svg', { class: 'live-chart', viewBox: `0 0 ${m.width} ${m.height}`, role: 'group', 'aria-label': m.compared ? `${prefix}Current season against the historical band, a Preview` : `${prefix}Running total of this month, not compared with past years` },
-      text(m.compared ? `${prefix}Current season fire-cell-days against the 25th to 75th percentile band and median of past years` : `${prefix}Running total of fire-cell-days this month`, {}, 'title'),
+    const label = m.timing ? `${prefix}This month against the total expected by each day` : m.compared ? `${prefix}Current season against the historical band, a Preview` : `${prefix}Running total of this month, not compared with past years`;
+    const title = m.timing ? `${prefix}This month's fire-cell-days against the expected total and its usual timing range` : m.compared ? `${prefix}Current season fire-cell-days against the 25th to 75th percentile band and median of past years` : `${prefix}Running total of fire-cell-days this month`;
+    const svg = s('svg', { class: 'live-chart', viewBox: `0 0 ${m.width} ${m.height}`, role: 'group', 'aria-label': label },
+      text(title, {}, 'title'),
       m.ticks.map((t) => s('g', {}, s('line', { class: 'live-grid', x1: m.left, x2: m.left + m.innerW, y1: t.y, y2: t.y }), text(t.text, { class: 'live-tick', x: m.left - 6, y: t.y + 4, 'text-anchor': 'end' }))),
       m.xticks.map((t) => text(t.text, { class: 'live-tick', x: t.x, y: m.bottom + 18, 'text-anchor': t.anchor })),
       m.bandPath ? s('path', { class: 'live-band', d: m.bandPath }) : null,
@@ -350,7 +370,7 @@ export const mount = (container, deps = {}) => {
           h('h2', { id: 'live-title' }, `${input.title ?? 'Current season against past years'} `, preview ? tagEl('Preview') : null),
           h('p', { class: 'sub', text: input.sub ?? 'The last 12 months. The band and the median come from earlier years of this area.' })),
         display.el),
-      input.disclaimer ? h('p', { class: 'live-disclaimer' }, icon('info'), h('span', { text: input.disclaimer })) : null,
+      disclaimerEl(input.disclaimer),
       chartBox,
       tableHost, (input.notes ?? []).map((t) => h('p', { class: 'hint', text: t })), h('p', { class: 'hint', text: m.note }));
     container.replaceChildren(h('div', { class: 'live-view' }, answer, card));
