@@ -3,9 +3,10 @@ import { LAST_EXCLUDED_ERA_MONTH, KNOWN_PARTIAL_MONTHS } from './baseline.js';
 import { caveat, DEFAULT_GATES } from './caveats.js';
 import { cellCenter } from './grid.js';
 import { checkBbox } from './tiles.js';
+import { areaMonth, errorDayIndex, liveTiming, timingBand } from './tile-share.js';
 
 const UNIT = 'fire-cell-days';
-export const LIVE_METHOD = { id: 'live-vs-archive-band', version: 2 };
+export const LIVE_METHOD = { id: 'live-vs-archive-band', version: 3 };
 /** A live fetch older than this is stale: the view shows "Live unavailable" (roadmap M3-G1). */
 export const LIVE_STALE_HOURS = 48;
 /** Earlier complete years the band needs (same default as baseline()). */
@@ -29,7 +30,7 @@ export const LIVE_MIN_COUNTED_DAYS = 7;
 
 /** Caveat ids for live data, kind 'live' (kind 'caveat' is the drawer's fixed 9). */
 export const LIVE_CAVEAT_IDS = ['live-nrt', 'live-approximate', 'live-not-harmonized', 'live-unfiltered', 'live-provisional',
-  'live-sensor', 'live-archive-lag', 'live-brazil', 'live-access'];
+  'live-sensor', 'live-archive-lag', 'live-timing', 'live-access'];
 
 /**
  * The live caveats, in order, resolved against a gate map (preliminary until gate V3 passes).
@@ -165,76 +166,67 @@ const toBand = (entries) => ({ p25: entries.map((e) => e.p25), median: entries.m
 /** "YYYY-MM-DD" days of a daily series with their values. */
 const dayList = (live) => live.values.map((value, i) => ({ day: dayStr(dayNum(live.start) + i), value }));
 
-/** Share table check: 12 rows (January first) of 31 cumulative shares, share[m][d-1] by end of day d. */
-function checkShare(share) {
-  if (!Array.isArray(share) || share.length !== 12 || share.some((r) => !Array.isArray(r) || r.length !== 31 || r.some((v) => !Number.isFinite(v)))) {
-    throw new TypeError('liveComparison: share must be the 12 x 31 table of daily cumulative shares (core/data/daily-share.json)');
-  }
-}
+/** Cumulative share by day of month `ym`: the area's tile row, else an even split over the month's days. */
+const shareRow = (row, ym) => row ?? Array.from({ length: 31 }, (_, d) => Math.min(1, (d + 1) / daysIn(ym)));
 
-/** Increment of the share table for day d (1-based): share[d] - share[d-1], share[0] = 0. */
-const inc = (share, month, d) => share[month - 1][d - 1] - (d > 1 ? share[month - 1][d - 2] : 0);
+/** Increment of a cumulative share row for day d (1-based): row[d] - row[d-1], row[0] = 0. */
+const inc = (row, d) => row[d - 1] - (d > 1 ? row[d - 2] : 0);
 
 /**
- * Current season of near-real-time detections against the archive (roadmap M3-K3, gate V3 fixes).
+ * Current season of near-real-time detections against the archive (roadmap M3-K3, gates V3 and V12 B).
  *
  * Input `live` is a daily Series (id 'live', start "YYYY-MM-DD", values per day, null = day not
  * observed or not complete, 0 = none detected) that MUST declare `units: 'snpp-equivalent'`
  * (liveSeriesFromTiles builds it: NOAA-20 x K); anything else throws RangeError. `harmonized`
  * is the archive's harmonized monthly Series. Live fire-cell-days never enter it (comparable: false).
  *
- * Band method: median and interquartile range (type 7 quantiles) of the same calendar month in
- * earlier years of the VIIRS era (2012-02 on; same exclusions as baseline(): known partial months and
- * `partialMonths`), multiplied by the share of the month those days normally hold: the sum of
- * the increments inc[d] = share[d] - share[d-1] (share[0] = 0) of exactly the days counted, where
- * `share[month][d-1]` is the mean fraction of a month's fire-cell-days counted by the end of day d
- * (the table from the national S-NPP daily data, gate V3 L1). With no missing day this is
- * share[last day]. Fewer than `minYears` usable years gives null band entries (never 0).
+ * Within-month timing (gate V12 B): `tileShare` is the published daily-share.json and `tiles` the
+ * 10 deg tiles the area touches. The area's cumulative share by day is the exp-weighted mean of its
+ * tiles' tables (whole tiles; `areaMonth`); a month without any table is split evenly over its days.
+ * The share of the month that the counted days normally hold is the sum of the increments
+ * row[d] - row[d-1] of exactly the days counted (with no missing day, row[last day]).
  *
  * `month`: current month to date, step 'day', from the 1st to the last day with data. The value is
- * the sum of the complete (non-null) days; a null (partial or missing) day is skipped, never
- * counted as 0, and later complete days still count. values[d-1] is the running sum through
- * day d, null on a missing day itself; band[d-1] the band for the days counted through d, null
- * before the first counted day.
- * When live data starts after the 1st, the days before it are not observed (`daysNotObserved`,
- * apart from the partial days in `daysMissing`): skipped like a missing day, the band uses only the
- * days counted, the result is low confidence, and with fewer than LIVE_MIN_COUNTED_DAYS days counted
- * the month is null with a `reason` (gate V3 re-check, 2026-11-15). `daysCounted` and `daysMissing` (day
- * strings) are returned for the month. When more than a third of the days so far are missing the result is
- * low confidence (`lowConfidence`, reason in `lowConfidenceReasons`), and so is a month with fewer
- * than 7 days so far.
+ * the sum of the complete (non-null) days; a null day is skipped, never counted as 0, and later
+ * complete days still count. values[d-1] is the running sum through day d, null on a missing day.
+ * The expectation is shown only when `liveTiming` allows it (`timing.usable`; else `timing.reason`
+ * and `month.band` null): expected so far = the area's median of the same calendar month in earlier
+ * VIIRS-era years (2012-02 on, baseline exclusions, at least `minYears`) x the share of the days
+ * counted; the band is expected x (1 ∓ 2 e_area), floored at 0, e_area = √(e² + 10 / area median) with e the
+ * exp-weighted tile error at the latest error day not after d (null before the first error day). `band.kind` is 'timing'.
+ * When live data starts after the 1st, the days before it are not observed (`daysNotObserved`):
+ * skipped like a missing day, the result is low confidence, and with fewer than LIVE_MIN_COUNTED_DAYS
+ * days counted the month is null with a `reason` (gate V3 re-check, 2026-11-15). More than a third of
+ * the days so far missing, or fewer than 7 days so far, make the result low confidence.
  * `season`: step 'month', one value per month from the first month fully covered by live data
- * to the current one; a month's value sums its complete days and its band uses the increments of
- * those days (a month with no complete day is null); `daysCounted` and `daysMissing` are parallel
- * arrays (missing is a count).
+ * to the current one; a month's value sums its complete days and its band (`kind` 'percentiles') is
+ * the median and quartiles of earlier years scaled by the share of those days (a month with no
+ * complete day is null); `daysCounted` and `daysMissing` are parallel arrays (missing is a count).
  * Both match the live-view.js contract: `{live, band: {p25, median, p75}, provisional}`.
  *
- * Type filter (gate V3 L5): the archive keeps only presumed vegetation fires (type 0), the NRT
- * has no type. With `type0Share` (12 monthly ratios from `type0Share()`), live values are
- * multiplied by the ratio of their calendar month and `typeAdjusted` is true. Without it
- * (the simplest honest option today, the all-types archive is not built) values are kept and
- * `typeBias` carries the per-month bias statement.
+ * Type filter (gate V3 L5): with `type0Share` (12 monthly ratios from `type0Share()`), live values are
+ * multiplied by the ratio of their calendar month and `typeAdjusted` is true. Without it values are
+ * kept and `typeBias` carries the per-month bias statement.
  *
  * `lowConfidence` is true when `live.cells` (in-domain 0.1 degree cells) is under LIVE_MIN_CELLS,
  * `live.lowConfidence` is set (K not usable), or more than a third of the days so far are
  * missing; else false, or null when nothing is known about `cells`.
  *
- * @param {{live: object, harmonized: import('./index.js').Series, share: number[][],
+ * @param {{live: object, harmonized: import('./index.js').Series, tileShare: object|null, tiles: string[],
  *   fetchedAt?: string|null, now?: Date, partialMonths?: string[], minYears?: number, type0Share?: (number|null)[]|null}} input
  * @returns {{fetched_at: string|null, stale: boolean, month: object|null, season: object|null, lastCompleteDay: string|null,
  *   daysCounted: number, daysMissing: string[], lowConfidence: boolean|null, lowConfidenceReasons: string[],
- *   typeAdjusted: boolean, typeBias: string|null, reason?: string}}
+ *   typeAdjusted: boolean, typeBias: string|null, timing: {usable: boolean, reason: string|null, e: number|null}|null, reason?: string}}
  */
-export function liveComparison({ live, harmonized, share, fetchedAt = null, now = new Date(), partialMonths = [], minYears = LIVE_MIN_YEARS, type0Share: t0 = null }) {
+export function liveComparison({ live, harmonized, tileShare = null, tiles = [], fetchedAt = null, now = new Date(), partialMonths = [], minYears = LIVE_MIN_YEARS, type0Share: t0 = null }) {
   if (live?.units !== LIVE_UNITS) throw new RangeError(`liveComparison: live Series must declare units "${LIVE_UNITS}" (NOAA-20 x K), got ${JSON.stringify(live?.units)}`);
-  checkShare(share);
   const stale = isStale(fetchedAt, now);
   const cells = live.cells ?? null;
   const reasons = [];
   if (cells !== null && cells < LIVE_MIN_CELLS) reasons.push(`small area: ${cells} cells, under ${LIVE_MIN_CELLS}`);
-  if (live.lowConfidence) reasons.push('K not usable');
+  if (live.lowConfidence) reasons.push('the NOAA-20 to S-NPP scaling is uncertain here');
   const out = { fetched_at: fetchedAt, stale, month: null, season: null, lastCompleteDay: null, daysCounted: 0, daysMissing: [], daysNotObserved: [],
-    lowConfidence: null, lowConfidenceReasons: reasons, typeAdjusted: false, typeBias: null };
+    lowConfidence: null, lowConfidenceReasons: reasons, typeAdjusted: false, typeBias: null, timing: null };
   const verdict = () => { out.lowConfidence = reasons.length ? true : cells === null ? null : false; return out; };
   const days = live.values?.length ? dayList(live) : [];
   const lastData = [...days].reverse().find((d) => d.value !== null);
@@ -259,13 +251,18 @@ export function liveComparison({ live, harmonized, share, fetchedAt = null, now 
     out.reason = `live data starts on ${first}: ${counted} complete day${counted === 1 ? '' : 's'} of ${cur} so far, under ${LIVE_MIN_COUNTED_DAYS}`;
   } else {
     const pool = pastYears(harmonized, cur, partial);
+    const expected = pool.length >= minYears ? quantile(pool, 0.5) : null;
+    const timing = liveTiming(tileShare, { tiles, month: curNo, day: dom(lastData), areaExpected: expected ?? 0 });
+    const row = shareRow(timing.s, cur);
     let acc = 0, frac = 0;
     const values = [], fracs = [];
     for (const d of ds) {
       if (d.value === null) values.push(null);
-      else { acc += d.value; frac += inc(share, curNo, dom(d)); values.push(acc * ratio(cur)); }
+      else { acc += d.value; frac += inc(row, dom(d)); values.push(acc * ratio(cur)); }
       fracs.push(frac);
     }
+    const eAt = (day) => { const k = errorDayIndex(timing.errorDays, day); return k < 0 ? null : timing.e?.[k] ?? null; };
+    out.timing = { usable: timing.usable, reason: timing.reason, e: timing.usable ? eAt(dom(lastData)) : null };
     const unseen = notObserved.map((d) => d.day);
     const missing = ds.filter((d) => d.value === null && d.day >= first).map((d) => d.day);
     out.daysCounted = counted;
@@ -274,11 +271,21 @@ export function liveComparison({ live, harmonized, share, fetchedAt = null, now 
     if (ds.length < LIVE_MIN_DAYS) reasons.push(`early in the month (fewer than ${LIVE_MIN_DAYS} days)`);
     if (unseen.length) reasons.push(`${unseen[0]} to ${unseen.at(-1)} not observed (live data starts on ${first})`);
     else if (missing.length > ds.length * LIVE_MAX_MISSING) reasons.push(`${missing.length} of ${ds.length} days so far are missing`);
-    // Before the first counted day nothing is compared: null, not a band of 0.
-    const band = toBand(fracs.map((f) => (f > 0 ? bandAt(pool, f, minYears) : { p25: null, median: null, p75: null })));
+    // Before the first counted day nothing is expected: null, not 0. Before the first error day there is no band.
+    const band = timing.usable ? { kind: 'timing', p25: [], median: [], p75: [] } : null;
+    if (band) {
+      fracs.forEach((f, i) => {
+        const med = f > 0 ? expected * f : null;
+        const e = med === null ? null : eAt(i + 1);
+        const b = e === null ? null : timingBand(med, e, expected);
+        band.median.push(med);
+        band.p25.push(b ? b.lo : null);
+        band.p75.push(b ? b.hi : null);
+      });
+    }
     out.lastCompleteDay = lastData.day;
     out.month = { live: { ...meta, step: 'day', start: `${cur}-01`, values }, band, provisional: true, month: cur,
-      daysCounted: counted, daysMissing: missing, daysNotObserved: unseen, basis: { years: pool.length, share: frac } };
+      daysCounted: counted, daysMissing: missing, daysNotObserved: unseen, basis: { years: pool.length, share: frac, expected } };
   }
 
   // Season: months fully covered by live data; a month sums its complete days.
@@ -295,9 +302,10 @@ export function liveComparison({ live, harmonized, share, fetchedAt = null, now 
       missingN.push(mine.length - ok.length);
       if (!ok.length) { values.push(null); bands.push({ p25: null, median: null, p75: null }); continue; }
       values.push(ok.reduce((a, d) => a + d.value, 0) * ratio(m));
-      bands.push(bandAt(pastYears(harmonized, m, partial), ok.reduce((f, d) => f + inc(share, no, dom(d)), 0), minYears));
+      const row = shareRow(areaMonth(tileShare, tiles, no).s, m);
+      bands.push(bandAt(pastYears(harmonized, m, partial), ok.reduce((f, d) => f + inc(row, dom(d)), 0), minYears));
     }
-    out.season = { live: { ...meta, step: 'month', start: firstMonth, values }, band: toBand(bands), provisional: true, daysCounted: counted, daysMissing: missingN };
+    out.season = { live: { ...meta, step: 'month', start: firstMonth, values }, band: { kind: 'percentiles', ...toBand(bands) }, provisional: true, daysCounted: counted, daysMissing: missingN };
   }
   return verdict();
 }

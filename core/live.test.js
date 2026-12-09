@@ -3,18 +3,23 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { liveComparison, liveCaveats, isStale, liveSeriesFromTiles, type0Share, typeBiasStatement, LIVE_MIN_CELLS } from './live.js';
 
-// Archive: November 2012..2021 (10 years) = 10,20,...,100; other months 0. Series starts 2012-01.
-// 2012-11 .. : 2012 = 10, ..., 2021 = 100. Band uses VIIRS-era years only (2012-02 on).
+// Archive: November 2012..2021 (10 years) = 100,200,...,1000; other months 0. Series starts 2012-01.
+// Pool median 550, p25 325, p75 775 (type 7). Band uses VIIRS-era years only (2012-02 on).
 const archive = (start = '2012-01', years = 10) => {
   const values = [];
-  for (let y = 2012; y < 2012 + years; y++) for (let m = 1; m <= 12; m++) values.push(m === 11 ? (y - 2011) * 10 : 0);
+  for (let y = 2012; y < 2012 + years; y++) for (let m = 1; m <= 12; m++) values.push(m === 11 ? (y - 2011) * 100 : 0);
   return { id: 'harmonized', unit: 'fire-cell-days', start, values, method: { id: 'h', version: 1 }, comparable: true };
 };
-// Hand-built share table: by the end of day d a month has d/31 of its fire-cell-days.
-const SHARE = Array.from({ length: 12 }, () => Array.from({ length: 31 }, (_, d) => (d + 1) / 31));
+// Hand-built per-tile table (daily-share.json): by the end of day d a month has d/31 of its fire-cell-days,
+// 1000 expected every month, error 0.15 / 0.1 / 0.05 at days 10 / 15 / 20.
+const RAMP = Array.from({ length: 31 }, (_, d) => (d + 1) / 31);
+const rowOf = (o = {}) => ({ n: 10, exp: 1000, s: RAMP, e: [0.15, 0.1, 0.05], ...o });
+const DOC = { error_days: [10, 15, 20], tiles: { x17y13: Array(12).fill(rowOf()) } };
+const TILES = ['x17y13'];
 const day = (start, values, extra = {}) => ({ id: 'live', unit: 'fire-cell-days', units: 'snpp-equivalent', comparable: false, step: 'day', start, values, method: { id: 'x', version: 1 }, ...extra });
 const NOW = new Date('2026-11-15T12:00:00Z');
-const run = (live, o = {}) => liveComparison({ live, harmonized: archive(), share: SHARE, now: NOW, ...o });
+const run = (live, o = {}) => liveComparison({ live, harmonized: archive(), tileShare: DOC, tiles: TILES, now: NOW, ...o });
+const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
 
 test('real daily-share table, when present, is 12 x 31 and cumulative', () => {
   const f = new URL('./data/daily-share.json', import.meta.url);
@@ -27,36 +32,72 @@ test('real daily-share table, when present, is 12 x 31 and cumulative', () => {
   }
 });
 
-test('month to date: cumulative days against the monthly band times the share table', () => {
-  // Pool 10..100: median 55, p25 32.5, p75 77.5 (type 7). Live days 1-3 = 2, 0, 5. share = d/31.
+test('month to date before day 10: running total and the share of the days counted, no expectation', () => {
   const r = run(day('2026-11-01', [2, 0, 5]), { fetchedAt: '2026-11-15T06:00:00Z' });
   const m = r.month;
   assert.equal(m.live.comparable, false);
   assert.equal(m.live.step, 'day');
   assert.deepEqual(m.live.values, [2, 2, 7]);
-  assert.deepEqual(m.band.median, [55 / 31, 110 / 31, 165 / 31]);
-  assert.deepEqual(m.band.p25, [32.5 / 31, 65 / 31, 97.5 / 31]);
-  assert.deepEqual(m.band.p75, [77.5 / 31, 155 / 31, 232.5 / 31]);
+  assert.equal(m.band, null);
+  assert.deepEqual(r.timing, { usable: false, reason: 'early', e: null });
+  close(m.basis.share, 3 / 31);
+  assert.equal(m.basis.expected, 550);
   assert.equal(m.basis.years, 10);
   assert.equal(r.lastCompleteDay, '2026-11-03');
   assert.equal(r.stale, false);
 });
 
-test('a missing day is skipped, never 0; later complete days count and the band uses exactly those increments', () => {
+test('from day 10: expected so far = the area median x the share counted, band ±2 e_area at the latest error day', () => {
+  const r = run(day('2026-11-01', Array(16).fill(1)));
+  const b = r.month.band;
+  assert.equal(b.kind, 'timing');
+  assert.deepEqual(r.timing, { usable: true, reason: null, e: 0.1 });
+  b.median.forEach((v, i) => close(v, 550 * (i + 1) / 31));
+  assert.deepEqual(b.p25.slice(0, 9), Array(9).fill(null), 'no band before the first error day');
+  // e_area = √(e² + 10 / 550)
+  const w = (e) => 2 * Math.sqrt(e * e + 10 / 550);
+  close(b.p25[9], 550 * 10 / 31 * (1 - w(0.15)));
+  close(b.p75[13], 550 * 14 / 31 * (1 + w(0.15)));
+  close(b.p25[14], 550 * 15 / 31 * (1 - w(0.1)));
+  close(b.p75[15], 550 * 16 / 31 * (1 + w(0.1)));
+});
+
+test('the timing band is floored at 0', () => {
+  const doc = { error_days: [10, 15, 20], tiles: { x17y13: Array(12).fill(rowOf({ e: [0.6, 0.1, 0.05] })) } };
+  const r = run(day('2026-11-01', Array(16).fill(1)), { tileShare: doc });
+  assert.equal(r.month.band.p25[10], 0);
+  close(r.month.band.p75[10], 550 * 11 / 31 * (1 + 2 * Math.sqrt(0.36 + 10 / 550)));
+  assert.ok(r.month.band.p25[15] > 0);
+});
+
+test('without a usable timing the month has no band and says why', () => {
+  const few = run(day('2026-11-01', Array(16).fill(1)), { harmonized: { ...archive(), values: archive().values.map((v) => v / 10) } });
+  assert.deepEqual([few.month.band, few.timing.reason], [null, 'few'], 'the area expects 55, under 300');
+  assert.equal(run(day('2026-11-01', Array(16).fill(1)), { tiles: ['x17y14'] }).timing.reason, 'boreal');
+  const none = run(day('2026-11-01', Array(16).fill(1)), { tileShare: null });
+  assert.equal(none.timing.reason, 'missing');
+  close(none.month.basis.share, 16 / 30, 'no table: an even split over the 30 days of November');
+});
+
+test('a missing day is skipped, never 0; later complete days count and the share uses exactly those increments', () => {
   const r = run(day('2026-11-01', [4, 1, null, 9]));
   assert.deepEqual(r.month.live.values, [4, 5, null, 14]);
-  assert.deepEqual(r.month.band.median, [55 / 31, 110 / 31, 110 / 31, 165 / 31]); // 3 counted days at the end
+  close(r.month.basis.share, 3 / 31);
   assert.equal(r.daysCounted, 3);
   assert.deepEqual(r.daysMissing, ['2026-11-03']);
   assert.equal(r.lastCompleteDay, '2026-11-04');
   assert.equal(r.lowConfidenceReasons.some((x) => /missing/.test(x)), false); // 1 of 4 missing is not over a third
   assert.equal(r.stale, true); // no fetched_at
+  const late = run(day('2026-11-01', [...Array(11).fill(1), null, 1, 1, 1]));
+  close(late.month.band.median[11], late.month.band.median[10]);
+  close(late.month.band.median[14], 550 * 14 / 31);
 });
 
-test('increments come from the share table, not from the day number', () => {
-  const share = SHARE.map((row) => row.map((_, i) => [0.1, 0.5, 0.6][i] ?? 1)); // day 1 0.1, day 2 0.5, day 3 0.6
-  const r = liveComparison({ live: day('2026-11-01', [1, null, 1]), harmonized: archive(), share, now: NOW });
-  assert.ok(Math.abs(r.month.band.median[2] - 55 * (0.1 + 0.1)) < 1e-9); // inc day 1 = 0.1, inc day 3 = 0.1
+test('increments come from the tile table, weighted by exp, not from the day number', () => {
+  const s = RAMP.map((_, i) => [0.1, 0.5, 0.6][i] ?? 1); // day 1 0.1, day 2 0.5, day 3 0.6
+  const doc = { error_days: [10, 15, 20], tiles: { x17y13: Array(12).fill(rowOf({ s })), x18y13: Array(12).fill(rowOf({ exp: 3000 })) } };
+  const r = run(day('2026-11-01', [1, null, 1]), { tileShare: doc, tiles: ['x17y13', 'x18y13'] });
+  close(r.month.basis.share, (1000 * 0.2 + 3000 * 2 / 31) / 4000); // inc day 1 + inc day 3
 });
 
 test('more than a third of the days so far missing: low confidence with the reason', () => {
@@ -86,24 +127,25 @@ test('no complete day at all: no month, a reason', () => {
   assert.equal(r.reason, 'no complete live day');
 });
 
-test('band uses VIIRS-era years only: a pre-2012-02 Nov and the own year never count', () => {
-  const a = archive('2010-01', 12); // Novembers 2010..2021 = 10..120, but 2010 and 2011 are before 2012-02
-  const r = liveComparison({ live: day('2026-11-01', [1]), harmonized: a, share: SHARE, now: NOW });
+test('expected uses VIIRS-era years only: a pre-2012-02 Nov and the own year never count', () => {
+  const r = run(day('2026-11-01', [1]), { harmonized: archive('2010-01', 12) }); // Novembers 2010..2021, 2010 and 2011 out
   assert.equal(r.month.basis.years, 10); // 2012..2021, not 12
-  assert.equal(r.month.band.median[0], 75 / 31 / 1); // sorted 30..120 -> median 75, share 1/31
+  assert.equal(r.month.basis.expected, 750); // sorted 300..1200
 });
 
-test('fewer than minYears VIIRS-era years: null band, not zeros', () => {
+test('fewer than minYears VIIRS-era years: no expectation, not zeros', () => {
   const a = archive();
   a.values = a.values.slice(0, 12 * 4);
-  const r = liveComparison({ live: day('2026-11-01', [1]), harmonized: a, share: SHARE, now: NOW });
-  assert.deepEqual(r.month.band.median, [null]);
+  const r = run(day('2026-11-01', Array(16).fill(1)), { harmonized: a });
+  assert.equal(r.month.basis.expected, null);
+  assert.equal(r.month.band, null);
+  assert.equal(r.timing.usable, false);
 });
 
 test('a partial archive month leaves the pool', () => {
   const r = run(day('2026-11-01', [0]), { partialMonths: ['2020-11'] });
   assert.equal(r.month.basis.years, 9);
-  assert.equal(r.month.band.median[0], 50 / 31); // 10..80,100
+  assert.equal(r.month.basis.expected, 500); // 100..800, 1000
 });
 
 test('live data starting after the 1st: the days before are not observed, skipped, named apart, low confidence', () => {
@@ -113,7 +155,7 @@ test('live data starting after the 1st: the days before are not observed, skippe
   assert.deepEqual(r.month.daysMissing, []);
   assert.equal(r.month.live.values.length, r.month.band.median.length);
   assert.deepEqual(r.month.live.values.slice(0, 5), [null, null, null, null, 1]);
-  assert.equal(r.month.band.median[3], null, 'nothing counted yet: no band, never a band of 0');
+  assert.equal(r.month.band.median[3], null, 'nothing counted yet: no expectation, never 0');
   assert.ok(r.month.band.median[4] > 0);
   assert.equal(r.lowConfidence, true);
   assert.ok(r.lowConfidenceReasons.some((x) => /not observed/.test(x)));
@@ -131,8 +173,10 @@ test('season: whole months, current month to its last complete day with the shar
   const s = r.season;
   assert.equal(s.live.start, '2026-09');
   assert.deepEqual(s.live.values, [30, 31, 3]);
-  assert.deepEqual(s.band.median, [0, 0, 55 * (3 / 31)]);
-  assert.deepEqual(s.band.p75, [0, 0, 77.5 * (3 / 31)]);
+  assert.equal(s.band.kind, 'percentiles');
+  assert.deepEqual(s.band.median.slice(0, 2), [0, 0]);
+  close(s.band.median[2], 550 * (3 / 31));
+  close(s.band.p75[2], 775 * (3 / 31));
 });
 
 test('season: a past month with a partial day sums its complete days and gets the increment band, not null', () => {
@@ -147,11 +191,6 @@ test('season: a past month with a partial day sums its complete days and gets th
 test('units must be snpp-equivalent: others are refused', () => {
   assert.throws(() => run(day('2026-11-01', [1], { units: 'modis' })), RangeError);
   assert.throws(() => run({ ...day('2026-11-01', [1]), units: undefined }), /snpp-equivalent/);
-});
-
-test('share table is required and checked', () => {
-  assert.throws(() => liveComparison({ live: day('2026-11-01', [1]), harmonized: archive(), now: NOW }), TypeError);
-  assert.throws(() => liveComparison({ live: day('2026-11-01', [1]), harmonized: archive(), share: [[1]], now: NOW }), TypeError);
 });
 
 test('small AOI: low confidence under the cell threshold, null when unknown', () => {
@@ -215,6 +254,7 @@ test('K not usable marks the built Series and the comparison low confidence', ()
   const bad = liveSeriesFromTiles({ x17y13: tile }, manifest, [-10, 40, -9.9, 40.1], { K: { value: 1, usable: false } });
   assert.equal(bad.lowConfidence, true);
   assert.equal(run(bad).lowConfidence, true);
+  assert.ok(run(bad).lowConfidenceReasons.includes('the NOAA-20 to S-NPP scaling is uncertain here'));
   assert.equal(liveSeriesFromTiles({ x17y13: tile }, manifest, [-10, 40, -9.9, 40.1], { K: { value: 1, usable: true } }).lowConfidence, false);
 });
 
@@ -223,5 +263,5 @@ test('liveCaveats: kind live, validated at the V3 re-check, carry the V3 wording
   assert.equal(c.length, 9);
   assert.ok(c.every((x) => x.kind === 'live' && !x.preliminary));
   const text = c.map((x) => x.long).join(' ');
-  for (const w of ['approximate', 'NOAA-20', 'S-NPP', 'last complete day of the live data', '2026-11-02', 'Earthdata Login', '2-3 month lag', 'type', 'clipped to Brazil', 'fails worldwide']) assert.ok(text.includes(w), w);
+  for (const w of ['approximate', 'NOAA-20', 'S-NPP', 'last complete day of the live data', '2026-11-02', 'Earthdata Login', '2-3 month lag', 'type', 'fails worldwide', '50° N', 'usual timing within the month']) assert.ok(text.includes(w), w);
 });

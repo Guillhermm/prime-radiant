@@ -15,7 +15,7 @@ Deployed at https://primeradiant.zenus.systems (Vercel, from `main`; see [docs/d
 | A. Burning calendar per area | built: core's counts, harmonization and median baseline (gate V1); published to R2 and served in production |
 | B. Sensor comparison (MODIS, S-NPP, NOAA-20, harmonized) | built: core's R and K, validated at gate V1, applied to the harmonized series |
 | C. Anomalies against a multi-year baseline | built on real data: core's ranks, flags, flagged periods and year rank (gate V2) |
-| D. Live season from near-real-time data | Built: daily NRT job, Live view on real data over Brazil (gate V3, accepted with caveats) |
+| D. Live season from near-real-time data | Built: daily NRT job, Live view on real data worldwide; the month in progress is compared where its usual timing is known (gates V3, V5, V12 B, accepted with caveats) |
 
 ## Run
 

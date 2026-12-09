@@ -1,43 +1,87 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { areaShare } from './tile-share.js';
+import { readFileSync } from 'node:fs';
+import { areaError, areaMonth, liveTiming, timingBand, TIMING } from './tile-share.js';
 import { validateDailyShare } from './schema.js';
 
 const ramp = (a) => Array.from({ length: 31 }, (_, i) => Math.min(1, +(a * (i + 1)).toFixed(3)));
-const row = (a, e = [0.2, 0.1, 0.05]) => ({ n: 8, exp: 500, s: ramp(a), e });
-const table = { error_days: [10, 15, 20], tiles: { a: Array(12).fill(row(0.05)), b: Array(12).fill(row(0.04, [0.4, 0.3, 0.2])), c: [null, ...Array(11).fill(row(0.05, [null, null, null]))] } };
-const o = (tiles, day = 15, extra = {}) => ({ tiles, month: 3, day, ...extra });
+const row = (o = {}) => ({ n: 8, exp: 500, s: ramp(0.05), e: [0.15, 0.1, 0.05], ...o });
+const year = (r = row()) => Array(12).fill(r);
+// Tile x17y13 is lat 40..50 (row 13, the last one below 50 N); x17y14 is 50..60.
+const table = { error_days: [10, 15, 20], tiles: { x17y13: year(), x18y13: year(row({ exp: 100, s: ramp(0.04), e: [0.4, 0.3, 0.2] })), x17y14: year() } };
+const t = (tiles, day = 15, extra = {}) => liveTiming(table, { tiles, month: 3, day, ...extra });
 
-test('areaShare: weighted mean share and error band of the latest error day not after the day', () => {
-  const r = areaShare(table, o([{ tile: 'a', weight: 300 }, { tile: 'b', weight: 100 }], 15));
-  assert.equal(r.usable, true);
-  assert.ok(Math.abs(r.share - (300 * 0.75 + 100 * 0.6) / 400) < 1e-12);
-  assert.ok(Math.abs(r.errorBand - (300 * 0.1 + 100 * 0.3) / 400) < 1e-12);
-  assert.equal(areaShare(table, o([{ tile: 'a', weight: 400 }], 12)).errorBand, 0.2); // between 10 and 15: the day-10 error
-  assert.equal(areaShare(table, o([{ tile: 'a', weight: 400 }], 28)).errorBand, 0.05);
+test('areaMonth: whole tiles weighted by exp; a tile without a table leaves the area incomplete', () => {
+  const m = areaMonth(table, ['x17y13', 'x18y13'], 3);
+  assert.equal(m.complete, true);
+  assert.equal(m.exp, 600);
+  assert.ok(Math.abs(m.s[14] - (500 * 0.75 + 100 * 0.6) / 600) < 1e-12);
+  assert.ok(Math.abs(m.e[1] - (500 * 0.1 + 100 * 0.3) / 600) < 1e-12);
+  const gap = areaMonth(table, ['x17y13', 'x1y1'], 3);
+  assert.equal(gap.complete, false);
+  assert.equal(gap.exp, 500);
+  assert.equal(areaMonth(table, [], 3).complete, false);
+  const none = areaMonth({ tiles: { a: year(row({ exp: 0 })) } }, ['a'], 3);
+  assert.deepEqual([none.complete, none.s, none.e], [true, null, null]);
 });
 
-test('areaShare: not usable before day 10, under 300 expected fire-cell-days, or for a flagged tile', () => {
-  const a = [{ tile: 'a', weight: 400 }];
-  assert.deepEqual(areaShare(table, o(a, 9)), { share: null, errorBand: null, usable: false, reason: 'early-day' });
-  assert.equal(areaShare(table, o(a, 10)).usable, true);
-  assert.equal(areaShare(table, o([{ tile: 'a', weight: 299 }])).reason, 'low-expected');
-  assert.equal(areaShare(table, o([{ tile: 'a', weight: 299 }, { tile: 'z', weight: 0 }, { tile: 'b', weight: 1 }])).usable, true);
-  assert.equal(areaShare(table, o(a, 15, { unusable: ['a'] })).reason, 'tile-unusable');
-  assert.equal(areaShare(table, o(a, 15, { unusable: ['a:3'] })).usable, false);
-  assert.equal(areaShare(table, o(a, 15, { unusable: ['a:4'] })).usable, true);
+test('liveTiming: usable from day 10, with the error of the latest error day not after the day', () => {
+  const r = t(['x17y13'], 15);
+  assert.deepEqual([r.usable, r.reason], [true, null]);
+  assert.deepEqual(r.errorDays, [10, 15, 20]);
+  assert.equal(t(['x17y13'], 10).usable, true);
+  assert.deepEqual([t(['x17y13'], 9).usable, t(['x17y13'], 9).reason], [false, 'early']);
 });
 
-test('areaShare: a weighted tile without a table or an error makes the area unusable, a tile with no weight is ignored', () => {
-  assert.equal(areaShare(table, o([{ tile: 'a', weight: 400 }, { tile: 'z', weight: 5 }])).reason, 'no-table');
-  assert.equal(areaShare(table, o([{ tile: 'a', weight: 400 }, { tile: 'c', weight: 5 }])).reason, 'no-table'); // error null at day 15
-  assert.equal(areaShare(table, { tiles: [{ tile: 'a', weight: 400 }, { tile: 'c', weight: 5 }], month: 1, day: 15 }).reason, 'no-table'); // January null
-  assert.equal(areaShare(table, o([{ tile: 'a', weight: 400 }, { tile: 'z', weight: 0 }])).usable, true);
+test('liveTiming: each condition of gate V12 B, in order', () => {
+  assert.equal(liveTiming(null, { tiles: ['x17y13'], month: 3, day: 15 }).reason, 'missing');
+  assert.equal(t(['x17y13', 'x17y14']).reason, 'boreal');
+  assert.equal(t(['x17y13', 'x1y1']).reason, 'few', 'a tile without a table');
+  assert.equal(t(['x18y13']).reason, 'few', 'exp 100 under 300');
+  assert.equal(t(['x17y13'], 15, { areaExpected: 299 }).reason, 'few', 'the area itself expects under 300');
+  assert.equal(t(['x17y13'], 15, { areaExpected: 300 }).usable, true);
+  // Onset: the previous month's exp must be over a third of this month's, summed over the tiles.
+  const onset = (prev) => liveTiming({ tiles: { x1y1: [row({ exp: prev }), row({ exp: 900 }), ...Array(10).fill(null)] } }, { tiles: ['x1y1'], month: 2, day: 15 }).reason;
+  assert.equal(onset(300), 'onset');
+  assert.equal(onset(301), null);
+  assert.equal(liveTiming({ tiles: { x1y1: [row({ exp: 900 }), ...Array(11).fill(null)] } }, { tiles: ['x1y1'], month: 1, day: 15 }).reason, 'onset', 'January looks back to December, here without a table');
+  // The exp-weighted error at day 15: (500 x 0.1 + 100 x 0.3) / 600 = 0.133; at day 10, (500 x 0.15 + 100 x 0.4) / 600 = 0.19.
+  assert.equal(t(['x17y13', 'x18y13'], 12).usable, true);
+  const loose = { tiles: { x1y1: year(row({ e: [0.21, 0.2, null] })) } };
+  assert.equal(liveTiming(loose, { tiles: ['x1y1'], month: 3, day: 12 }).reason, 'irregular');
+  assert.equal(liveTiming(loose, { tiles: ['x1y1'], month: 3, day: 15 }).usable, true, 'e = 0.20 is allowed');
+  assert.equal(liveTiming(loose, { tiles: ['x1y1'], month: 3, day: 25 }).reason, 'few', 'no error measured at day 20');
 });
 
-test('areaShare rejects a month or day out of range', () => {
-  assert.throws(() => areaShare(table, o([], 0)), RangeError);
-  assert.throws(() => areaShare(table, { tiles: [], month: 13, day: 15 }), RangeError);
+test('liveTiming rejects a month or day out of range', () => {
+  assert.throws(() => t(['x17y13'], 0), RangeError);
+  assert.throws(() => liveTiming(table, { tiles: [], month: 13, day: 15 }), RangeError);
+});
+
+test('liveTiming on production rows: Brazil in September, Punjab at the October onset and in November', () => {
+  const doc = JSON.parse(readFileSync(new URL('../fixtures/daily-share-sample.json', import.meta.url), 'utf8'));
+  assert.deepEqual(validateDailyShare(doc), []);
+  const br = liveTiming(doc, { tiles: ['x13y8'], month: 9, day: 15 });
+  assert.deepEqual([br.usable, br.e[1]], [true, 0.044]);
+  assert.equal(liveTiming(doc, { tiles: ['x13y8'], month: 9, day: 9 }).reason, 'early');
+  assert.equal(liveTiming(doc, { tiles: ['x25y12'], month: 10, day: 15 }).reason, 'onset');
+  assert.equal(liveTiming(doc, { tiles: ['x25y12'], month: 11, day: 15 }).usable, true);
+});
+
+test('timingBand: expected x (1 ∓ 2 e_area), e_area = √(e² + 10 / area median), floored at 0', () => {
+  assert.equal(TIMING.bandK, 2);
+  assert.equal(TIMING.areaNoise, 10);
+  // A small area (median 50): e_area = √(0.01 + 0.2) = 0.458, well above e.
+  const small = areaError(0.1, 50);
+  assert.ok(Math.abs(small - Math.sqrt(0.21)) < 1e-12 && small > 0.4);
+  const b = timingBand(100, 0.1, 50);
+  assert.ok(Math.abs(b.hi - 100 * (1 + 2 * small)) < 1e-9);
+  assert.equal(b.lo, 100 * (1 - 2 * small));
+  // A large area (median 100,000): e_area ≈ e.
+  assert.ok(Math.abs(areaError(0.1, 1e5) - 0.1) < 1e-3);
+  const big = timingBand(100, 0.1, 1e5);
+  assert.ok(Math.abs(big.lo - 80) < 0.1 && Math.abs(big.hi - 120) < 0.1);
+  assert.equal(timingBand(100, 0.6, 1e5).lo, 0);
 });
 
 const doc = (tiles) => ({ schema: 1, dataVersion: 'v1', unit: 'fire-cell-days', sensor: 'viirs', min_years: 5, error_days: [10, 15, 20], expected: 'median', tiles });

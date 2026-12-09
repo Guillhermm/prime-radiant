@@ -331,6 +331,12 @@
   background: var(--color-caveat-bg); color: var(--color-text); font-size: 0.875rem; line-height: 1.45;
 }
 .live-disclaimer .icon { flex: none; inline-size: 1.125rem; block-size: 1.125rem; margin-block-start: 0.0625rem; color: var(--color-warn); }
+/* A reason the expectation is withheld by design: neutral, not a warning. */
+.live-disclaimer.is-note { background: none; border: 1px solid var(--color-border); }
+.live-disclaimer.is-note .icon { color: var(--color-text); }
+/* Phone: daily dots on the running total read as a dash-dot line next to the dashed expectation, so only the
+   hollow end marker shows; the points stay focusable and appear while focused. */
+.live-chart.is-compact .live-point:not(.is-provisional):not(:focus-visible) { fill: transparent; stroke: none; }
 .live-headline { font-size: clamp(1.5rem, 1rem + 2vw, 2.25rem); font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; }
 .live-card h2 .tag, .anomaly-card h2 .tag { margin-inline-start: 0.375rem; }
 .live-key { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: var(--space-2) 0 0; padding: 0; list-style: none; font-size: 0.875rem; }

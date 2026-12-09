@@ -299,7 +299,7 @@ The static-source mask is seeded on 2000-2025 and frozen (gate V9 C1), so source
 The `hotspots/` files (docs/data.md) are the FIRMS detections themselves for the last complete month, not a Prime Radiant measurement: coordinates, time, satellite, confidence and FRP are the product's own values, rounded to 4 decimals (latitude, longitude) and 1 decimal (FRP). Nothing is harmonized, deduplicated across sensors, converted or masked. The `product` column says whether a row comes from the standard-processing archive (`SP`) or from near-real-time (`NRT`, provisional: it can be reprocessed later and carries no `type`). Rows of `type` 1 to 3 and rows the static-source mask would drop are present and can be told apart by `type`; the counts in the tiles follow the rules of sections 1 to 2, so a count cannot be rebuilt from the rows without those rules. Confidence is not comparable between MODIS (percent) and VIIRS (class).
 
 
-## 6b. Live comparison (M3-K3, gate V3 accepted with caveats on 2026-11-15)
+## 6b. Live comparison (M3-K3, gate V3 accepted with caveats on 2026-11-15; month in progress worldwide, gate V12 B accepted with caveats on 2026-12-09)
 
 - **Series**: NOAA-20 x K for the whole live period (S-NPP units; S-NPP NRT ended 2026-11-02, MODIS is
   never used without x R). `liveSeriesFromTiles` builds it from the live tiles for an AOI and
@@ -312,12 +312,38 @@ The `hotspots/` files (docs/data.md) are the FIRMS detections themselves for the
   months (a month with partial days gets its increment band, not null), the current month provisional.
   The last complete day is the last complete day in the area. Series id `live`, `comparable: false`,
   never added to harmonized totals.
-- **Band**: median and quartiles (type 7) of the same calendar month in earlier years of the VIIRS era
-  (2012-02 on, baseline exclusions; at least 5 years, else null) multiplied by the sum of the
-  increments (share[d] - share[d-1], share[0] = 0) of exactly the days counted, from the mean cumulative
-  share of a month counted by the end of day d (`core/data/daily-share.json`, 12 x 31, from the
-  national S-NPP daily data 2012-2025; gate V3 measured leave-one-year-out bias of at most 4% for
-  Brazil). This replaces the earlier d/N scaling, which was 20-28% too high in Jun-Aug.
+- **Past whole months (season)**: median and quartiles (type 7) of the same calendar month in earlier years of the VIIRS era
+  (2012-02 on, baseline exclusions; at least 5 years, else null) multiplied by the sum of the increments
+  (row[d] - row[d-1], row[0] = 0) of exactly the days counted, from the area's cumulative share row for that month
+  (below; an even split over the month's days when no tile of the area has a table). A whole month with no
+  missing day has share 1.
+- **Month in progress (gate V12 B)**: the area's cumulative share by day is the mean of the tables of the 10 deg
+  tiles it touches (archive `manifest.tiles` in its bbox), weighted by each tile's `exp`. Tiles are taken whole: the
+  app does not know the area's share of a tile (the earlier Brazil method used one national table, no tile weights).
+  Expected so far = the area's median of the same calendar month in earlier VIIRS-era years (the season's pool)
+  x the sum of the share increments of the days counted. For whole tiles that median is close to Σ exp (ratio:
+  median 1.006, 0.977 to 1.067 from p10 to p90). The band is expected x (1 ∓ 2 e_area), floored at 0, with
+  e_area = √(e² + 10 / area median) and e the exp-weighted mean of the tiles' `e` at the latest error day not
+  after the day (none before day 10). The second term widens the band for areas smaller than a tile, which count
+  fewer fires: with each year left out, ±2e covered about 80% of years at day 15 for whole tiles but only 57-72%
+  for areas inside one tile, while ±2 e_area covers 83-88% in every size class. The constant 10 was fitted on
+  Brazil only, so it is supported, not verified elsewhere. The gate still uses the tile e (at most 0.20). The band
+  reflects only the timing within the month, not year-to-year variation in the monthly total. `liveTiming` (`core/tile-share.js`) shows the expectation only when
+  every condition holds, on the day of the last complete day:
+  - every tile has a table for this month (n >= 5);
+  - every tile is below 50 N (tile row y <= 13);
+  - not an onset month: the previous month's exp, summed over the tiles, is over a third of this month's;
+  - this month's summed exp is at least 300 fire-cell-days, and so is the area's own median;
+  - the day of month is at least 10;
+  - e at the latest error day not after today is at most 0.20.
+  Otherwise the running total is shown alone (or as a note under the past whole months), and the caveat line says
+  why: "Too early in the month", "Fire season starting", "Boreal region", "Too few fires expected here" (no table,
+  under 300, or no error measured; an area touching any tile without a table for the month gets this too, which is
+  conservative), "Timing too irregular here" (e over 0.20), or "Usual timing unavailable" (the
+  file did not load: shown as a caution with a Try again button; the other reasons are a neutral note). With the expectation the caveat reads "Expected so far is approximate. Projection assumes
+  the usual timing within the month; an early or late start, one large fire or few detections can move the final
+  total well away from it." Before gate V12 B the month to date used the national Brazil table
+  (`core/data/daily-share.json`, gate V3 L1) and only areas mostly inside Brazil got it.
 - **Low confidence**: K not usable (method 4.2), more than a third of the days so far missing, fewer than 7 days so far in the month (about 8% error at p90 with one of 7 days missing), or an area under 2,000 in-domain 0.1 degree cells (about 20,000 km2, an internal choice not
   yet validated; the Pantanal was 25-30% off either way).
 - **Type filter**: with the static-source mask (gate G2) published next to the archive tiles, the live
@@ -331,36 +357,30 @@ The `hotspots/` files (docs/data.md) are the FIRMS detections themselves for the
 - **Live starting mid-month**: days of the current month before the first live day are not observed
   (`daysNotObserved`), skipped like a missing day, and the band uses only the days counted. Under 7
   counted days (`LIVE_MIN_COUNTED_DAYS`) the month is null with a reason; otherwise it is low confidence.
-- **Extent**: with the mask, the whole world (gate V5). The share table was measured over Brazil
-  (manifest `share_domain`, `share-domain.json`): an area with at least half its 0.1 degree cells in
-  Brazil gets the month to date; any other area is compared by whole past months only, because fires
-  ramp differently within a month elsewhere (gate V5: an even split reads Punjab's October 2-3 times low).
-  The current month's running total (NOAA-20 x K, S-NPP units) does not use the shares, so outside the
-  share region it is still shown, without a band and without a percent, under the disclaimer "NOAA-20
-  near-real-time, scaled to S-NPP, approximate. Running total since {first day counted} only ({days}
-  not observed). Not a monthly total, no comparison to past years. Static heat sources are masked from
-  the archive; newer flares or eruptions can leak in." (gate V5 addendum, 2026-11-16). Once a whole
-  live month exists the whole-months comparison takes over and the running total becomes a note.
-  Without the mask, Brazil only (the live build is clipped to the Brazil domain). Partial days are found
-  on global record counts, before any clip.
+- **Extent**: with the mask, the whole world (gate V5), with the month in progress subject to the rule above. The
+  running total (NOAA-20 x K, S-NPP units) does not use the shares, so without an expectation it is still shown,
+  without a band and without a percent, with the note "NOAA-20 near-real-time, scaled to S-NPP, approximate. Running
+  total since {first day counted} only ({days} not observed). Not a monthly total, no comparison to past years.
+  Static heat sources are masked from the archive; newer flares or eruptions can leak in." (gate V5 addendum,
+  2026-11-16). Once a whole live month exists it is compared against past years and the running total becomes a
+  note. Without the mask, Brazil only (the live build is clipped to the Brazil domain). Partial days are found on
+  global record counts, before any clip. The live manifest's `share_domain` is no longer read by the app.
 - **Wording**: approximate; NOAA-20 scaled to S-NPP; near-real-time; unfiltered by type; last complete
   day; S-NPP NRT ended 2026-11-02; FIRMS documentation says an Earthdata Login is required; the
   archive follows after a 2-3 month lag (FIRMS FAQ). Caveat items `live-*` in `core/caveats.js`.
-- **Per-tile shares (built, not measured worldwide, gate V12 claim B)**: the Brazil table above does not hold elsewhere
-  (fire seasons ramp by regime), so the build also writes `daily-share.json` (`pipeline/tile-share.js`, format in
-  `docs/data.md`): per 10 deg tile and calendar month, the mean cumulative share by day over at least 5 complete
-  S-NPP years, the expected monthly fire-cell-days (median over complete years, empty ones as 0) and the
-  leave-one-year-out error: for each usable year j, the month-end projection is cum_j(d) / s_-j(d), with s_-j the mean
-  share of the other years, and the error is projection / total_j - 1; the table keeps the median |error| at day 10,
-  15 and 20. `areaShare` (`core/tile-share.js`) combines an area's tiles weighted by its baseline fire-cell-days of
-  that month: share = weighted mean of the tile shares, error band = weighted mean of the tile errors at the latest
-  error day not after the day (conservative between error days). It is usable from day 10, when the area expects
-  at least 300 fire-cell-days, every tile with weight has a table and an error, and none is flagged unusable. The
-  flag comes from the worldwide measurement of the error by tile, still to be done; the app does not use the
-  function yet. Thresholds (5 years, 300, day 10, error days) are V12's. Check on the Brazil S-NPP files (17 tiles, 41 KB):
-  pooled over tile-months, the day-15 median |error| is 10.8% for tile-months expecting 3000+ fire-cell-days, 19.6% for
-  300-3000, 27.7% for 30-300 and 55% under 30 (V12, from an independent computation: 11%, 20%, 28%, 46%).
-- Implementation: `core/live.js`.
+- **Per-tile shares (gate V12 claim B)**: the Brazil table does not hold elsewhere (fire seasons ramp by regime), so
+  the build writes `daily-share.json` (`pipeline/tile-share.js`, format in `docs/data.md`): per 10 deg tile and
+  calendar month, the mean cumulative share by day over at least 5 complete S-NPP years, the expected monthly
+  fire-cell-days (median over complete years, empty ones as 0) and the leave-one-year-out error: for each usable
+  year j, the month-end projection is cum_j(d) / s_-j(d), with s_-j the mean share of the other years, and the error
+  is projection / total_j - 1; the table keeps the median |error| at day 10, 15 and 20. The app fetches it next to
+  the tiles (`web/src/data-source.js` `dailyShare`). Worldwide measurement (2,807 tile-months with exp >= 300): median
+  e 0.218 / 0.155 / 0.106 at days 10 / 15 / 20, 90th percentiles 0.44 / 0.32 / 0.22; with the filters (below 50 N,
+  no onset month) the day-15 median is 0.146. The rule covers 16 / 24 / 30% of tile-months and 68 / 77 / 82% of
+  expected fire-cell-days at days 10 / 15 / 20. Check on the Brazil S-NPP files (17 tiles, 41 KB): pooled over
+  tile-months, the day-15 median |error| is 10.8% for tile-months expecting 3000+ fire-cell-days, 19.6% for 300-3000,
+  27.7% for 30-300 and 55% under 30 (V12, from an independent computation: 11%, 20%, 28%, 46%).
+- Implementation: `core/live.js`, `core/tile-share.js`, `web/src/live-data.js`.
 
 ## 7. Fire outlook (experimental)
 

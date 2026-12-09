@@ -1748,7 +1748,7 @@ test('real data: Live reads data/live, says when it is missing and when the area
   }
 });
 
-test('real data, a global live build outside the share region: the running total alone, with its disclaimer, chart and table', { skip }, async () => {
+test('real data, a global live build without the build\'s daily-share.json: the running total alone, with the reason, chart and table', { skip }, async () => {
   synthOpts.dataVersion = 'firms-20261115';
   const { bbox } = synthOverview.hotspots[0];
   const hash = `#${bboxHash(bbox)}&from=2000-11&to=2019-12&view=live`;
@@ -1765,11 +1765,10 @@ test('real data, a global live build outside the share region: the running total
   const manifest = {
     ...rest, fetched_at: new Date(Date.now() - 3.6e6).toISOString(), day0, last_day: lastDay, tiles: [id],
     coverage: { modis: null, viirs: null, noaa20: [day0, lastDay] }, partial_days: { modis: [], viirs: [], noaa20: [] },
-    // The share region is the golden box off Portugal, so this Brazil area lies outside it.
-    share_domain: { ...domain, file: 'share-domain.json' }, static_mask: { data_version: 'v1', cells: 10 },
+    static_mask: { data_version: 'v1', cells: 10 },
   };
   const tile = { cell: Array(8).fill(inside), day: [...Array(8).keys()], modis: Array(8).fill(null), viirs: Array(8).fill(null), noaa20: Array(8).fill(10) };
-  const added = [['/data/live/manifest.json', manifest], ['/data/live/share-domain.json', await golden('domain.json')], [`/data/live/tiles/0.1/${id}.json`, tile]];
+  const added = [['/data/live/manifest.json', manifest], [`/data/live/tiles/0.1/${id}.json`, tile]];
   for (const [k, v] of added) synthFiles.set(k, v);
   const page = await open(1280, hash, synthBase);
   try {
@@ -1777,13 +1776,19 @@ test('real data, a global live build outside the share region: the running total
     const m = await page.evaluate(`(() => { const v = document.querySelector('.view-live'); return {
       title: v.querySelector('#live-title').textContent.trim(),
       disclaimer: v.querySelector('.live-disclaimer')?.textContent ?? '',
+      strong: v.querySelector('.live-disclaimer strong')?.textContent ?? '',
+      tone: Boolean(v.querySelector('.live-disclaimer.is-note')),
+      notes: [...v.querySelectorAll('.live-card > .hint')].map((p) => p.textContent),
       band: v.querySelectorAll('.live-band, .live-median, .live-band-label').length,
       labels: [...v.querySelectorAll('.live-label')].map((l) => l.textContent),
       delta: v.querySelector('.live-answer .answer-lead')?.textContent ?? null,
       cols: [...v.querySelectorAll('.live-table thead th')].map((t) => t.textContent),
     }; })()`);
     assert.equal(m.title, 'This month so far');
-    assert.match(m.disclaimer, /^NOAA-20 near-real-time, scaled to S-NPP, approximate\. Running total since \d{1,2} [A-Z][a-z]{2} only( \(.+ not observed\))?\. Not a monthly total, no comparison to past years\. Static heat sources are masked from the archive; newer flares or eruptions can leak in\.$/);
+    assert.equal(m.disclaimer, 'Usual timing unavailable. It could not be loaded, so the month in progress is not compared. Try again');
+    assert.equal(m.strong, 'Usual timing unavailable.');
+    assert.equal(m.tone, false, 'a failed load is a caution, not the neutral note');
+    assert.match(m.notes[0], /^NOAA-20 near-real-time, scaled to S-NPP, approximate\. Running total since \d{1,2} [A-Z][a-z]{2} only( \(.+ not observed\))?\. Not a monthly total, no comparison to past years\. Static heat sources are masked from the archive; newer flares or eruptions can leak in\.$/);
     assert.equal(m.band, 0, 'no band, median or band label');
     assert.deepEqual(m.labels, ['Running total']);
     assert.equal(m.delta, null, 'no percent against past years');
@@ -1792,6 +1797,63 @@ test('real data, a global live build outside the share region: the running total
     assert.deepEqual(page.problems, []);
   } finally {
     for (const [k] of added) synthFiles.delete(k);
+    synthOpts.dataVersion = null;
+    await page.close();
+  }
+});
+
+test('real data, a global live build on day 19 with the build\'s daily-share.json: this month against the expected total', { skip }, async () => {
+  synthOpts.dataVersion = 'firms-20261115';
+  // An area of the mock archive that expects well over 300 fire-cell-days in November.
+  const bbox = [-56, -12, -50, -6];
+  const hash = `#${bboxHash(bbox)}&from=2000-11&to=2019-12&view=live`;
+  const base = await readFile(join(root, 'fixtures/golden/live/manifest.json'), 'utf8').then(JSON.parse);
+  const archive = synthFiles.get('/data/manifest.json');
+  const every = [...Array(36).keys()].flatMap((x) => [...Array(18).keys()].map((y) => `x${x}y${y}`));
+  const id = tilesForBbox(bbox, { tiles: every })[0];
+  const inside = [...Array(10000).keys()].find((c) => { const { lon, lat } = cellCenter(id, c, 0.1); return lon > bbox[0] && lon < bbox[2] && lat > bbox[1] && lat < bbox[3]; });
+  // The page's clock is 2026-11-20: live data 1 to 19 November, fetched this morning.
+  const { domain, ...rest } = base;
+  const manifest = {
+    ...rest, fetched_at: '2026-11-20T06:00:00Z', day0: '2026-11-01', last_day: '2026-11-19', tiles: [id],
+    coverage: { modis: null, viirs: null, noaa20: ['2026-11-01', '2026-11-19'] }, partial_days: { modis: [], viirs: [], noaa20: [] },
+    static_mask: { data_version: 'v1', cells: 10 },
+  };
+  const tile = { cell: Array(19).fill(inside), day: [...Array(19).keys()], modis: Array(19).fill(null), viirs: Array(19).fill(null), noaa20: Array(19).fill(40) };
+  // Every archive tile of the area: an even ramp, 5000 expected a month, error 0.1 at day 15.
+  const row = { n: 10, exp: 5000, s: Array.from({ length: 31 }, (_, d) => +Math.min(1, (d + 1) / 30).toFixed(3)), e: [0.15, 0.1, 0.05] };
+  const share = { schema: 1, dataVersion: 'firms-20261115', unit: 'fire-cell-days', sensor: 'viirs', min_years: 5, error_days: [10, 15, 20], expected: 'median',
+    tiles: Object.fromEntries(tilesForBbox(bbox, archive).map((t) => [t, Array(12).fill(row)])) };
+  const added = [['/data/live/manifest.json', manifest], [`/data/live/tiles/0.1/${id}.json`, tile], ['/data/daily-share.json', share],
+    ['/data/manifest.json', { ...archive, daily_share: { file: 'daily-share.json', min_years: 5, error_days: [10, 15, 20], expected: 'median' } }]];
+  for (const [k, v] of added) synthFiles.set(k, v);
+  const page = await browser.newPage({ width: 1280, height: 900 });
+  await page.addInitScript(`(() => { const R = Date; const t0 = R.now(); const now = () => Date.parse('2026-11-20T12:00:00Z') + (R.now() - t0);
+    class D extends R { constructor(...a) { super(...(a.length ? a : [now()])); } static now() { return now(); } }
+    globalThis.Date = D; })()`);
+  await page.goto(`${synthBase}/${hash}`);
+  try {
+    await page.until(`document.querySelector('.view-live .live-chart .live-median')`, 'the expected-so-far line');
+    const m = await page.evaluate(`(() => { const v = document.querySelector('.view-live'); return {
+      title: v.querySelector('#live-title').textContent.trim(),
+      strong: v.querySelector('.live-disclaimer strong')?.textContent ?? '',
+      disclaimer: v.querySelector('.live-disclaimer')?.textContent ?? '',
+      bands: v.querySelectorAll('.live-band').length,
+      labels: [...v.querySelectorAll('.live-label, .live-band-label')].map((l) => l.textContent),
+      delta: v.querySelector('.live-answer .answer-lead')?.textContent ?? null,
+      cols: [...v.querySelectorAll('.live-table thead th')].map((t) => t.textContent),
+    }; })()`);
+    assert.equal(m.title, 'This month so far against the usual pace');
+    assert.equal(m.strong, 'Expected so far is approximate.');
+    assert.match(m.disclaimer, /Projection assumes the usual timing within the month; an early or late start, one large fire or few detections can move the final total well away from it\.$/);
+    assert.equal(m.bands, 1);
+    for (const l of ['This month', 'Expected so far', 'Usual timing range']) assert.ok(m.labels.includes(l), l);
+    assert.match(m.delta, /^[+−]?\d+% vs the expected so far$/);
+    assert.deepEqual(m.cols.slice(1), ['This month', 'Expected so far', 'Range low', 'Range high']);
+    assert.deepEqual(page.problems, []);
+  } finally {
+    for (const [k] of added) synthFiles.delete(k);
+    synthFiles.set('/data/manifest.json', archive);
     synthOpts.dataVersion = null;
     await page.close();
   }

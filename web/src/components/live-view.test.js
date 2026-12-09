@@ -191,3 +191,35 @@ test('no band: the running total alone, with no band or median paths, labels, ke
   assert.deepEqual(t.rows.map((r) => r.cells), [['No data'], ['No data'], ['12'], ['30']]);
   assert.match(t.caption, /^Running total of fire-cell-days, not compared with past years\.$/);
 });
+
+test('timing band: expected so far and the usual timing range in labels, points, answer and table', () => {
+  const day = input({ live: { id: 'live', unit: 'fire-cell-days', comparable: false, step: 'day', start: '2026-11-01', values: [10, 20, null, 150] },
+    band: { kind: 'timing', p25: [null, null, 90, 96], median: [30, 60, 100, 120], p75: [null, null, 110, 144] } });
+  const m = liveModel({ ...day, now: NOW });
+  assert.equal(m.timing, true);
+  assert.ok(['This month', 'Expected so far'].every((t) => m.labels.some((l) => l.text === t)));
+  assert.ok(liveModel({ ...day, now: NOW, width: 360 }).key.some((k) => k.text === 'Usual timing range'));
+  assert.match(m.points.at(-1).aria, /expected so far 120, usual timing range 96 to 144$/);
+  assert.equal(liveAnswer(day).delta, '+25% vs the expected so far');
+  const t = liveTableModel({ ...day, preview: false });
+  assert.deepEqual(t.columns, ['This month', 'Expected so far', 'Range low', 'Range high']);
+  assert.match(t.caption, /^This month's fire-cell-days against the total expected by each day\.$/);
+  assert.equal(liveModel({ ...input(), now: NOW }).timing, false);
+});
+
+test('answer: a difference that rounds to 0% reads as on pace', () => {
+  const on = input({ band: { kind: 'timing', p25: [null, null, null, 140], median: [null, null, null, 150.4], p75: [null, null, null, 160] } });
+  assert.equal(liveAnswer(on).delta, 'On pace with the November median (0%)');
+  const day = input({ live: { id: 'live', unit: 'fire-cell-days', comparable: false, step: 'day', start: '2026-11-01', values: [10, 20, null, 150] }, band: on.band });
+  assert.equal(liveAnswer(day).delta, 'On pace with the expected so far (0%)');
+});
+
+test('the band label sits at least 6 units above the top of the band', () => {
+  const day = input({ live: { id: 'live', unit: 'fire-cell-days', comparable: false, step: 'day', start: '2026-11-01', values: [10, 20, 60, 150] },
+    band: { kind: 'timing', p25: [null, 10, 20, 30], median: [30, 60, 90, 120], p75: [null, 100, 160, 240] } });
+  const m = liveModel({ ...day, now: NOW });
+  assert.ok(m.bandLabel, 'labeled in the plot');
+  const top = Math.min(...m.bandPath.match(/[ML][\d.]+ [\d.]+/g).map((p) => Number(p.split(' ')[1])));
+  const at = m.bandPath.match(/[ML][\d.]+ [\d.]+/g).map((p) => p.slice(1).split(' ').map(Number)).filter(([x]) => Math.abs(x - m.bandLabel.x) < 0.1).map(([, y]) => y);
+  assert.ok(top > 0 && m.bandLabel.y <= Math.min(...at) - 6);
+});
