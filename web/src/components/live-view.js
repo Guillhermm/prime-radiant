@@ -283,7 +283,7 @@ const disclaimerEl = (d, onRetry) => {
   if (!d) return null;
   if (typeof d === 'string') return h('p', { class: 'live-disclaimer' }, icon('info'), h('span', { text: d }));
   const retry = d.retry && onRetry ? h('button', { type: 'button', class: 'btn-inline live-retry', text: 'Try again', onclick: onRetry }) : null;
-  return h('p', { class: `live-disclaimer${d.tone === 'note' ? ' is-note' : ''}` }, icon('info'), h('span', {}, h('strong', { text: d.short }), ` ${d.text}`, retry ? ' ' : null, retry));
+  return h('p', { class: `live-disclaimer${d.tone === 'note' ? ' is-note' : ''}` }, icon(d.tone === 'caution' ? 'warning' : 'info'), h('span', {}, h('strong', { text: d.short }), ` ${d.text}`, retry ? ' ' : null, retry));
 };
 
 /**

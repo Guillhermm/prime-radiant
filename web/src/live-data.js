@@ -30,7 +30,7 @@ export const LIVE_REASONS = {
 
 /** Why the month in progress has no expectation (core's liveTiming reasons, gate V12 B): a short line and one sentence. */
 export const TIMING_COPY = {
-  missing: { short: 'Usual timing unavailable.', text: 'It could not be loaded, so the month in progress is not compared. Try again later.', tone: 'caution', retry: true },
+  missing: { short: 'Usual timing unavailable.', text: 'It could not be loaded, so the month in progress is not compared.', tone: 'caution', retry: true },
   boreal: { short: 'Boreal region.', text: 'North of 50° N fire seasons start with the snowmelt, so the timing within a month varies too much to project.' },
   few: { short: 'Too few fires expected here.', text: 'This area usually has fewer than 300 fire-cell-days in this month, so a few detections move the total too much to project.' },
   onset: { short: 'Fire season starting.', text: 'Last month usually has far fewer fires than this one here, and the start of a season shifts from year to year.' },

@@ -1785,7 +1785,7 @@ test('real data, a global live build without the build\'s daily-share.json: the 
       cols: [...v.querySelectorAll('.live-table thead th')].map((t) => t.textContent),
     }; })()`);
     assert.equal(m.title, 'This month so far');
-    assert.equal(m.disclaimer, 'Usual timing unavailable. It could not be loaded, so the month in progress is not compared. Try again later. Try again');
+    assert.equal(m.disclaimer, 'Usual timing unavailable. It could not be loaded, so the month in progress is not compared. Try again');
     assert.equal(m.strong, 'Usual timing unavailable.');
     assert.equal(m.tone, false, 'a failed load is a caution, not the neutral note');
     assert.match(m.notes[0], /^NOAA-20 near-real-time, scaled to S-NPP, approximate\. Running total since \d{1,2} [A-Z][a-z]{2} only( \(.+ not observed\))?\. Not a monthly total, no comparison to past years\. Static heat sources are masked from the archive; newer flares or eruptions can leak in\.$/);

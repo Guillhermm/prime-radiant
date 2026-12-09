@@ -112,7 +112,7 @@ test('no usable timing: the running total alone, the reason as the caveat, the r
     if (k !== 'missing') assert.ok(!/[.;] ./.test(c.text.slice(0, -1)) && c.tone === 'note' && !c.retry, `${k}: one sentence, a neutral note`);
   }
   assert.deepEqual([TIMING_COPY.missing.short, TIMING_COPY.missing.text, TIMING_COPY.missing.tone, TIMING_COPY.missing.retry],
-    ['Usual timing unavailable.', 'It could not be loaded, so the month in progress is not compared. Try again later.', 'caution', true]);
+    ['Usual timing unavailable.', 'It could not be loaded, so the month in progress is not compared.', 'caution', true]);
   assert.equal(TIMING_CAVEAT.tone, 'caution');
 });
 
