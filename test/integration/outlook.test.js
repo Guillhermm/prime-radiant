@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { chooseModel, runOutlook, shipRule, buildSamples, loadCells, ENSO_GRID } from '../../pipeline/outlook.js';
+import { chooseModel, runOutlook, shipRule, buildSamples, loadCells, liveMonths, ENSO_GRID } from '../../pipeline/outlook.js';
 import { addMonths } from '../../core/months.js';
 import { validateOutlookManifest } from '../../core/schema.js';
 import { predictGbt } from '../../core/outlook-gbt.js';
@@ -69,7 +69,7 @@ test('live months extend the series: forecast of the month after the latest comp
   for (let c = 0; c < 12; c++) for (let d = 0; d < 59; d++) { cell.push(Math.floor(c / 10) * 1000 + (c % 10) * 10); day.push(d); noaa20.push(30 + (c % 3)); }
   fs.writeFileSync(path.join(live, 'tiles', '0.1', 'x10y10.json'), JSON.stringify({ cell, day, modis: noaa20.map(() => null), viirs: noaa20.map(() => null), noaa20 }));
   fs.writeFileSync(path.join(live, 'manifest.json'), JSON.stringify({
-    fetched_at: '2025-03-05T10:00:00Z', day0: '2025-01-01', last_day: '2025-03-04', tiles: ['x10y10'],
+    fetched_at: '2025-03-05T10:00:00Z', day0: '2025-01-01', last_day: '2025-03-04', tiles: ['x10y10'], static_mask: { data_version: 'v1', cells: 1 },
     coverage: { noaa20: ['2025-01-01', '2025-03-04'] }, partial_days: { noaa20: ['2025-01-10'] },
   }));
   const split = { trainTo: '2020-12', testFrom: '2022-01', testTo: '2024-12' };
@@ -244,4 +244,52 @@ test('caveat fields: median_years in both manifests, nrt_months from the build p
   assert.deepEqual(r.manifest.nrt_months, ['2024-10', '2024-11']);
   assert.deepEqual(validateOutlookManifest(r.manifest), []);
   fs.rmSync(dir, { recursive: true });
+});
+
+// One live tile, one cell, 5 detections a day from 2025-01-01 to 2025-02-28; `skip` days are left out of the NOAA-20 coverage by partial_days.
+const liveFixture = ({ skip = [], mask = true } = {}) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'outlook-lm-'));
+  fs.mkdirSync(path.join(dir, 'tiles', '0.1'), { recursive: true });
+  const day = Array.from({ length: 59 }, (_, d) => d);
+  fs.writeFileSync(path.join(dir, 'tiles', '0.1', 'x10y10.json'), JSON.stringify({ cell: day.map(() => 0), day, modis: day.map(() => null), viirs: day.map(() => null), noaa20: day.map(() => 5) }));
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
+    fetched_at: '2025-03-05T10:00:00Z', day0: '2025-01-01', last_day: '2025-03-04', tiles: ['x10y10'], ...(mask ? { static_mask: { data_version: 'v1', cells: 1 } } : {}),
+    coverage: { noaa20: ['2025-01-01', '2025-03-04'] }, partial_days: { noaa20: skip },
+  }));
+  return dir;
+};
+const jan = (n) => `2025-01-${String(n).padStart(2, '0')}`;
+// A tile whose January table is strongly front-loaded: 60% of the month by day 10, exp 1000, small errors.
+const front = (usable = true) => {
+  const s = Array.from({ length: 31 }, (_, d) => (d < 10 ? 0.06 * (d + 1) : 0.6 + 0.4 * (d - 9) / 21));
+  const row = { n: 10, exp: usable ? 1000 : 100, s, e: [0.1, 0.05, 0.02] };
+  const flat = { n: 10, exp: 1000, s: Array.from({ length: 31 }, (_, d) => (d + 1) / 31), e: [0.1, 0.05, 0.02] };
+  return { error_days: [10, 15, 20], tiles: { x10y10: [row, ...Array(11).fill(flat)] } };
+};
+
+test('liveMonths: a month with 3 missing days is usable and scaled by the tile\'s own share, 4 missing is not; no static mask, no months', () => {
+  const manifest = { month0: '2000-01' };
+  const three = liveMonths(liveFixture({ skip: [jan(1), jan(2), jan(3)] }), manifest, 2, null);
+  assert.deepEqual(three.list.find((m) => m.month === '2025-01'), { month: '2025-01', counted: 28, days: 31, usable: true });
+  // Even share: 28 of 31 days; 28 x 5 x K 2 / (28 / 31).
+  const jIdx = 25 * 12;
+  assert.ok(Math.abs([...three.months.get(jIdx).values()][0] - (28 * 5 * 2) / (28 / 31)) < 1e-9);
+  const four = liveMonths(liveFixture({ skip: [jan(1), jan(2), jan(3), jan(4)] }), manifest, 2, null);
+  assert.equal(four.list.find((m) => m.month === '2025-01').usable, false);
+  assert.equal(four.months.has(jIdx), false);
+  assert.equal(liveMonths(liveFixture({ mask: false }), manifest, 2, null).months.size, 0, 'a live build without the static mask is not used');
+});
+
+test('liveMonths: the share comes from the tile\'s table when the tile-month passes the timing rule, else even; no type scaling', () => {
+  const manifest = { month0: '2000-01' };
+  const dir = liveFixture({ skip: [jan(20), jan(21), jan(22)] });
+  const own = liveMonths(dir, manifest, 1, front(true));
+  // counted: days 1-19 and 23-31; share = 1 - (s[22] - s[19]) with s[d-1] cumulative: days 20-22 hold s[21] - s[18].
+  const s = front(true).tiles.x10y10[0].s;
+  const frac = 1 - (s[21] - s[18]);
+  assert.ok(Math.abs([...own.months.get(25 * 12).values()][0] - (28 * 5) / frac) < 1e-9);
+  const failing = liveMonths(dir, manifest, 1, front(false));
+  assert.ok(Math.abs([...failing.months.get(25 * 12).values()][0] - (28 * 5) / (28 / 31)) < 1e-9, 'exp under 300: an even share');
+  const noTable = liveMonths(dir, manifest, 1, { error_days: [10, 15, 20], tiles: {} });
+  assert.ok(Math.abs([...noTable.months.get(25 * 12).values()][0] - (28 * 5) / (28 / 31)) < 1e-9, 'no table for the tile: an even share');
 });

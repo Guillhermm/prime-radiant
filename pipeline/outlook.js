@@ -2,8 +2,8 @@
  * Fire outlook CLI (experimental, method.md section 7): train and validate the logistic model on a
  * build's 1 deg tiles, then write next-month predictions as small tiles.
  *   node pipeline/outlook.js --data data/brazil [--live data/live] --out data/outlook [--model-out core/data/outlook-model.json]
- * With --live, complete months after the archive's VIIRS (NOAA-20 x K from the live tiles, type-0 share,
- * missing days scaled by the daily share) extend the series, so the target is the month after the
+ * With --live, complete months after the archive's VIIRS (NOAA-20 x K from the live tiles, missing days scaled
+ * by the tile's daily share, at most 3 days missing) extend the series, so the target is the month after the
  * latest complete month. Output: <out>/manifest.json, <out>/report.json,
  * <out>/tiles/<id>.json = {target_month, last_observed_month, issued_at, based_on_data_to, cell[], p[], no_skill[]}. Deterministic; no network.
  */
@@ -16,6 +16,7 @@ import { addMonths, monthIndex } from '../core/months.js';
 import { coverageLookup } from '../core/tiles.js';
 import { fitGbt, chooseRounds, predictGbt, logit, fitPlatt, applyPlatt, logLoss } from '../core/outlook-gbt.js';
 import { parseTileId } from '../core/grid.js';
+import { liveTiming } from '../core/tile-share.js';
 import { FEATURES_GBT, FEATURES_ENSO, ninoAt, cellLat, bootstrapPairedDiff, brier, bootstrapCellBss, neighborAnomaly, FEATURES, OUTLOOK_METHOD, featuresAt, fitLogistic, outcome, predict, scoreSet } from '../core/outlook.js';
 
 // Spreading a global build's samples into Math.min/max overflows the call stack, so these loop.
@@ -25,14 +26,13 @@ export const minOf = (items, f) => { let m = Infinity; for (const x of items) { 
 const FOLDS = 5;
 /** Cells whose target median is at most this carry `no-skill` (gate V4 O2). */
 export const NO_SKILL_MEDIAN = 1;
-/** A live month with more than this share of its days missing is not usable (as core/live.js). */
-const MAX_MISSING = 1 / 3;
+/** A live month with more than this many days missing is not usable, whatever its tiles' timing. */
+export const MAX_MISSING_DAYS = 3;
 /** The committed Nino 3.4 table (pipeline/nino34.js), or null when absent. */
 export const loadNino = () => { try { return JSON.parse(fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'core', 'data', 'nino34.json'), 'utf8')); } catch { return null; } };
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 const dayNum = (d) => Date.parse(`${d}T00:00:00Z`) / 864e5;
 const dayStr = (n) => new Date(n * 864e5).toISOString().slice(0, 10);
-const coreData = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'core', 'data');
 const round = (x, d = 4) => (x === null || x === undefined ? null : +x.toFixed(d));
 const roundDeep = (o) => o && JSON.parse(JSON.stringify(o, (k, v) => (typeof v === 'number' ? round(v, 4) : v)));
 
@@ -42,34 +42,36 @@ const coarseCell = (c) => Math.floor(c / 100 / 10) * 10 + Math.floor((c % 100) /
 /**
  * Monthly NOAA-20 x K values per 1 deg cell from the live tiles, for months fully inside the live
  * period (last day before the fetch day). Per month: counted days are in NOAA-20 coverage and not
- * partial; a month with more than a third of its days missing is unusable; the sum of counted days x
- * K x type-0 share is divided by the daily-share increments of the counted days, so a month with gaps
- * is scaled to a whole month (core/live.js method). Absent rows on a counted day are 0.
+ * partial; a month with more than MAX_MISSING_DAYS days missing is unusable. A cell's sum of counted days x K is
+ * divided by the share of its 10 deg tile's month that the counted days normally hold (the tile's `s` in the
+ * build's daily-share.json, where the tile-month passes the timing rule, else an even share), so a month
+ * with gaps is scaled to a whole month. Live builds carry the static-source mask, so no type scaling is
+ * applied; a live manifest without `static_mask` yields no months. Absent rows on a counted day are 0.
+ * @param {object|null} shareDoc the build's daily-share.json, or null for even shares
  * @returns {{months: Map<number, Map<string, number>>, list: {month: string, counted: number, days: number, usable: boolean}[]}}
  */
-export function liveMonths(liveDir, manifest, K, share, type0) {
+export function liveMonths(liveDir, manifest, K, shareDoc = null) {
   const lm = readJson(path.join(liveDir, 'manifest.json'));
   const d0 = dayNum(lm.day0), last = dayNum(lm.last_day);
   const fetchDay = dayNum(String(lm.fetched_at).slice(0, 10));
   const cov = lm.coverage?.noaa20;
   const partial = new Set(lm.partial_days?.noaa20 ?? []);
   const counted = (d) => Array.isArray(cov) && d >= cov[0] && d <= cov[1] && !partial.has(d);
-  const inc = (mo, dom) => share[mo - 1][dom - 1] - (dom > 1 ? share[mo - 1][dom - 2] : 0);
-  const sums = new Map(); // "YYYY-MM" -> Map cellKey -> sum
   const info = new Map();
   for (let d = d0; d <= last; d++) {
     const day = dayStr(d), ym = day.slice(0, 7);
-    if (!info.has(ym)) info.set(ym, { month: ym, days: new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5), 0)).getUTCDate(), counted: 0, frac: 0, lastDay: null });
+    if (!info.has(ym)) info.set(ym, { month: ym, days: new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5), 0)).getUTCDate(), counted: 0, doms: [], lastDay: null });
     const e = info.get(ym);
     e.lastDay = day;
-    if (d < fetchDay && counted(day)) { e.counted++; e.frac += inc(+ym.slice(5), +day.slice(8)); }
+    if (d < fetchDay && counted(day)) { e.counted++; e.doms.push(+day.slice(8)); }
   }
   const usable = new Map();
   for (const e of info.values()) {
     const whole = e.lastDay === dayStr(Date.UTC(+e.month.slice(0, 4), +e.month.slice(5), 0) / 864e5) && dayNum(e.lastDay) < fetchDay;
-    e.usable = whole && e.counted > 0 && e.days - e.counted <= e.days * MAX_MISSING;
-    if (e.usable) { usable.set(e.month, e); sums.set(e.month, new Map()); }
+    e.usable = Boolean(lm.static_mask) && whole && e.counted > 0 && e.days - e.counted <= MAX_MISSING_DAYS;
+    if (e.usable) usable.set(e.month, e);
   }
+  const sums = new Map([...usable.keys()].map((ym) => [ym, new Map()]));
   for (const tile of lm.tiles) {
     const t = readJson(path.join(liveDir, 'tiles', '0.1', `${tile}.json`));
     t.cell.forEach((c, i) => {
@@ -81,11 +83,29 @@ export function liveMonths(liveDir, manifest, K, share, type0) {
       m.set(key, (m.get(key) ?? 0) + v);
     });
   }
+  // The share of a tile's month that the counted days hold: the tile's table when it passes the timing rule
+  // (day 20 stands for the whole month), else an even split.
+  const fracs = new Map();
+  const fracOf = (tile, e) => {
+    const key = `${tile}:${e.month}`;
+    if (!fracs.has(key)) {
+      const month = +e.month.slice(5);
+      const timing = shareDoc ? liveTiming(shareDoc, { tiles: [tile], month, day: 20 }) : null;
+      const row = timing?.usable ? timing.s : null;
+      const inc = (dom) => (row ? row[dom - 1] - (dom > 1 ? row[dom - 2] : 0) : 1 / e.days);
+      fracs.set(key, e.doms.reduce((a, dom) => a + inc(dom), 0));
+    }
+    return fracs.get(key);
+  };
   const months = new Map();
   for (const [ym, m] of sums) {
     const e = usable.get(ym);
-    const scale = (K * (Number.isFinite(type0?.[+ym.slice(5) - 1]) ? type0[+ym.slice(5) - 1] : 1)) / e.frac;
-    months.set(monthIndex(ym) - monthIndex(manifest.month0), new Map([...m].map(([k, v]) => [k, v * scale])));
+    const scaled = new Map();
+    for (const [k, v] of m) {
+      const f = fracOf(k.slice(0, k.indexOf(':')), e);
+      if (f > 0) scaled.set(k, (v * K) / f);
+    }
+    months.set(monthIndex(ym) - monthIndex(manifest.month0), scaled);
   }
   return { months, list: [...info.values()].map(({ month, counted: c, days, usable: u }) => ({ month, counted: c, days, usable: u })), fetchedAt: lm.fetched_at };
 }
@@ -129,9 +149,8 @@ export function loadCells(dataDir, { liveDir = null } = {}) {
   const K = sn > 0 ? sv / sn : null;
   let live = null;
   if (liveDir) {
-    const share = readJson(path.join(coreData, 'daily-share.json')).share;
-    const type0 = readJson(path.join(coreData, 'type0-share.json')).share;
-    live = liveMonths(liveDir, manifest, K, share, type0);
+    const shareFile = path.join(dataDir, 'daily-share.json');
+    live = liveMonths(liveDir, manifest, K, fs.existsSync(shareFile) ? readJson(shareFile) : null);
   }
   // Months whose values came from near-real-time data: archive months by the sensor that supplied
   // them (manifest.nrt_months, from the build's --products) and every usable live month.

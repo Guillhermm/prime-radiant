@@ -200,13 +200,10 @@ not observed (method 6b). Then the tests run and `pipeline/publish.js --live` pu
 
 ## Daily share table (gate V3, L1)
 
-`core/data/daily-share.json` is a derived constant, committed, read only by `pipeline/outlook.js` (to scale live months with missing days); the app uses the per-tile `daily-share.json` of the build instead (below). `share[m][d-1]` is the mean, over complete S-NPP months of
-calendar month m+1, of the cumulative fire-cell-days by the end of day d divided by the month's total (a day past the end
-of a month is 1). Source: FIRMS archive national S-NPP files `raw/country/viirs-snpp_{2012..2025}_Brazil.csv`, `type = 0`,
-Brazil domain clip, the archive dedupe; months in `partial_months.viirs` of a Brazil build's manifest (11 months) and empty
-months are left out. 14 years, 168 months. Command (2 minutes), after a Brazil build into `raw/build-brazil`:
-`node pipeline/daily-share.js --in raw/country --years 2012-2025 --domain pipeline/domain/brazil.geojson --manifest raw/build-brazil/manifest.json --out core/data/daily-share.json`.
-Day 14: July 0.350, September 0.471, November 0.501 (an independent check: about 0.36, 0.48, 0.50).
+Retired on 2026-12-10. The Brazil-only national table (`core/data/daily-share.json`, with its generator
+`pipeline/daily-share.js`) and the live type-0 table (`core/data/type0-share.json`) are deleted: the app and
+`pipeline/outlook.js` use the per-tile `daily-share.json` of the build (below), and live builds are cut with the
+static-source mask instead of a type scaling.
 
 ## Static-source mask (gate G2)
 

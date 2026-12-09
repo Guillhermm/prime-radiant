@@ -185,7 +185,7 @@ v/VER/                        one archive build, immutable; VER is the build's U
   masked.json                 what the static-source mask removed (rule W)
   static-mask.json            the mask itself, for the live job
   persistent.json             cells flagged by rule P over the last 12 months
-  daily-share.json            per-tile within-month timing, for the Live month in progress (V12 B)
+  daily-share.json            per-tile within-month timing: Live month in progress (V12 B), outlook live months and season notes
   hotspots/xTXyTY.json        raw rows of the last complete month, per 10° tile
   domain.json                 Brazil build only; the global build has none
 live/
