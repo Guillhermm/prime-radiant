@@ -16,7 +16,7 @@ const num = (v) => typeof v === 'number';
 /** Copy for the Sensors view (gate V8, C3). */
 export const BIG_FIRE_CAVEAT = 'Upper estimate in big-fire months';
 export const BAND_LABEL = 'middle half of yearly ratios';
-export const OVERPASS_TEXT = 'Terra passes about 10:30 and 22:30 local time, Aqua and S-NPP about 13:30 and 01:30, NOAA-20 about 50 minutes ahead of S-NPP. MODIS pixels are 1 km at nadir and larger toward the swath edge; VIIRS pixels are about 375 m.';
+export const OVERPASS_TEXT = 'Nominal local overpass times at the equator, for most of the record: Terra about 10:30 and 22:30, Aqua and S-NPP about 13:30 and 01:30, NOAA-20 about 50 minutes ahead of S-NPP. Terra and Aqua have since drifted away from theirs. MODIS pixels are 1 km at nadir and larger toward the swath edge; VIIRS pixels are about 375 m.';
 
 export const SOURCE_LABEL = { viirs: 'S-NPP', modis: 'MODIS × R', noaa20: 'NOAA-20 × K' };
 
@@ -160,6 +160,39 @@ export const scatterModel = (sensors, R, fit, manifest) => {
 };
 
 /**
+ * The busiest month core filled from NOAA-20 because S-NPP missed days: one core flags
+ * viirs-outage-filled, and whose value is NOAA-20 x K (core keeps the partial S-NPP count when
+ * that is higher). Core fills these with the yearly K, never a calendar month's own.
+ */
+const gapExample = (sensors, h) => {
+  let best = null;
+  for (const { month, flag } of h.series.flags ?? []) {
+    if (flag !== 'viirs-outage-filled') continue;
+    const i = idxOf(month) - idxOf(sensors.modis.start);
+    const core = h.series.values[i];
+    const v = sensors.noaa20?.values[i];
+    if (!num(core) || !num(v) || !(core > sensors.viirs.values[i]) || (best && v <= best.count)) continue;
+    best = { month, count: v, core, factor: { name: 'K', value: h.K.value } };
+  }
+  return best;
+};
+
+/** The first and last month any sensor has a value for, when every value of the range is 0; else null. */
+export const emptyRange = (sensors) => {
+  const has = [];
+  for (const s of [sensors.modis, sensors.viirs, sensors.noaa20]) {
+    for (const [i, v] of (s?.values ?? []).entries()) {
+      if (!num(v)) continue;
+      if (v !== 0) return null;
+      has.push(i);
+    }
+  }
+  if (!has.length) return null;
+  const { start } = sensors.modis;
+  return { from: monthAt(start, has.reduce((a, b) => Math.min(a, b))), to: monthAt(start, has.reduce((a, b) => Math.max(a, b))) };
+};
+
+/**
  * Everything the Sensors view shows for one range: core's R and K, the months, the examples
  * for the steps card (the busiest month scaled from MODIS and from NOAA-20) and the first and
  * last month where MODIS and S-NPP both have a value (the shaded overlap).
@@ -186,6 +219,8 @@ export const sensorsSummary = (sensors, h, manifest) => {
     state: num(h.R?.value) ? 'ok' : 'no-r',
     example: busiest(sensors, months, 'modis', SOURCE_LABEL.modis),
     // The step reads "After {S-NPP end}", so an S-NPP outage month filled by NOAA-20 is not its example.
+    gapExample: gapExample(sensors, h),
+    empty: emptyRange(sensors),
     kExample: busiest(sensors, months, 'noaa20', SOURCE_LABEL.noaa20, manifest.coverage?.viirs?.[1] ?? null),
   };
 };

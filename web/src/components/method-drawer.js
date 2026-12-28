@@ -5,6 +5,7 @@ import { HARMONIZE_METHOD } from '../../../core/harmonize.js';
 import { INSTRUMENT, satelliteSpans } from '../satellites.js';
 import { MONTH_ABBR } from '../format.js';
 import { syntheticModel } from './synthetic-band.js';
+import { feedbackLink } from './feedback-link.js';
 import { h } from './h.js';
 import { icon, mark, svgEl } from './icons.js';
 import { trapTab } from './focus-trap.js';
@@ -186,7 +187,8 @@ export const mount = (container, deps) => {
         h('p', {}, 'Cite this app: ', h('a', { href: m.cite.href, rel: 'noopener noreferrer', target: '_blank', text: m.cite.text })),
         deps.hasRegions?.() && h('p', { text: REGIONS_CREDIT }),
         m.synthetic && h('p', { class: 'synth-note', text: `${m.synthetic.label}. ${m.synthetic.sentence}` })),
-      section('Theme', theme));
+      section('Theme', theme),
+      h('p', { class: 'drawer-feedback' }, feedbackLink({ dataVersion: m.version })));
     panel.addEventListener('keydown', onKeydown);
     deps.themeMount?.(theme);
     return h('div', { class: 'drawer-backdrop', onclick: (ev) => { if (ev.target === ev.currentTarget) close(); } }, panel);

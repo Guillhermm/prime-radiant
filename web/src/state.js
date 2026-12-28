@@ -9,6 +9,9 @@ const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 export const REGION_ID_RE = REGION_ID;
 const NUM_RE = /^-?\d+(\.\d+)?$/;
 
+// The Outlook tab's id is 'hindcast' (views.js); people type and share the word on the tab.
+export const VIEW_ALIAS = { outlook: 'hindcast' };
+
 // maxAreaDeg2 (H4, area cap in square degrees) and span (manifest {from, to}) are not
 // final: with the defaults, the cap and the date span checks are off.
 export const defaultState = ({ span = null } = {}) => ({
@@ -34,7 +37,7 @@ export const validateBbox = (bbox, { maxAreaDeg2 = Infinity } = {}) => {
   return null;
 };
 
-export const NAME_MAX = 60;
+export const NAME_MAX = 80;
 
 // An area's name as it may travel in the link: control characters stripped, trimmed, at most
 // NAME_MAX characters (code points, so an accent or emoji is never cut in half). Null when nothing is left.
@@ -60,6 +63,15 @@ export const serializeHash = (state) => {
   if (state.to) parts.push(`to=${state.to}`);
   parts.push(`view=${state.view}`, `layer=${state.layer}`);
   return `#${parts.join('&')}`;
+};
+
+/** What the status line says about a link's errors: a sentence for an unknown view, then the other fields; '' without errors. */
+export const linkMessage = (errors) => {
+  const other = errors.filter((e) => e.field !== 'view').map((e) => `${e.field} (${e.reason})`);
+  return [
+    other.length < errors.length ? 'This link asked for a page that does not exist. Showing the calendar.' : null,
+    other.length ? `Ignored from the link: ${other.join('; ')}` : null,
+  ].filter(Boolean).join(' ');
 };
 
 // Returns { state, errors }. Each invalid field falls back to its default and adds
@@ -117,9 +129,10 @@ export const parseHash = (hash, { maxAreaDeg2 = Infinity, span = null, views = V
   }
 
   if (params.has('view')) {
-    const v = params.get('view');
+    const raw = params.get('view');
+    const v = Object.hasOwn(VIEW_ALIAS, raw) ? VIEW_ALIAS[raw] : raw;
     if (isEnabledView(v, views)) state.view = v;
-    else fail('view', `unknown or disabled view "${v}"`);
+    else fail('view', 'unknown view');
   }
   if (params.has('layer')) {
     const v = params.get('layer');

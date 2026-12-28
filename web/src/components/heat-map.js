@@ -17,6 +17,10 @@ export const swatch = (bin) => h('i', { class: `hm-sw hm-b${bin}`, 'aria-hidden'
 const R = 1.8;
 const SIDE = U - 1 - 2 * R;
 const SQUARE = `h${SIDE}a${R} ${R} 0 0 1 ${R} ${R}v${SIDE}a${R} ${R} 0 0 1-${R} ${R}h-${SIDE}a${R} ${R} 0 0 1-${R}-${R}v-${SIDE}a${R} ${R} 0 0 1 ${R}-${R}z`;
+// A square with nothing to say in color (the Outlook's 'ol-ns'): a dot half the square wide at its center, wide enough
+// to read on a world map whose squares are about 2 pixels.
+const DOT_R = 0.25 * U;
+const DOT = `a${DOT_R} ${DOT_R} 0 1 0 ${2 * DOT_R} 0a${DOT_R} ${DOT_R} 0 1 0-${2 * DOT_R} 0z`;
 
 /**
  * Path data per bin for squares {bin} whose top-left corner in SVG units is x(q), y(q): a map of
@@ -25,7 +29,7 @@ const SQUARE = `h${SIDE}a${R} ${R} 0 0 1 ${R} ${R}v${SIDE}a${R} ${R} 0 0 1-${R} 
 export const binPaths = (squares, x, y) => {
   const parts = new Map();
   for (const q of squares) {
-    const at = `M${x(q) + 0.5 + R} ${y(q) + 0.5}${SQUARE}`;
+    const at = q.bin === 'ol-ns' ? `M${x(q) + U / 2 - DOT_R} ${y(q) + U / 2}${DOT}` : `M${x(q) + 0.5 + R} ${y(q) + 0.5}${SQUARE}`;
     const list = parts.get(q.bin);
     if (list) list.push(at); else parts.set(q.bin, [at]);
   }
@@ -453,9 +457,10 @@ const scopeCombo = ({ id, options, onPick }) => {
  * {head, list, live, press(bbox)}: head is the title element, list the rows' host.
  * With `regions` ({onPick(region), onMode(mode)}) and regions in overview.json, it also returns
  * `controls`, the Squares | Regions and Total | Density switches (M4-G1 UI spec), plus mode(),
- * scopeName() and pressRegion(id). Regions mode lists the scope's regions and hides the pins.
+ * scopeName() and pressRegion(id). With `loadCountries()` (fire-pages.js) `link` holds "Fire history of
+ * {Country}" while the scope is a country with a page. Regions mode lists the scope's regions and hides the pins.
  */
-export const hottestList = ({ overview, model, map, limit, title, titleClass, rowSub = null, onPick, regions = null, lang = globalThis.navigator?.language }) => {
+export const hottestList = ({ overview, model, map, limit, title, titleClass, rowSub = null, onPick, regions = null, loadCountries = null, lang = globalThis.navigator?.language }) => {
   const id = `hl-${++listIds}`;
   const list = h('div', { class: 'hl-host' });
   const live = h('p', { class: 'sr-only', 'aria-live': 'polite' });
@@ -509,6 +514,17 @@ export const hottestList = ({ overview, model, map, limit, title, titleClass, ro
     pressRows(rows, pressed);
   };
 
+  // The list loads on the first country chosen; the link shows only for a country it names.
+  const link = h('p', { class: 'hl-page', hidden: true });
+  const paintLink = async (name) => {
+    link.hidden = true;
+    if (!name || !loadCountries) return;
+    const page = (await loadCountries()).find((c) => c.name === name || c.aliases?.includes(name));
+    if (!page || scope.country?.country !== name) return;
+    link.replaceChildren(h('a', { href: page.path }, `Fire history of ${page.name}`, icon('arrow')));
+    link.hidden = false;
+  };
+
   const pinsFor = (l) => (mode === 'regions' ? new Map() : listRanks(l));
   const setScope = (name) => {
     const l = scopeList(overview, name);
@@ -516,6 +532,7 @@ export const hottestList = ({ overview, model, map, limit, title, titleClass, ro
     render(l);
     map.setPins(pinsFor(l));
     map.showBox(l.country ? countryWindow(l.country.bbox) : null);
+    paintLink(l.country?.country);
     if (mode === 'regions') live.textContent = `Regions in ${scopeName()}: ${regionCtl?.rows.length ?? 0}`;
     else live.textContent = l.country ? `Hottest in ${l.country.country}: ${rows.length} squares` : `Hottest countries, ${overview.year}`;
   };
@@ -579,7 +596,7 @@ export const hottestList = ({ overview, model, map, limit, title, titleClass, ro
   paintHead();
   if (mode === 'regions') restorePins();
   return {
-    head, list, live, controls,
+    head, list, link, live, controls,
     press: (bbox) => { pressed = bbox; pressRows(rows, bbox); },
     mode: () => mode,
     scopeName,

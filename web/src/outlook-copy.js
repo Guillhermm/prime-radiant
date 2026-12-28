@@ -1,8 +1,7 @@
 // Every word the Outlook view shows, in one place, as validated at gates V5 and V7 (2026-11-17,
 // both accepted with caveats). A month with `live` set is the model's current outlook; the others
-// are hindcasts. Numbers and periods come from the data files (median_years, nrt_months); only the
-// December 2025 reference scores (per target month) and the season caveats (per calendar month)
-// the gates wrote by hand are kept here, and a month without them leaves that sentence out.
+// are hindcasts. Numbers and periods come from the data files (median_years, nrt_months, the test
+// years); a sentence whose numbers the files do not carry is left out.
 
 export const BANNED = ['fire risk', 'fire forecast', 'forecast', 'next month', 'prediction', 'equal chances', 'untouched'];
 
@@ -19,13 +18,6 @@ export const dayAfter = (d) => new Date(Date.parse(`${d}T00:00:00Z`) + 86400000)
 
 const pct = (x, digits = 0) => `${(x * 100).toFixed(digits)}%`;
 
-/** Gate V5 reference scores that the data files do not carry, by target month. */
-export const MONTH_FACTS = {
-  '2025-12': {
-    references: 'The past-rate rule (based on whether last month was above usual) also scored 0.22; a flat 45% scored 0.24. One month says little.',
-  },
-};
-
 // The box of the Amazon example (view-data.js nearBrazil); the outlook's season notes come from each tile's own timing.
 export const BRAZIL_BOX = [-74, -34, -34, 6];
 
@@ -37,15 +29,18 @@ export const monthSpan = ([a, b]) => {
   return `${short(a)} ${a.slice(0, 4)}-${short(b)} ${b.slice(0, 4)}`;
 };
 
-const fullDay = (d) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}`;
+const dayMonth = (d) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]}`;
+const monthOnly = (ym) => MONTHS[Number(ym.slice(5, 7)) - 1];
+const kind = (m) => (m.live ? 'outlook' : 'hindcast');
+const inYears = (years) => (years ? `In ${years[0]}-${years[1]} the` : 'The');
 
 export const COPY = {
   tab: 'Outlook',
   tagExperimental: 'Experimental',
-  tagKind: (m) => (m.live ? 'Outlook' : 'Hindcast'),
-  title: (m) => (m.live
-    ? `${monthName(m.target)} outlook, from data through ${fullDay(m.basedOn)} (does not include fires detected so far this month).`
-    : m.checked ? `Hindcast for ${monthName(m.target)}, checked against what happened` : `Hindcast for ${monthName(m.target)}, not checked: our archive ends ${monthName(m.archiveEnd)}.`),
+  title: (m) => `${monthName(m.target)} ${kind(m)}`,
+  sub: (m) => (m.live
+    ? `Uses data to ${dayMonth(m.basedOn)}. Fires in ${monthOnly(m.target)} are not in it.`
+    : `Run as if issued on ${dayMonth(dayAfter(m.basedOn))} ${dayAfter(m.basedOn).slice(0, 4)}${m.checked ? ', then checked against what happened.' : `. Not checked: our archive ends ${monthName(m.archiveEnd)}.`}`),
   definition: (m, checked = null) => (m.live
     ? `An outlook runs the model on the latest complete month.${checked ? ` The ${monthName(checked.target)} hindcast shows how the same model did on a month we can check.` : ''}`
     : `A hindcast runs the model on past data as if it were issued then, so it can be checked ${m.checked ? 'against what happened' : 'once the outcome is in'}.`),
@@ -59,9 +54,11 @@ export const COPY = {
   // Gate V7: months of near-real-time data under an outlook are provisional.
   provisional: (m) => (m.nrtMonths ? [`${monthSpan(m.nrtMonths)} use near-real-time data; they will be replaced by final data.`, 'Near-real-time months may include about 1% non-fire heat sources.'] : []),
 
-  // V4 text, with the target month in place of the relative one, as the V4 hindcast rule allows.
   caveatLead: 'Experimental.',
-  caveat: (m) => `Chance that ${monthName(m.target)} hotspot activity in this 1° square is above its usual (median) level, learned only from past satellite hotspot counts. No rainfall, weather or drought data. Not a fire-danger rating or a count of fires. For fire danger, see `,
+  caveat: 'Based only on past detections, not weather. Not a fire-danger rating; see ',
+  // V4 text, with the target month in place of the relative one, as the V4 hindcast rule allows.
+  meaningLabel: 'What it shows',
+  meaning: (m) => `Chance that ${monthName(m.target)} hotspot activity in this 1° square is above its usual (median) level, learned only from past satellite hotspot counts. No rainfall, weather or drought data. Not a fire-danger rating or a count of fires.`,
   linkInpe: { text: 'INPE Risco de Fogo', href: 'https://terrabrasilis.dpi.inpe.br/queimadas/portal/' },
   linkGwis: { text: 'GWIS', href: 'https://gwis.jrc.ec.europa.eu/' },
   // GWIS is the fire-danger link everywhere; INPE Risco de Fogo only for an area known to be in Brazil.
@@ -71,15 +68,15 @@ export const COPY = {
   mapSub: (m, layer) => (m.live ? `1° squares · data through ${dayName(m.basedOn)}` : layer === 'happened' ? `1° squares · outcome, ${monthName(m.target)}` : `1° squares · model trained on years to ${m.trainedTo.slice(0, 4)}`),
   mapLabel: 'Outlook map in 1° squares. Arrow keys move one square, Shift and an arrow five, Enter picks the square.',
   bins: ['under 35%', '35–45%', '46–54% even chance', '55–64%', '65% or more'],
-  noSkillKey: 'no skill here',
-  // One hatch for both no-skill reasons; the key names both once a tile failed the skill gate.
-  noSkillBothKey: 'no skill here: little activity, or did not beat persistence',
+  // One mark for every reason; the key names them all once the per-tile test hides squares.
+  noOutlookKey: (m) => `no ${kind(m)} here`,
+  noOutlookKeyAll: (m) => `no ${kind(m)} here: little activity, too little data to test the model, or the model did not pass its test`,
   // Physical-plausibility condition at gate V9 C3: shown wherever a chance is shown.
   limits: 'Predicts season timing, not extreme years; lightning and weather are not modeled.',
   aboveKey: 'above usual',
   belowKey: 'at or below usual',
   noOutcomeKey: 'no outcome recorded',
-  legendHindcast: 'Chance of above-usual hotspot activity. Centered on an even chance (50%). Brown leans above usual, teal leans at or below. Hatched: no skill here.',
+  legendHindcast: (m) => `Chance of above-usual hotspot activity. Centered on an even chance (50%). Brown leans above usual, teal leans at or below. Dot: no ${kind(m)} here.`,
   legendUsual: (m) => (m.medianYears ? `Usual is the median of this square's earlier ${plural(m.target)}, ${m.medianYears[0]}-${m.medianYears[1]}.` : null),
 
   eyebrowArea: (center, name) => ['Your area', center, name].filter(Boolean).join(' · '),
@@ -91,21 +88,27 @@ export const COPY = {
     if (pctValue <= 45) return checked ? 'leaned at or below usual' : 'leans at or below usual';
     return 'no lean, near an even chance';
   },
-  noSkillValue: 'No skill',
-  // Gate V9 rule S: a square whose 10° tile failed the per-tile skill gate. Years from report.json.
-  noOutlookValue: 'No outlook',
-  noOutlookKey: 'no outlook here',
-  noOutlook: (years) => (years ? `No outlook here: it did not beat persistence in ${years[0]}-${years[1]}.` : 'No outlook here: it did not beat persistence.'),
+  noOutlookValue: (m) => `No ${kind(m)} for this square`,
+  noOutlookCell: (m) => `No ${kind(m)}`,
+  // Gate V9 rule S, for the whole 10° tile, years from report.json. `tested` is true when the tile was
+  // scored and did not pass (the lower 95% bound and the yearly check, so "reliably"), false when it
+  // had too little data to be scored, null when the files do not say: then the words hold for both.
+  noOutlook: (years, tested) => ({
+    true: `${inYears(years)} model did not reliably beat a simple rule based on last month in this 10° area.`,
+    false: 'Too few squares or past months with fire in this 10° area to test the model.',
+  }[tested] ?? 'No test shows that the model beats a simple rule based on last month in this 10° area.'),
+  // The square's own usual activity is too low (NO_SKILL_MEDIAN in pipeline/outlook.js).
+  lowActivity: (m) => `Usually little or no fire here in ${monthOnly(m.target)}, so no ${kind(m)} is shown.`,
+  whatHappened: (value, median) => `${value} fire-cell-days happened; usual is ${median}.`,
+  linkUsual: (m) => `See the usual ${monthOnly(m.target)} in the calendar`,
+  linkSoFar: (m) => `See ${monthOnly(m.target)} so far`,
   // Gate V9 C3 math re-check: a passed tile is described only this way, never as accuracy or with its own score.
   tilePassed: (years) => (years ? `This 10° area beat persistence in ${years[0]}-${years[1]}.` : 'This 10° area beat persistence.'),
-  noOutlookChecked: (years, value, median) => `${COPY.noOutlook(years)} ${value} fire-cell-days happened; usual is ${median}.`,
   happenedValue: (v) => `${v} fire-cell-days`,
   happenedNote: (above, median) => `${above ? 'above usual' : 'at or below usual'} (${median})`,
   outcome: { with: 'Went with the lean.', against: 'Went against the lean.', none: 'No lean.', close: 'Within 1 fire-cell-day of usual: too close to call from satellite counts.' },
   outcomeNote: 'A 60% lean still goes the other way about 4 times in 10. Judge the hindcast on many squares, not one.',
-  noSkillChecked: (value, median) => `No skill here. ${value} fire-cell-days happened; usual is ${median}.`,
-  noSkillUnchecked: 'Little or no fire this month here; the model has no skill.',
-  notInMonth: (m) => `No ${m.live ? 'outlook' : 'hindcast'} for this square in ${monthName(m.target)}.`,
+  notInMonth: (m) => `No ${kind(m)} for this square in ${monthName(m.target)}.`,
   noOutcomeSquare: 'No outcome recorded for this square.',
   outside: 'The outlook has no squares in this area.',
   noSquares: 'No outlook squares fall in this area.',
@@ -123,13 +126,15 @@ export const COPY = {
   areaLabel: 'Area',
 
   baseRate: (m) => (m.baseRate == null ? null : `In a typical month about ${pct(m.baseRate)} of squares end above usual; in ${monthName(m.target)}, ${pct(m.summary.shareAbove)} did.`),
-  brier: (m) => `${monthName(m.target)}: Brier ${m.summary.brier.toFixed(2)} (0 is perfect).${MONTH_FACTS[m.target]?.references ? ` ${MONTH_FACTS[m.target].references}` : ''}`,
+  brier: (m) => `${monthName(m.target)}: Brier ${m.summary.brier.toFixed(2)} (0 is perfect). One month says little.`,
   aggregate: (m) => `Squares at 50% or more ended above usual ${m.summary.halfAbove} of ${m.summary.half} times (${pct(m.summary.halfAbove / m.summary.half)}), against ${pct(m.summary.shareAbove)} of all squares.`,
   monthScore: 'Month score',
   scored: 'How it scored',
   about: 'About this outlook',
   usesLabel: 'Uses hotspots to',
   builtLabel: 'Built',
+  howLabel: 'How it works',
+  dataLabel: 'Recent data',
 
   issuedLabel: 'Run as if issued',
   issued: (m) => `${dayName(dayAfter(m.basedOn))}, using hotspots to ${dayName(m.basedOn)}`,
@@ -140,14 +145,14 @@ export const COPY = {
   trackNote: 'Validated on standard-processing data (2022-2025); near-real-time months are provisional. August and September 2023 are missing from the test set (partial July 2023).',
 
   tableToggle: 'Show as table',
-  tableCaption: (m) => `${m.live ? `${monthName(m.target)} outlook` : `Hindcast for ${monthName(m.target)}`}, one row per 1° square, sorted by chance; no-skill squares last.`,
+  tableCaption: (m) => `${m.live ? `${monthName(m.target)} outlook` : `Hindcast for ${monthName(m.target)}`}, one row per 1° square, sorted by chance; squares without an ${kind(m)} last.`,
   tableCorner: 'Square',
   tableColumns: (m) => (m.checked
     ? ['Hindcast (%)', 'Usual (median)', 'What happened (fire-cell-days)', 'Above usual', 'Went with the lean']
     : [m.live ? 'Outlook (%)' : 'Hindcast (%)', 'Usual (median)']),
   yes: 'yes',
   no: 'no',
-  tableOutcome: { with: 'yes', against: 'no', none: 'no lean', close: 'too close to call', noskill: 'no skill', missing: 'no outcome' },
+  tableOutcome: { with: 'yes', against: 'no', none: 'no lean', close: 'too close to call', missing: 'no outcome' },
 
   loading: 'Loading the outlook',
   error: 'The outlook data did not load.',

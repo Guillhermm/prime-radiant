@@ -13,7 +13,7 @@ const manifest = { month0: '2000-11', last_month: '2026-10' };
 
 test('suggested: hotspot 1 by its place, the center and country under it, the value with its sensor', () => {
   const m = previewModel({ kind: 'suggested', bbox: [-45, -7, -44, -6], overview, model });
-  assert.deepEqual([m.tag, m.note, m.heading, m.sub], ['Suggested', 'Hottest 1° area in Testland, 2025', 'Weststate', '6.5°S 44.5°W · Testland']);
+  assert.deepEqual([m.tag, m.note, m.heading, m.sub], ['Suggested', 'Hottest 1° area in Testland, 2025', '1° square in Weststate', '6.5°S 44.5°W · Testland']);
   assert.deepEqual(m.value, { n: 3391, bin: 6, year: 2025, sensor: 'VIIRS S-NPP' });
   assert.equal(m.cta, true);
 });

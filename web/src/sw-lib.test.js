@@ -27,7 +27,8 @@ test('every precached file exists, with no duplicates', () => {
 
 test('every runtime file under web/ and core/ is precached (drift guard)', () => {
   // robots.txt, sitemap.xml and the share image are for crawlers and link previews, not the offline app.
-  const skip = (f) => /\/\.[^/]+$/.test(f) || f.endsWith('.test.js') || f.endsWith('/web/sw.js') || f.endsWith('/web/worker.js') || f.endsWith('/web/src/sw-lib.js') || /OFL-|LICENSE$/.test(f) || /\/web\/(robots\.txt|sitemap\.xml|og-image\.png)$/.test(f);
+  // styles/page.css styles the /fires/ pages, which are served from R2 and are not part of the app shell.
+  const skip = (f) => /\/\.[^/]+$/.test(f) || f.endsWith('.test.js') || f.endsWith('/web/sw.js') || f.endsWith('/web/worker.js') || f.endsWith('/web/src/sw-lib.js') || /OFL-|LICENSE$/.test(f) || /\/web\/(robots\.txt|sitemap\.xml|og-image\.png|styles\/page\.css)$/.test(f);
   const files = [...walk(join(repo, 'web')), ...walk(join(repo, 'core'))].filter((f) => !skip(f))
     .map((f) => relative(join(repo, 'web'), f));
   const missing = files.filter((f) => !SHELL_FILES.includes(f));

@@ -25,6 +25,9 @@ export const provenanceText = (cell) => {
 
 export const LEVEL_TEXT = { aoi: 'this area', tiles: 'the 10° tiles around this area', ring: 'the tiles around this area and the ring beyond', global: 'all the data' };
 
+/** Why a ratio is borrowed: under 5 years with fire, or too wide an interval (core's usability rule, gate V14 F). */
+export const UNRELIABLE = 'too little fire, or a ratio that varies too much from year to year';
+
 /** "MODIS × R, R = 2.52 for September": the factor core applied, where it was fit, and its confidence. */
 export const estimationText = (cell, ratios = {}) => {
   const f = cell.source?.factor;
@@ -32,10 +35,10 @@ export const estimationText = (cell, ratios = {}) => {
   const r = ratios[f.name];
   const what = f.name === 'R' ? 'MODIS × R' : 'NOAA-20 × K';
   const parts = [`Estimated: ${what}, ${f.name} = ${f.value.toFixed(2)}${r?.perMonth ? ` for ${MONTH_NAMES[cell.month - 1]}` : ''}.`];
-  if (r?.level && r.level !== 'aoi') parts.push(`${f.name} comes from ${LEVEL_TEXT[r.level]}: this area has too few detections.`);
+  if (r?.level && r.level !== 'aoi') parts.push(`This area's own ratio is not reliable: ${UNRELIABLE}. ${f.name} comes from ${LEVEL_TEXT[r.level]}.`);
   if (r && r.usable === false) parts.push(`${f.name} failed the usability rule at every level: low confidence.`);
-  // Gate V8, C3: MODIS x R overstates the months with large fires.
-  if (f.name === 'R') parts.push(`${BIG_FIRE_CAVEAT}.`);
+  // Gates V8 C3 and V14 D: only where this area's big months fall below the R line (core's bigMonthsBelow).
+  if (f.name === 'R' && ratios.bigFire) parts.push(`${BIG_FIRE_CAVEAT}.`);
   return parts.join(' ');
 };
 

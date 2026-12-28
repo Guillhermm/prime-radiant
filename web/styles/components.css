@@ -422,9 +422,12 @@
 .tip-2 { color: var(--color-text-muted); }
 .sensors-foot { margin: 0.75rem 0 0; }
 .sensors-view, .sensors-card, .sensors-chart-box { min-inline-size: 0; }
-.big-fire { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; margin-block-start: 0.75rem; font-size: 0.875rem; }
-.big-fire .warn-icon { inline-size: 1rem; block-size: 1rem; color: var(--color-warn); }
-.big-fire-text { font-weight: 600; }
+/* A ratio measured elsewhere is not this area's answer: small, after the sentence that says so. */
+.answer-borrowed { margin-block: 0.5rem 0; font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sensors-top.is-empty { grid-template-columns: minmax(0, 1fr); }
+.sensors-see-big { margin-block-start: 0.5rem; font-size: 0.875rem; }
+.sensors-none p { margin: 0; }
+.sensors-none .hint { margin-block-start: 0.5rem; }
 .link-btn {
   min-block-size: 1.5rem; padding: 0; border: 0; background: none; color: var(--color-accent); font: inherit; font-weight: 500;
   text-decoration: underline; text-underline-offset: 0.15em; cursor: pointer;
@@ -488,15 +491,15 @@
 .ol-title { margin: 0; font-size: 1.375rem; line-height: 1.2; letter-spacing: -0.015em; text-wrap: balance; }
 .ol-title .tag { vertical-align: 0.3em; }
 .tag-exp { border-color: var(--color-warn); color: var(--color-warn); }
-.tag-hc { border-style: solid; background: var(--color-surface-2); color: var(--color-text); }
 .ol-def { margin: 0; max-inline-size: 48rem; color: var(--color-text-muted); font-size: 0.9375rem; }
-.ol-month { margin-block-start: 0.25rem; }
+.ol-month { grid-area: month; }
 .ol-caveat {
   margin: 0; padding: 0.75rem 1rem; border-radius: var(--radius-ctl); border-inline-start: 3px solid var(--color-caveat-border);
   background: var(--color-caveat-bg); color: var(--color-caveat-text); font-size: 0.875rem; line-height: 1.5;
 }
 .ol-caveat a { color: var(--color-accent); font-weight: 600; text-underline-offset: 0.2em; }
-.ol-body { display: grid; grid-template-columns: minmax(0, 1fr) 24rem; grid-template-areas: "plate card"; gap: 1rem; align-items: start; }
+.ol-body { display: grid; grid-template-columns: minmax(0, 1fr) 24rem; grid-template-rows: auto 1fr; grid-template-areas: "month card" "plate card"; gap: 1rem; align-items: start; }
+.ol-body:not(:has(> .ol-month)) { grid-template-rows: auto; grid-template-areas: "plate card"; }
 .ol-card { grid-area: card; display: grid; gap: 0.875rem; align-content: start; }
 .ol-plate { grid-area: plate; display: grid; gap: 0.75rem; padding: 1.25rem; }
 .ol-card > * { margin: 0; }
@@ -506,10 +509,13 @@
 .ol-row-k { color: var(--color-text-muted); }
 .ol-row-v { display: grid; gap: 0.125rem; }
 .ol-row-v b { font-size: 1.5rem; line-height: 1.1; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.ol-row-v b.is-words { font-size: 1.125rem; line-height: 1.25; letter-spacing: -0.01em; }
 .ol-row-v span { color: var(--color-text-muted); font-size: 0.8125rem; }
 .ol-row .hm-sw, .ol-legend .hm-sw { inline-size: 1rem; block-size: 1rem; border-radius: 0.25rem; }
 .ol-card .hm-sw { box-shadow: inset 0 0 0 1px var(--color-border-strong); }
 .ol-verdict { font-size: 1rem; font-weight: 600; }
+.ol-next { display: grid; justify-items: start; gap: 0.25rem; }
+.ol-next a { display: inline-flex; align-items: center; min-block-size: 1.5rem; color: var(--color-accent); font-size: 0.9375rem; font-weight: 600; text-underline-offset: 0.2em; }
 .ol-bar-box { display: grid; gap: 0.375rem; }
 .ol-bar {
   position: relative; block-size: 0.5rem; border-radius: var(--radius-pill);
@@ -544,12 +550,11 @@
 .hm-bol-0 { --hm: var(--ol-0); }
 .hm-bol-a1 { --hm: var(--ol-a1); }
 .hm-bol-a2 { --hm: var(--ol-a2); }
-.hm-bol-ns { --hm: url(#ol-hatch); }
+.hm-bol-ns { --hm: var(--ol-hatch-line); }
 .hm-bnone { --hm: transparent; }
 .hm-sq.hm-bnone { stroke: var(--plate-line); stroke-width: 0.6; }
-.hm-sw.hm-bol-ns { background: repeating-linear-gradient(45deg, var(--ol-hatch-line) 0 2px, var(--ol-hatch-bg) 2px 5px); }
-.ol-hatch-bg { fill: var(--ol-hatch-bg); }
-.ol-hatch-line { fill: var(--ol-hatch-line); }
+/* The no-outlook dot of the map, half the square wide, on the plate's ground. */
+.hm-sw.hm-bol-ns { background: radial-gradient(circle closest-side, var(--ol-hatch-line) 0 48%, var(--plate) 54%); }
 .ol-table-box { padding: 0; }
 .ol-table-box > summary { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; list-style: none; min-block-size: 2.75rem; padding: 0.5rem 1.25rem; cursor: pointer; font-weight: 600; }
 .ol-table { max-block-size: 28rem; overflow-y: auto; padding: 0 1.25rem 1.25rem; }
@@ -566,13 +571,16 @@
   .ol-sk > span, .ol-sk-plate { animation: shimmer 1.2s ease-in-out 300ms infinite; }
 }
 @media (max-width: 64rem) {
-  .ol-body { grid-template-columns: minmax(0, 1fr); grid-template-areas: "card" "plate"; }
+  .ol-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "card" "month" "plate"; }
+  .ol-body:not(:has(> .ol-month)) { grid-template-areas: "card" "plate"; }
   /* Loading or loaded, the card above the map keeps one height floor (about a typical card), so the
      map does not jump when the card fills. On phone only the loading card has it: the map is below
      the fold there, and a short loaded card should not leave an empty box. */
   .ol-card { min-block-size: 25rem; }
 }
 @media (max-width: 40rem) {
+  .ol-view, .ol-body { gap: 0.75rem; }
+  .ol-caveat { padding: 0.5rem 0.875rem; }
   .ol-card:not(.ol-sk) { min-block-size: 0; }
   .ol-month .seg, .ol-layer .seg { display: flex; }
   .ol-month .seg-opt, .ol-layer .seg-opt { flex: 1; justify-content: center; padding-block: 0.25rem; text-align: center; line-height: 1.25; }
@@ -587,9 +595,6 @@
 .ol-plate .hm-readout { display: block; text-align: center; text-wrap: balance; }
 .ol-plate .hm-readout .hm-sw { display: inline-block; margin-inline-end: 0.375rem; vertical-align: -0.0625rem; }
 
-.ol-caveat-more { display: grid; gap: 0.125rem; margin-block-start: 0.375rem; }
-.ol-caveat-more:empty { display: none; }
-.ol-caveat-line { font-weight: 500; }
 .ol-live-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; color: var(--color-warn); font-size: 0.875rem; }
 .ol-live-failed[hidden] { display: none; }
 .ol-title { overflow-wrap: anywhere; }

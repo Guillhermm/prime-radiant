@@ -221,6 +221,12 @@ test('hindcast: latest test month, predictions next to the observed outcome, out
   assert.equal(m.p_ge_half_cells, hi.length);
   assert.equal(m.p_ge_half_above_median, hi.reduce((a, b) => a + b, 0));
   assert.deepEqual(r.hindcast.manifest, m);
+  for (const dir of [out, path.join(out, 'hindcast')]) {
+    const read = (f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+    const manifest = read('manifest.json');
+    assert.equal(manifest.bundle, 'tiles.json');
+    assert.deepEqual(read(manifest.bundle), Object.fromEntries(manifest.tiles.map((id) => [id, read(`tiles/${id}.json`)])));
+  }
   const f = JSON.parse(fs.readFileSync(path.join(out, 'tiles', 'x10y10.json'), 'utf8'));
   assert.equal(f.median.length, f.cell.length);
   fs.rmSync(dir, { recursive: true });

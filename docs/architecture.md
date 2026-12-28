@@ -106,7 +106,7 @@ tiles for this month and the archive result of the same area (its past years and
 | `ci` | the repository | none | none (test status) |
 | `publish-data` (`extent=global`, default) | FIRMS all-countries zips (`data/country/zips/`), MODIS from 2000, S-NPP from 2012, NOAA-20 from 2018, up to the newest year FIRMS has for all three (`tools/fetch-country.mjs --to latest`); FIRMS area API for January of the next year through the last complete month, SP where FIRMS has it, else NRT (`tools/fetch-area.mjs --world`, `MAP_KEY`, skipped when that window is empty); Natural Earth admin-1 v5.1.2, sha256 pinned | `v/VER/` (layout in section 5), then `versions.json`, then the root `manifest.json` | `tiles/`, `global.json`: Calendar, Sensors, Anomalies. `overview.json`: first screen and place picker. `places.json`: area name suggestions. `regions/`: region list and region areas. `masked.json`: static-source warning (rule W). `persistent.json`: persistence warning (rule P). `daily-share.json`: Live, month in progress. `hotspots/`: Export, hotspot CSV of the last complete month. `static-mask.json`: read by `live` only |
 | `publish-data` (`extent=brazil`) | FIRMS Brazil CSVs, clipped to `pipeline/domain/brazil.geojson`; no area API; admin-1 from `pipeline/domain/brazil-admin1.geojson` | same, plus `domain.json` | same |
-| `outlook` | the published root `manifest.json`, `v/VER/manifest.json` and every `v/VER/tiles/1/*.json`; the published `live/` (optional); `core/data/` tables | `outlook/manifest.json`, `report.json`, `tiles/`, `hindcast/`; only when `mode` is `forecast` and there is at least one tile | Outlook tab (view id `hindcast`), shown when `outlook/report.json` is served |
+| `outlook` | the published root `manifest.json`, `v/VER/manifest.json` and every `v/VER/tiles/1/*.json`; the published `live/` (optional); `core/data/` tables | `outlook/manifest.json`, `report.json`, `tiles.json`, `tiles/`, `hindcast/`; only when `mode` is `forecast` and there is at least one tile | Outlook tab (view id `hindcast`), shown when `outlook/report.json` is served |
 | `live` | FIRMS `J1_VIIRS_C2_Global_7d.csv` (keyless); `v/VER/static-mask.json` of the published version (without it the job keeps the published live data); the published `live/` | `live/manifest.json`, `live/v/LIVEVER/` | Live tab |
 
 ## 3. Schedule and chaining
@@ -197,14 +197,23 @@ live/
 outlook/                      mutable, forecast only
   manifest.json
   report.json
-  tiles/xTXyTY.json           per 1° cell: p, no_skill, median
+  tiles.json                  every tile in one file (manifest.bundle), what the app fetches
+  tiles/xTXyTY.json           per 1° cell: p, no_skill, median (installed older app versions)
   hindcast/manifest.json
+  hindcast/tiles.json         bundle of the checked month
   hindcast/tiles/xTXyTY.json  adds observed, value
 ```
 
 The app reaches all of it under `/data/`; the published `base_url` values carry the `data/`
 prefix for that reason. Locally the same tree is the gitignored `data/` folder, served by
 `tools/serve.mjs`.
+
+### 5.1 Fire pages (built, not yet published)
+
+`pipeline/pages.js` reads the published build over HTTP and writes static HTML per country and per
+state or province; `publish.js --pages` uploads it under `pages/` (mutable), which `vercel.json`
+serves at `/fires/`. Run by `pages.yml` after `publish-data` or by hand ([deploy.md](deploy.md),
+"Fire pages"; page data in [data.md](data.md)).
 
 ## 6. Browser load sequence
 
@@ -234,7 +243,7 @@ sequenceDiagram
 
 A new query aborts the previous one. The manifest, domain and validated tiles are cached for the
 session; `overview.json`, `places.json`, the live data (`live/manifest.json` and its tiles) and the
-outlook files load on their own paths and fall back to null when missing. Every number on screen
+outlook files load on their own paths (only `report.json` at start, the rest when the Outlook tab opens) and fall back to null when missing. Every number on screen
 comes from `core/`, run in the browser on the validated tiles.
 
 ```mermaid
@@ -352,8 +361,10 @@ flowchart LR
 ```
 
 `core/` is the shared center: pure functions with no I/O and no imports from the other folders.
-`web/` and `pipeline/` both import it and never each other, so the validators in
+`web/` never imports `pipeline/`, and the validators in
 `core/schema.js` are the contract between the files the pipeline writes and the files the app
-reads. `tools/` sits on top (`mock-data.mjs` and `data-sanity.mjs` reuse pipeline modules);
+reads. Three modules import `web/`: `pipeline/pages.js` (the data source, `buildResult` and the view
+functions, so a fire page shows the app's numbers, section 5.1), `pipeline/page-template.js` and
+`pipeline/page-image.js` (names, formats and color bins). `tools/` sits on top (`mock-data.mjs` and `data-sanity.mjs` reuse pipeline modules);
 `serve.mjs` and `refresh-local.mjs` import no project code and drive the pipeline as child
 processes or serve files.

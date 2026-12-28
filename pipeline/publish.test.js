@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { validateVersions } from '../core/schema.js';
-import { IMMUTABLE, loadBuild, KEEP_ARCHIVE_VERSIONS, ROOT_CACHE, archiveKeep, createR2, keepVersions, publish, publishLive, publishOutlook, publishedManifest, r2Config, rollback, sign, signingKey } from './publish.js';
+import { IMMUTABLE, loadBuild, KEEP_ARCHIVE_VERSIONS, ROOT_CACHE, archiveKeep, createR2, keepVersions, publish, publishLive, publishOutlook, publishPages, publishedManifest, r2Config, rollback, sign, signingKey } from './publish.js';
 
 const ENV = { R2_ACCOUNT_ID: 'a'.repeat(32), R2_ACCESS_KEY_ID: 'AKID-TEST', R2_SECRET_ACCESS_KEY: 'secret-test-value', R2_BUCKET: 'prime-radiant-data' };
 const fixture = (rel) => fs.readFileSync(new URL(`../fixtures/${rel}`, import.meta.url));
@@ -352,4 +352,78 @@ test('R2 calls retry a 5xx, a 429 and a dropped connection, never a 4xx, and giv
   const absent = script([]);
   assert.equal(await absent.client.get('nothing.json'), null);
   assert.equal(absent.seen.length, 1);
+});
+
+const makePages = (countries = ['brazil', 'chad'], extra = {}) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-pages-'));
+  dirs.push(dir);
+  const files = { 'index.html': 'i', 'sitemap.xml': 's', 'countries.json': '{}', ...Object.fromEntries(countries.map((c) => [`${c}/index.html`, c])), ...extra };
+  for (const [f, body] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    fs.writeFileSync(path.join(dir, f), body);
+  }
+  return dir;
+};
+
+test('pages publish: under pages/ with content types, countries.json after the pages, stale keys removed after the listing, nothing else touched', async () => {
+  const r2 = fakeR2({ 'manifest.json': '{}', 'pages/index.html': 'old', 'pages/gone/index.html': 'old' });
+  const out = await publishPages({ minPages: 1, allowRemovals: true, dir: makePages(['brazil', 'chad'], { 'brazil/share.png': 'png' }), env: ENV, fetchFn: r2.fetchFn, log: () => {} });
+  assert.deepEqual(out.removed, ['pages/gone/index.html']);
+  assert.equal(out.pages, 3);
+  const puts = r2.calls.filter((c) => c.method === 'PUT');
+  assert.deepEqual(puts.slice(-3).map((c) => c.key), ['pages/sitemap.xml', 'pages/index.html', 'pages/countries.json']);
+  assert.equal(r2.store.get('pages/countries.json').headers['content-type'], 'application/json');
+  const type = (k) => r2.store.get(k).headers['content-type'];
+  assert.deepEqual([type('pages/brazil/index.html'), type('pages/sitemap.xml'), type('pages/brazil/share.png')], ['text/html; charset=utf-8', 'application/xml; charset=utf-8', 'image/png']);
+  assert.ok(puts.every((c) => c.headers['cache-control'] === ROOT_CACHE && c.key.startsWith('pages/')));
+  assert.ok(r2.calls.findIndex((c) => c.method === 'DELETE') > r2.calls.findLastIndex((c) => c.method === 'PUT'));
+});
+
+test('pages publish: refused without index.html, with another file type, or removing most published pages', async () => {
+  const r2 = fakeR2(Object.fromEntries(['index.html', 'a/index.html', 'b/index.html', 'c/index.html', 'd/index.html', 'e/index.html', 'f/index.html'].map((f) => [`pages/${f}`, 'x'])));
+  const bare = makePages();
+  fs.rmSync(path.join(bare, 'index.html'));
+  const run = (dir, more = {}) => publishPages({ minPages: 1, dir, env: ENV, fetchFn: r2.fetchFn, log: () => {}, ...more });
+  await assert.rejects(run(bare), /index\.html is missing/);
+  await assert.rejects(run(makePages(['brazil'], { 'notes.json': '{}' })), /holds notes\.json/);
+  const noList = makePages();
+  fs.rmSync(path.join(noList, 'countries.json'));
+  await assert.rejects(run(noList), /countries\.json is missing/);
+  assert.equal(r2.calls.length, 0);
+  await assert.rejects(run(makePages(['brazil'])), /6 of the 7 published pages would be removed/);
+  assert.ok(r2.calls.every((c) => c.method === 'GET'));
+  const dry = await run(makePages(), { dryRun: true, env: {} });
+  assert.equal(dry.sent, false);
+});
+
+test('pages publish: an --only run is refused, on the first publish too', async () => {
+  const r2 = fakeR2();
+  await assert.rejects(publishPages({ minPages: 1, dir: makePages(['brazil'], { PARTIAL: '--only BR' }), env: ENV, fetchFn: r2.fetchFn, log: () => {} }), /partial --only run/);
+  assert.equal(r2.calls.length, 0);
+});
+
+test('pages publish: a key missing after upload removes nothing', async () => {
+  const r2 = fakeR2({ 'pages/gone/index.html': 'old' });
+  const lossy = async (url, init) => (init.method === 'PUT' && url.includes('chad') ? { ok: true, status: 200, text: async () => '' } : r2.fetchFn(url, init));
+  await assert.rejects(publishPages({ minPages: 1, dir: makePages(), env: ENV, fetchFn: lossy, allowRemovals: true, log: () => {} }), /nothing was removed/);
+  assert.ok(r2.store.has('pages/gone/index.html'));
+});
+
+test('pages publish: fewer than the minimum is refused, an empty set on a first publish too', async () => {
+  const r2 = fakeR2();
+  const run = (dir) => publishPages({ dir, env: ENV, fetchFn: r2.fetchFn, log: () => {} });
+  await assert.rejects(run(makePages([])), /1 pages is fewer than the minimum of 1000/);
+  await assert.rejects(run(makePages()), /3 pages is fewer than the minimum of 1000/);
+  assert.equal(r2.calls.length, 0);
+});
+
+test('pages publish: removing more than 10% of the published pages needs the flag', async () => {
+  const names = Array.from({ length: 19 }, (_, i) => `c${i}`);
+  const published = () => fakeR2(Object.fromEntries(['index.html', ...names.map((n) => `${n}/index.html`)].map((f) => [`pages/${f}`, 'x'])));
+  const run = (r2, countries, more = {}) => publishPages({ dir: makePages(countries), env: ENV, fetchFn: r2.fetchFn, log: () => {}, minPages: 1, ...more });
+  assert.equal((await run(published(), names.slice(2))).removed.length, 2, '10% of 20 is allowed');
+  const r2 = published();
+  await assert.rejects(run(r2, names.slice(3)), /3 of the 20 published pages would be removed/);
+  assert.ok(r2.calls.every((c) => c.method === 'GET'));
+  assert.equal((await run(r2, names.slice(3), { allowRemovals: true })).removed.length, 3);
 });

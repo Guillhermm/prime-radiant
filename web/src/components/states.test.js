@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { heroLead, outsideLine, outsideExport, bboxText, domainNote, errorState, liveStatus, recordDates, ribbonModel, screenState, stateModel } from './states.js';
+import { EMPTY_LEAD, outsideLine, outsideExport, bboxText, domainNote, errorState, liveStatus, recordDates, ribbonModel, screenState, stateModel } from './states.js';
 
 test('an error state carries the failing file URL as a last line', () => {
   const m = stateModel(errorState({ kind: 'invalid', url: '/data/v/1/tiles/0.1/x1y1/3.json' }));
@@ -12,7 +12,7 @@ test('empty offers one chip per example area', () => {
   const m = stateModel({ kind: 'empty' }, { presets: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
   assert.deepEqual(m.chips, [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }]);
   assert.equal(m.title, 'When does this place burn?');
-  assert.match(m.lines[0], /Pick an area/);
+  assert.equal(m.lines[0], EMPTY_LEAD);
 });
 
 test('zero detections says sensors were operating', () => {
@@ -114,10 +114,9 @@ test('an area partly outside names the share the counts cover', () => {
   assert.equal(domainNote(undefined), null);
 });
 
-test('first-screen lede: the map flow with overview.json, the original line without it', () => {
-  assert.match(heroLead({ overview: null }), /^Pick an area and see every month/);
-  assert.equal(heroLead({ overview: { year: 2025 }, first: 2000 }), 'Pick a square on the map or one of the hottest areas to preview its fire record since 2000. Then open the full calendar.');
-  assert.equal(heroLead({ overview: { year: 2025 }, first: 2000, phone: true }), 'Tap a square or a hotspot to preview its fire record since 2000.');
+test('first-screen lede: one line at every width, with or without overview.json', () => {
+  assert.equal(EMPTY_LEAD, 'See its fire record since 2000, month by month, from NASA satellite data.');
+  assert.deepEqual(stateModel({ kind: 'empty' }).lines, [EMPTY_LEAD]);
 });
 
 test('a region missing from the data: a status card naming the id, a way back to the list, never zeros', () => {

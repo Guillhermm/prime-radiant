@@ -74,7 +74,7 @@ test('an S-NPP outage month filled by NOAA-20 is named NOAA-20 × K but is not t
   assert.equal(s.kExample.month, '2013-12');
 });
 
-import { ratioBand, scatterModel, BAND_LABEL, BIG_FIRE_CAVEAT, OVERPASS_TEXT } from './sensors-model.js';
+import { ratioBand, scatterModel, BAND_LABEL, BIG_FIRE_CAVEAT, OVERPASS_TEXT, emptyRange } from './sensors-model.js';
 
 test('NRT: a month is provisional when the product that supplied it is NRT; raw sensors carry their own flag', () => {
   const { sensors, manifest, h } = sample();
@@ -113,7 +113,7 @@ test('summary: estimated MODIS × R months carry band = MODIS count x quartiles;
   const { sensors, manifest, h } = sample();
   const s = sensorsSummary(sensors, h, manifest);
   assert.equal(s.caveat, BIG_FIRE_CAVEAT);
-  assert.match(s.overpass, /^Terra passes about 10:30/);
+  assert.match(s.overpass, /^Nominal local overpass times at the equator, for most of the record: Terra about 10:30.*Terra and Aqua have since drifted/);
   assert.equal(s.overpass, OVERPASS_TEXT);
   // only 2012 and part of 2013 overlap: fewer than 5 years, so no band
   assert.equal(s.band, null);
@@ -152,4 +152,11 @@ test('scatterModel: months both sensors counted, zeros counted aside, fitted exc
   assert.equal(scatterModel(sensors, { value: null }, null).line, null);
   assert.equal(scatterModel({ modis: series('m', '2012-01', [7]), viirs: series('v', '2012-01', [9]) }, { value: 2 }, { from: '2012-01', to: '2012-12' }).points[0].fitted, false, 'the partial S-NPP start month');
   assert.deepEqual(scatterModel({ modis: series('m', '2012-01', [null]), viirs: series('v', '2012-01', [null]) }, { value: 2 }, null), { points: [], zeros: 0, fittedZeros: 0, line: null });
+});
+
+test('emptyRange: the span with data when every count is 0, null with a detection or no data', () => {
+  const s = (values) => ({ start: '2000-11', values });
+  assert.deepEqual(emptyRange({ modis: s([0, 0, 0]), viirs: s([null, 0, 0]), noaa20: s([null, null, 0]) }), { from: '2000-11', to: '2001-01' });
+  assert.equal(emptyRange({ modis: s([0, 1]), viirs: s([null, 0]) }), null);
+  assert.equal(emptyRange({ modis: s([null, null]), viirs: s([null, null]) }), null, 'not operating is not zero');
 });

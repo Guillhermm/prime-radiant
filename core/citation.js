@@ -29,6 +29,7 @@ export const currentCitation = (text) => (typeof text === 'string' ? text.replac
 
 /** Where the method and the license notices live; neither file is deployed with the app. */
 export const REPO_URL = 'https://github.com/Guillhermm/prime-radiant';
+export const ISSUES_URL = `${REPO_URL}/issues`;
 export const METHOD_URL = `${REPO_URL}/blob/main/docs/method.md`;
 export const NOTICE_URL = `${REPO_URL}/blob/main/NOTICE`;
 

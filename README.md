@@ -27,6 +27,8 @@ npm run mock && npm run serve
 
 Then open the address `serve` prints (the app is served at `/`, as in production). `/?fixtures=1` loads the tiny test fixtures instead.
 
+Fire pages per country and state (`pipeline/pages.js`, served at `/fires/`): built, not yet published ([docs/deploy.md](docs/deploy.md), "Fire pages").
+
 ## Run the tests
 
 Requires Node.js 22 or later. There is nothing to install.

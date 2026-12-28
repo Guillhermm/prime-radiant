@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BANNED, COPY, MONTH_FACTS, dayAfter, dayName, monthName, monthSpan } from './outlook-copy.js';
+import { BANNED, COPY, dayAfter, dayName, monthName, monthSpan } from './outlook-copy.js';
 
 const dec = { target: '2025-12', checked: true, medianYears: [2012, 2024], basedOn: '2025-11-30', trainedTo: '2020-12', archiveEnd: '2025-12', baseRate: 0.4512, summary: { brier: 0.2192, shareAbove: 0.3474, half: 202, halfAbove: 110 } };
 const jan = { target: '2026-01', checked: false, medianYears: [2013, 2025], basedOn: '2025-12-31', trainedTo: '2020-12', archiveEnd: '2025-12', baseRate: null, summary: null };
@@ -16,13 +16,12 @@ const allCopy = () => {
     else if (v && typeof v === 'object') Object.values(v).forEach(walk);
     else if (typeof v === 'function') {
       for (const args of [[dec], [jan], [nov], [nov, dec], [nov, 'hindcast'], [dec, 'happened'], [jan, 'hindcast'], [70, true], [30, false], [50, true], ['12', '9'], [true, '9'], [false, '9'], [track],
-        [{ withLean: 2, called: 3, close: 1, noLean: 1 }], [{ above: 1, skill: 4 }], ['9.5°S 47.5°W', 'Tocantins'], [true], [false]]) {
+        [{ withLean: 2, called: 3, close: 1, noLean: 1 }], [{ above: 1, skill: 4 }], ['9.5°S 47.5°W', 'Tocantins'], [true], [false], [['2022', '2025'], true], [['2022', '2025'], false], [null, null]]) {
         try { walk(v(...args)); } catch { /* a function that does not take these arguments */ }
       }
     }
   };
   walk(COPY);
-  walk(MONTH_FACTS);
   return out.filter(Boolean);
 };
 
@@ -46,13 +45,15 @@ test('dates and months read as the gate wrote them', () => {
 });
 
 test('titles name the target month, never a relative one', () => {
-  assert.equal(COPY.title(dec), 'Hindcast for December 2025, checked against what happened');
-  assert.equal(COPY.title(jan), 'Hindcast for January 2026, not checked: our archive ends December 2025.');
-  assert.match(COPY.caveat(jan), /^Chance that January 2026 hotspot activity/);
+  assert.equal(COPY.title(dec), 'December 2025 hindcast');
+  assert.equal(COPY.sub(dec), 'Run as if issued on 1 December 2025, then checked against what happened.');
+  assert.equal(COPY.title(jan), 'January 2026 hindcast');
+  assert.equal(COPY.sub(jan), 'Run as if issued on 1 January 2026. Not checked: our archive ends December 2025.');
+  assert.match(COPY.meaning(jan), /^Chance that January 2026 hotspot activity.*Not a fire-danger rating or a count of fires\.$/);
 });
 
 test('gate V5 sentences built from the data files', () => {
-  assert.equal(COPY.brier(dec), 'December 2025: Brier 0.22 (0 is perfect). The past-rate rule (based on whether last month was above usual) also scored 0.22; a flat 45% scored 0.24. One month says little.');
+  assert.equal(COPY.brier(dec), 'December 2025: Brier 0.22 (0 is perfect). One month says little.', 'no reference score: the report has none for a single month');
   assert.equal(COPY.aggregate(dec), 'Squares at 50% or more ended above usual 110 of 202 times (54%), against 35% of all squares.');
   assert.equal(COPY.baseRate(dec), 'In a typical month about 45% of squares end above usual; in December 2025, 35% did.');
   assert.equal(COPY.track(track), 'Over 2022-2025 its Brier score was 6% better (95% CI 4.5–7.7%) than the past-rate rule, in squares with usual activity above 1. Trained on years to 2020; the model was chosen using 2022-2025 scores.');
@@ -60,9 +61,8 @@ test('gate V5 sentences built from the data files', () => {
   assert.equal(COPY.legendUsual(jan), "Usual is the median of this square's earlier Januaries, 2013-2025.");
 });
 
-test('a month the gate gave no figures for leaves those sentences out', () => {
+test('sentences whose numbers the files do not carry are left out', () => {
   const nov = { ...dec, target: '2025-11', medianYears: null };
-  assert.equal(COPY.brier(nov), 'November 2025: Brier 0.22 (0 is perfect).');
   assert.equal(COPY.legendUsual(nov), null);
   assert.equal(COPY.baseRate({ ...dec, baseRate: null }), null);
 });
@@ -85,8 +85,8 @@ test('the definition, the short month labels and the map subtitle follow the mon
 });
 
 test('the live outlook uses the gate V7 wording', () => {
-  assert.equal(COPY.title(nov), 'November 2026 outlook, from data through October 31 (does not include fires detected so far this month).');
-  assert.equal(COPY.title({ ...nov, target: '2026-12', basedOn: '2026-11-30' }), 'December 2026 outlook, from data through November 30 (does not include fires detected so far this month).');
+  assert.equal(COPY.title(nov), 'November 2026 outlook');
+  assert.equal(COPY.sub(nov), 'Uses data to 31 October. Fires in November are not in it.');
   assert.equal(COPY.definition(nov, dec), 'An outlook runs the model on the latest complete month. The December 2025 hindcast shows how the same model did on a month we can check.');
   assert.deepEqual(COPY.provisional(nov), ['Aug-Oct 2026 use near-real-time data; they will be replaced by final data.', 'Near-real-time months may include about 1% non-fire heat sources.']);
   assert.deepEqual(COPY.provisional(dec), []);
@@ -97,10 +97,17 @@ test('the live outlook uses the gate V7 wording', () => {
   assert.equal(COPY.monthOptionShort(nov), 'Nov 2026 · outlook');
   assert.equal(COPY.noOutcome(nov), 'Not checked yet: November 2026 is still under way.');
   assert.equal(COPY.mapSub(nov, 'hindcast'), '1° squares · data through 31 Oct 2026');
-  assert.equal(COPY.tagKind(nov), 'Outlook');
-  assert.equal(COPY.tagKind(dec), 'Hindcast');
   assert.equal(COPY.tab, 'Outlook');
   assert.equal(COPY.trackNote, 'Validated on standard-processing data (2022-2025); near-real-time months are provisional. August and September 2023 are missing from the test set (partial July 2023).');
+});
+
+test('no chance: a tile that failed its test, one never tested, and one the files do not tell apart read differently', () => {
+  const y = ['2022', '2025'];
+  assert.equal(COPY.noOutlook(y, true), 'In 2022-2025 the model did not reliably beat a simple rule based on last month in this 10° area.');
+  assert.equal(COPY.noOutlook(null, true), 'The model did not reliably beat a simple rule based on last month in this 10° area.');
+  assert.equal(COPY.noOutlook(y, false), 'Too few squares or past months with fire in this 10° area to test the model.');
+  assert.equal(COPY.noOutlook(y, null), 'No test shows that the model beats a simple rule based on last month in this 10° area.');
+  assert.equal(COPY.lowActivity(dec), 'Usually little or no fire here in December, so no hindcast is shown.');
 });
 
 test('season shift and low-count copy', () => {

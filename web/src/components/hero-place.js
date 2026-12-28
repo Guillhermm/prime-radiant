@@ -1,4 +1,4 @@
-import { centerLabel, DATA_REGION_NAME, drawerModel, formatCount, mapModel, placeAt, placeLabel, regionCaption, SENSOR_NAME, squareFor, UNAVAILABLE } from '../places.js';
+import { centerLabel, DATA_REGION_NAME, drawerModel, formatCount, mapModel, placeAt, regionCaption, SENSOR_NAME, squareFor, squareName, UNAVAILABLE } from '../places.js';
 import { cellLabel } from './calendar-grid.js';
 import { hottestList, legendEl, mountHeatMap, swatch } from './heat-map.js';
 import { h } from './h.js';
@@ -47,7 +47,7 @@ export const previewModel = ({ kind, bbox = null, name = null, label = null, ove
   let heading;
   let sub;
   if (p) {
-    heading = p.state ?? p.country;
+    heading = `1° square in ${p.state ?? p.country}`;
     sub = `${centerLabel(bbox)} · ${p.country}`;
   } else if (is1deg(bbox) && !name) {
     heading = centerLabel(bbox);
@@ -263,6 +263,7 @@ const plateEl = (overview, model, deps, focus) => {
   const map = mountHeatMap(model, overview, { focus, onPick: (q) => deps.onPick(q), maxPins: HERO_ROWS });
   const hot = hottestList({
     overview, model, map, limit: HERO_ROWS, title: `${m.listTitle}, ${overview.year}`, titleClass: 'hp-list-title', rowSub: m.rowSub, onPick: (q) => deps.onPick(q),
+    loadCountries: deps.loadCountries,
   });
   const el = h('section', { class: 'plate hero-plate', 'aria-labelledby': 'plate-title' },
     h('div', { class: 'hp-head' }, h('h2', { id: 'plate-title', text: `Where it burned in ${overview.year}` }), h('p', { class: 'hp-unit', text: m.unit })),
@@ -271,7 +272,7 @@ const plateEl = (overview, model, deps, focus) => {
       h('div', { class: 'hp-side' },
         hot.head,
         h('p', { class: 'hp-list-sub', text: m.listSub }),
-        hot.list, hot.live,
+        hot.list, hot.link, hot.live,
         manualEl(deps, 'hp-manual'))),
     m.border ? h('p', { class: 'plate-note', text: m.border }) : null);
   return {
@@ -318,7 +319,7 @@ export const mountHeroPlace = (deps) => {
   let subject = null;
   let settled = false;
 
-  const nameOf = (s) => ({ bbox: s.bbox, name: s.name ?? placeLabel(placeAt(overview, s.bbox)) ?? (is1deg(s.bbox) ? centerLabel(s.bbox) : null) });
+  const nameOf = (s) => ({ bbox: s.bbox, name: s.name ?? squareName(placeAt(overview, s.bbox)) ?? (is1deg(s.bbox) ? centerLabel(s.bbox) : null) });
 
   const setSubject = (s, { fromPick = false } = {}) => {
     subject = s;

@@ -21,7 +21,7 @@ test('serves the repo root as static output with no build, / is served from web/
 });
 
 test('a catch-all rule applies the security headers to every path but the sitemap', () => {
-  assert.equal(rule.source, '/:path((?!sitemap\\.xml$).*)');
+  assert.equal(rule.source, '/:path((?!sitemap\\.xml$|fires/sitemap\\.xml$).*)');
   for (const h of rule.headers) assert.ok(h.key && h.value, `non-empty header ${h.key}`);
 });
 
@@ -92,6 +92,18 @@ test('.vercelignore deploys only web/ and core/: a data/ folder would shadow the
   assert.equal(lines[0], '/*', 'ignore everything first');
   assert.deepEqual(lines.filter((l) => l.startsWith('!')).sort(), ['!/core', '!/vercel.json', '!/web']);
   assert.ok(lines.includes('*.test.js'), 'test files are not deployed');
+});
+
+test('the fire pages are rewritten to pages/ in the bucket, keeping the security headers; their sitemap has the sitemap rule', () => {
+  const of = (source) => config.rewrites.find((r) => r.source === source)?.destination;
+  const R2 = 'https://data.primeradiantdata.com/pages';
+  for (const [source, to] of [['/fires', 'index.html'], ['/fires/', 'index.html'], ['/fires/sitemap.xml', 'sitemap.xml'], ['/fires/countries.json', 'countries.json'],
+    ['/fires/:country([a-z0-9-]+)', ':country/index.html'], ['/fires/:country([a-z0-9-]+)/', ':country/index.html'],
+    ['/fires/:country([a-z0-9-]+)/:region([a-z0-9-]+)/', ':country/:region/index.html']]) assert.equal(of(source), `${R2}/${to}`, source);
+  const caught = new RegExp(`^/${/^\/:path\((.*)\)$/.exec(rule.source)[1]}$`);
+  assert.ok(caught.test('/fires/brazil/'));
+  assert.ok(!caught.test('/fires/sitemap.xml'));
+  assert.deepEqual(config.headers.find((h) => h.source === '/fires/sitemap.xml').headers, config.headers.find((h) => h.source === '/sitemap.xml').headers);
 });
 
 test('the sitemap gets the same headers with a CSP that only lets the XML viewer style the tree', () => {

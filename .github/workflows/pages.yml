@@ -1,0 +1,44 @@
+name: pages
+# Fire pages per country and state or province (docs/deploy.md, "Fire pages"): generated from the
+# published data and uploaded under pages/ in R2. Runs after every successful publish-data run and
+# by hand. A failed step leaves the published pages as they were.
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [publish-data]
+    types: [completed]
+permissions:
+  contents: read
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  pages:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Test
+        run: node --test 'pipeline/*.test.js' 'core/*.test.js' 'test/integration/*.test.js'
+      - name: Download the Natural Earth admin-1 file (country totals)
+        run: |
+          mkdir -p raw/ne
+          curl -fsSL -o raw/ne/admin1.geojson https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_admin_1_states_provinces.geojson
+          echo "22d0e3ad85eb3e27f17cabf8ba2d50e554fbc27a87796ff891d958185da62fb5  raw/ne/admin1.geojson" | sha256sum -c -
+      - name: Generate the pages
+        env:
+          REQUIRE_CHROME: '1'
+        run: node pipeline/pages.js --base https://data.primeradiantdata.com --admin1 raw/ne/admin1.geojson --out raw/pages
+      - name: Publish to R2
+        run: node pipeline/publish.js --pages --in raw/pages
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadOutlook, outlookLoader, parseMedianYears, parseNrtMonths, parseTile, shownTiles, testYears, trackRecord } from './outlook-data.js';
+import { loadOutlook, outlookLoader, parseMedianYears, parseNrtMonths, parseTile, shownTiles, testYears, trackRecord, tileTested } from './outlook-data.js';
 
 const URLS = { unchecked: 'o/manifest.json', checked: 'o/hindcast/manifest.json', report: 'o/report.json' };
 
@@ -119,6 +119,19 @@ test('gate V9 rule S: no-skill squares of a tile that failed the skill gate are 
   assert.equal(p.months[0].squares.get('-59,-19').tilePassed, true);
 });
 
+test('tileTested: scored in the report, too little data or no entry, and null when the report lists no tiles', async () => {
+  const report = { tile_skill: { tiles: { a: { scored: true }, b: { scored: false, reason: 'few_cells' } } } };
+  assert.deepEqual(['a', 'b', 'c'].map((id) => tileTested(report, id)), [true, false, false]);
+  assert.equal(tileTested({ tile_skill: { shown: [] } }, 'a'), null);
+  assert.equal(tileTested(null, 'a'), null);
+  const f = files();
+  f['o/manifest.json'] = { ...f['o/manifest.json'], tile_skill: { shown: [] } };
+  f['o/tiles/x12y7.json'] = { ...janTile, no_skill: [1, 1] };
+  f['o/report.json'] = { ...f['o/report.json'], tile_skill: { tiles: { x12y7: { scored: true } } } };
+  const { months } = await loadOutlook({ fetchFn: fetchFrom(f), urls: URLS });
+  assert.ok([...months[1].squares.values()].every((q) => q.tileTested === true));
+});
+
 test('shownTiles and testYears read the manifest first, then the report; anything malformed is null', () => {
   assert.deepEqual([...shownTiles({ tile_skill: { shown: ['a'] } }, { tile_skill: { shown: ['b'] } })], ['a']);
   assert.deepEqual([...shownTiles(null, { tile_skill: { shown: [] } })], []);
@@ -213,4 +226,53 @@ test('gateHides says from the manifests alone whether a month lists a tile that 
   passed['o/manifest.json'] = { ...passed['o/manifest.json'], tile_skill: { shown: ['x12y7'] } };
   const d = await loadOutlook({ fetchFn: fetchFrom(passed), urls: URLS });
   assert.deepEqual(d.months.map((m) => m.gateHides), [false, false]);
+});
+
+const bundled = () => {
+  const f = files();
+  for (const dir of ['o/', 'o/hindcast/']) {
+    f[`${dir}manifest.json`] = { ...f[`${dir}manifest.json`], bundle: 'tiles.json' };
+    f[`${dir}tiles.json`] = { x12y7: f[`${dir}tiles/x12y7.json`] };
+    delete f[`${dir}tiles/x12y7.json`];
+  }
+  return f;
+};
+const spy = (f) => { const asked = []; const get = fetchFrom(f); return { asked, fetchFn: (url) => { asked.push(url); return get(url); } }; };
+
+test('a manifest with a bundle reads every tile from that one file', async () => {
+  const { asked, fetchFn } = spy(bundled());
+  const heard = [];
+  const { months, liveFailed } = await loadOutlook({ fetchFn, urls: URLS, onTile: (t) => heard.push(t.squares.length) });
+  assert.deepEqual(months.map((m) => [m.target, m.squares.size]), [['2025-12', 2], ['2026-01', 2]]);
+  assert.equal(liveFailed, false);
+  assert.deepEqual(heard, [2, 2]);
+  assert.deepEqual(asked.sort(), ['o/hindcast/manifest.json', 'o/hindcast/tiles.json', 'o/manifest.json', 'o/report.json', 'o/tiles.json']);
+});
+
+test('without a bundle each tile is fetched on its own', async () => {
+  const { asked, fetchFn } = spy(files());
+  await loadOutlook({ fetchFn, urls: URLS });
+  assert.ok(asked.includes('o/tiles/x12y7.json') && asked.includes('o/hindcast/tiles/x12y7.json'));
+  assert.ok(!asked.some((u) => u.endsWith('/tiles.json')));
+});
+
+test('a listed tile missing from the bundle fails that month alone, never an empty tile', async () => {
+  const f = bundled();
+  f['o/manifest.json'] = { ...f['o/manifest.json'], tiles: ['x12y7', 'x13y7'] };
+  const heard = [];
+  const r = await loadOutlook({ fetchFn: fetchFrom(f), urls: URLS, onTile: (t) => heard.push(t.checked) });
+  assert.deepEqual(r.months.map((m) => m.target), ['2025-12']);
+  assert.equal(r.liveFailed, true);
+  assert.deepEqual(heard, [true]);
+});
+
+test('any bundle name but tiles.json is refused and nothing is fetched by it', async () => {
+  for (const bundle of ['../tiles.json', 'https://example.com/tiles.json', 'all.json', '', 1, null]) {
+    const f = bundled();
+    f['o/manifest.json'] = { ...f['o/manifest.json'], bundle };
+    const { asked, fetchFn } = spy(f);
+    const r = await loadOutlook({ fetchFn, urls: URLS });
+    assert.deepEqual([r.months.map((m) => m.target), r.liveFailed], [['2025-12'], true], String(bundle));
+    assert.ok(!asked.includes('o/tiles.json') && !asked.includes('o/tiles/x12y7.json'));
+  }
 });

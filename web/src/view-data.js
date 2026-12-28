@@ -1,4 +1,4 @@
-import { areaKm2, seriesForAoi, seriesForLevels, harmonize, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount, MAX_FINE_CELLS, maskedShare, maskedShareWarns, maskedInBbox, persistentInBbox, persistentShare, persistentWarns, persistentExclusion, exclusionSummary } from '../../core/index.js';
+import { areaKm2, seriesForAoi, seriesForLevels, harmonize, fittedPoints, bigMonthsBelow, baseline, anomaly, yearRank, partialMonthsFor, toCalendar, kpis, cellCount, MAX_FINE_CELLS, maskedShare, maskedShareWarns, maskedInBbox, persistentInBbox, persistentShare, persistentWarns, persistentExclusion, exclusionSummary } from '../../core/index.js';
 import { caveatsFor, selectCaveats, NRT_CITATION } from '../../core/caveats.js';
 import { FIRMS_ACKNOWLEDGMENT, METHOD_URL, NATURAL_EARTH_CREDIT, SOFTWARE_DOI_URL, currentCitation } from '../../core/citation.js';
 
@@ -95,7 +95,7 @@ export const areaSignals = ({ cells, harmonized, anomaly: an = null, staticSourc
     persistent,
     exclusion,
     amazonExample,
-    estimate: { months: modis.length, before2012: modis.filter((c) => c.year < 2012).length, fallback: Boolean(R && R.level !== 'aoi'), lowConfidence: Boolean(R && !R.usable), afterFit: modis.some((c) => c.year > 2021) },
+    estimate: { months: modis.length, before2012: modis.filter((c) => c.year < 2012).length, fallback: Boolean(R && R.level !== 'aoi'), lowConfidence: Boolean(R && !R.usable), afterFit: modis.some((c) => c.year > 2021), bigFire: Boolean(harmonized?.bigFire) },
     nrt: { provisional: cells.some((c) => c.provisional), outageFilled: cells.some((c) => c.flags?.includes('viirs-outage-filled')) },
     sparse: {
       noMedian: Boolean(last && last.value !== null && last.median === null),
@@ -119,7 +119,8 @@ export const sourcesOf = (h, sensors, manifest) => {
     const ym = monthAt(h.series.start, i);
     if (!estimated.has(ym)) return { id: 'viirs', factor: null };
     const n = sensors.noaa20?.values[i] ?? null;
-    if (filled.has(ym) && h.K && factorFor(h.K, ym) !== null) return { id: 'noaa20', factor: { name: 'K', value: factorFor(h.K, ym) } };
+    // core fills an outage month with the yearly K, not the calendar month's (gate V8 C4).
+    if (filled.has(ym) && (h.K?.value ?? null) !== null) return { id: 'noaa20', factor: { name: 'K', value: h.K.value } };
     if (sEnd !== null && ym > sEnd && n !== null && h.K && factorFor(h.K, ym) !== null) return { id: 'noaa20', factor: { name: 'K', value: factorFor(h.K, ym) } };
     return { id: 'modis', factor: { name: 'R', value: factorFor(h.R, ym) } };
   });
@@ -237,7 +238,7 @@ export const buildResult = ({ bbox, from, to, manifest, tiles, domain = null, gl
   const aoi = seriesForAoi(bbox, tiles, manifest, opts);
   const sensors = { modis: aoi.modis, viirs: aoi.viirs, noaa20: aoi.noaa20 };
   const core = harmonize(seriesForLevels(bbox, tiles, manifest, { ...opts, global }), manifest);
-  const harmonized = { ...core, fit: fitWindow(sensors, core.R, manifest) };
+  const harmonized = { ...core, fit: fitWindow(sensors, core.R, manifest), bigFire: bigMonthsBelow(fittedPoints(sensors, core.R, manifest), core.R) };
   const partialMonths = partialMonthsFor(harmonized, manifest); // partial for the sensor that supplies each month
   // The baseline runs on the whole record so a month's median does not depend on the range shown.
   const base = baseline(harmonized.series, { partialMonths });

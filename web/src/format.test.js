@@ -24,3 +24,9 @@ test('formatCount groups thousands, formatDensity trims', () => {
 });
 
 test('monthLabel', () => assert.equal(monthLabel(2020, 9), 'September 2020'));
+
+test('abbreviateCount: just under a thousand rounds up to 1k', () => {
+  assert.equal(abbreviateCount(999.4), '999');
+  assert.equal(abbreviateCount(999.5), '1k');
+  assert.equal(abbreviateCount(999.99), '1k');
+});

@@ -30,15 +30,15 @@ const DEFS = [
   ['unit-fire-cell-days', 'caveat', 'Counts are fire-cell-days, not burned area.',
     'Counts are fire-cell-days (a 0.1 degree cell with at least one detection on a day), not fires, fire size or burned area.'],
   ['estimated-before-viirs', 'caveat', 'Values before VIIRS are estimates.',
-    'Values before the VIIRS era (and after S-NPP ends) are estimates scaled to VIIRS-equivalent: MODIS × R or NOAA-20 × K, not observations. R is fit on 2012-2021 and is lower in big-fire years, so very large fire years before 2012 (such as the Amazon in 2002-2007) are likely overestimated.'],
+    'Values before the VIIRS era (and after S-NPP ends) are estimates scaled to VIIRS-equivalent: MODIS × R or NOAA-20 × K, not observations.'],
   ['no-confidence-filter', 'caveat', 'No confidence filter applied.',
     'Detections of every confidence level are counted, so some may be false alarms. Only presumed vegetation fires (FIRMS type 0) are kept.'],
   ['detection-limits', 'caveat', 'Zero means none detected, not none burning.',
     'Clouds, smoke and overpass timing hide fires. Zero means none detected, not none burning.'],
   ['archive-lag', 'caveat', 'The latest month may lag.',
     'The latest archived month may lag the calendar month, and a partial month is not comparable to a full one.'],
-  ['regional-ratio', 'caveat', 'Sparse area: regional ratio, low confidence.',
-    'This area has too few detections for its own ratio, so a regional or global ratio was used. Treat harmonized values as low confidence.'],
+  ['regional-ratio', 'caveat', 'Regional ratio, low confidence.',
+    'This area\'s own ratio is not reliable: too little fire, or a ratio that varies too much from year to year. A regional or global ratio was used instead. Treat harmonized values as low confidence.'],
   ['nrt-unfiltered', 'caveat', 'Near-real-time data cannot be filtered by type.',
     'Near-real-time data cannot be filtered by detection type (planned, M3).'],
   ['not-validated', 'caveat', 'Method not yet validated (preliminary).',
@@ -146,7 +146,8 @@ export function catalog(gates = DEFAULT_GATES) {
  * AOI itself is the `low-confidence` flag item);
  * 7 only when opts.live; the five anomaly caveats when `result.anomaly` (an anomaly Series) is
  * present, plus `cross-era` / `unconfirmed` / `viirs-era-record` / `sparse-baseline` when its labels carry them. Flag items appear for each flag on the series, plus opts.flags.
- * @param {{series: {flags?: {flag: string}[]}, anomaly?: {labels?: string[][]}, R?: {level?: string}|null, K?: {level?: string}|null}} result
+ * `result.bigFire` (core's bigMonthsBelow on the area) adds the big-fire sentence to item 2.
+ * @param {{bigFire?: boolean, series: {flags?: {flag: string}[]}, anomaly?: {labels?: string[][]}, R?: {level?: string}|null, K?: {level?: string}|null}} result
  * @param {{gates?: Record<string, string>, live?: boolean, flags?: string[], domain?: object|null, global?: boolean, provisional?: boolean, staticSources?: boolean}} [opts] `global`: the data has no domain clip; `provisional`: some month shown is NRT; `staticSources`: the area meets gate V9 rule W
  * @returns {Caveat[]}
  */
@@ -168,7 +169,10 @@ export function caveatsFor(result, { gates = DEFAULT_GATES, live = false, flags 
     for (const l of result.anomaly.labels ?? []) for (const t of l) on.add(t);
   }
   for (const f of have) on.add(f);
-  return CAVEAT_IDS.filter((id) => on.has(id)).map((id) => caveat(id, gates));
+  return CAVEAT_IDS.filter((id) => on.has(id)).map((id) => {
+    const c = caveat(id, gates);
+    return id === 'estimated-before-viirs' && result?.bigFire ? { ...c, long: `${c.long} ${bigFireYears()}` } : c;
+  });
 }
 
 /** "21", "less than 1" when a nonzero share rounds to 0, and never 100 below a whole. */
@@ -194,18 +198,20 @@ export const MAX_TRIGGERED = 2;
  *   staticSources?: {share: number, warn: boolean}|null,
  *   persistent?: {cells: number, share: number|null, warn: boolean}|null,
  *   exclusion?: {cells: number, fireCellDays: number|null, applied?: boolean}|null,
- *   estimate?: {months: number, before2012?: number, fallback?: boolean, lowConfidence?: boolean, afterFit?: boolean}|null,
+ *   estimate?: {months: number, before2012?: number, fallback?: boolean, lowConfidence?: boolean, afterFit?: boolean, bigFire?: boolean}|null,
  *   nrt?: {provisional?: boolean, outageFilled?: boolean}|null,
  *   sparse?: {noMedian?: boolean, zeroMedian?: boolean}|null,
  *   amazonExample?: boolean,
  * }} AreaSignals What the shown months of one area carry. `estimate.months` counts the shown
  * MODIS × R months, `before2012` those before 2012; `afterFit` is true when one is after 2021.
- * `amazonExample` may rest on a coarse box.
+ * `estimate.bigFire` is core's bigMonthsBelow on the area: only then do the texts say very large fire
+ * years are likely overestimated (gate V14). `amazonExample` may rest on a coarse box.
  * @typedef {{id: string, label: string, short: string, sentence: string, detail: string[], covers: string[]}} Triggered
  * The strip shows `short` and `sentence`; `detail` goes to the About drawer; `label` names it in the phone summary.
  */
 
 const AMAZON = ' (such as the Amazon in 2002-2007)';
+const bigFireYears = (example = '') => `R is fit on 2012-2021 and is lower in big-fire years, so very large fire years before 2012${example} are likely overestimated.`;
 const PEAT = 'If one is a real peat fire, its anomaly is hidden here.';
 const num = (n) => Math.round(n).toLocaleString('en-US');
 
@@ -235,8 +241,8 @@ export const triggeredCaveats = (s = {}) => {
   }
   const e = s.estimate;
   if (e?.months > 0) {
-    const pre = caveat('estimated-before-viirs').long;
-    const detail = [s.amazonExample ? pre : pre.replace(AMAZON, ''), R_YEAR_ERROR];
+    const example = s.amazonExample ? AMAZON : '';
+    const detail = [caveat('estimated-before-viirs').long, e.bigFire ? bigFireYears(example) : null, R_YEAR_ERROR].filter(Boolean);
     const covers = ['estimated-before-viirs', 'estimated'];
     if (e.fallback) { detail.push(caveat('regional-ratio').long); covers.push('regional-ratio'); }
     if (e.lowConfidence) { detail.push(caveat('low-confidence').long); covers.push('low-confidence'); }
@@ -248,7 +254,7 @@ export const triggeredCaveats = (s = {}) => {
       : { short: 'Some months are estimates.', sentence: `Months S-NPP did not fully observe are MODIS × R; a single year was off by up to 16% in tests.${borrowed}` };
     out.push(early
       ? { id: 'estimate', label: 'Estimates', short: 'Estimates before 2012.',
-        sentence: `Values before 2012 are MODIS × R; in tests, single years were off by up to 16%, and very large fire years${s.amazonExample ? AMAZON : ''} are likely overestimated.${borrowed}`, detail, covers }
+        sentence: `Values before 2012 are MODIS × R; in tests, single years were off by up to 16%${e.bigFire ? `, and very large fire years${example} are likely overestimated` : ''}.${borrowed}`, detail, covers }
       : { id: 'estimate', label: 'Estimates', ...other, detail, covers });
   }
   if (s.nrt?.provisional) {

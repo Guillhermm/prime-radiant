@@ -101,7 +101,7 @@ test('V12 D: a plain area shows only the two fixed caveats', () => {
 
 test('V12 D: Yakutia with flares and estimates: sources first, then the estimate; the detail goes to the drawer', () => {
   const s = { ...plain, staticSources: { share: 0.12, warn: true }, persistent: { cells: 4, share: 0.3, warn: true }, exclusion: { cells: 36, fireCellDays: 812.6, applied: true },
-    estimate: { months: 120, before2012: 108, fallback: true, lowConfidence: true, afterFit: true }, sparse: { noMedian: false, zeroMedian: true } };
+    estimate: { months: 120, before2012: 108, fallback: true, lowConfidence: true, afterFit: true, bigFire: false }, sparse: { noMedian: false, zeroMedian: true } };
   const v = selectCaveats(s);
   assert.deepEqual(v.triggered.map((t) => t.id), ['sources', 'estimate']);
   assert.equal(v.triggered.length, MAX_TRIGGERED);
@@ -109,7 +109,7 @@ test('V12 D: Yakutia with flares and estimates: sources first, then the estimate
   assert.equal(src.short, 'Static heat sources: counted in the calendar, left out of anomalies and records.');
   assert.equal(src.sentence, '36 cells (flagged sources and their neighbors), about 813 fire-cell-days in the months shown, are left out.');
   assert.equal(est.short, 'Estimates before 2012.');
-  assert.equal(est.sentence, 'Values before 2012 are MODIS × R; in tests, single years were off by up to 16%, and very large fire years are likely overestimated. Ratio borrowed from the region: low confidence.');
+  assert.equal(est.sentence, 'Values before 2012 are MODIS × R; in tests, single years were off by up to 16%. Ratio borrowed from the region: low confidence.');
   const rest = Object.fromEntries(v.rest.map((c) => [c.id, c.long]));
   assert.deepEqual(Object.keys(rest), ['sources', 'estimate', 'sparse', 'global-extent'], 'shown detail first, then the caveat that did not fit, then the per-area ratio note');
   assert.equal(rest.sources, `${staticSourcesWarning(0.12)} ${persistentWarning(4, 0.3)} If one is a real peat fire, its anomaly is hidden here.`);
@@ -131,8 +131,13 @@ test('V12 D: the sources caveat: exclusion alone, with no count, not applied, or
 });
 
 test('V12 D: Cerrado before 2012: the estimate alone, the Amazon example only in Brazil', () => {
-  const s = { ...plain, estimate: { months: 60, before2012: 60, fallback: false, lowConfidence: false, afterFit: false } };
+  const s = { ...plain, estimate: { months: 60, before2012: 60, fallback: false, lowConfidence: false, afterFit: false, bigFire: true } };
   const v = selectCaveats(s);
+  assert.equal(v.triggered[0].sentence, 'Values before 2012 are MODIS × R; in tests, single years were off by up to 16%, and very large fire years are likely overestimated.');
+  assert.match(v.rest.find((c) => c.id === 'estimate').long, /very large fire years before 2012 are likely overestimated\./);
+  const no = selectCaveats({ ...s, amazonExample: true, estimate: { ...s.estimate, bigFire: false } });
+  assert.equal(no.triggered[0].sentence, 'Values before 2012 are MODIS × R; in tests, single years were off by up to 16%.', 'gate V14 D: no big-fire claim where the big months do not show it');
+  assert.doesNotMatch(no.rest.find((c) => c.id === 'estimate').long, /overestimated|Amazon/);
   assert.deepEqual(v.triggered.map((t) => t.id), ['estimate']);
   assert.doesNotMatch(v.triggered[0].sentence, /Amazon|borrowed/);
   assert.match(triggeredCaveats({ ...s, amazonExample: true })[0].sentence, /very large fire years \(such as the Amazon in 2002-2007\) are likely overestimated\.$/);
@@ -145,6 +150,14 @@ test('V12 D: Cerrado before 2012: the estimate alone, the Amazon example only in
   assert.match(late.sentence, /after 2021 the ratio drifts/);
   const inFit = triggeredCaveats({ ...plain, estimate: { months: 2, before2012: 0, afterFit: false } })[0];
   assert.equal(`${inFit.short} ${inFit.sentence}`, 'Some months are estimates. Months S-NPP did not fully observe are MODIS × R; a single year was off by up to 16% in tests.', 'no recent or drift inside 2012-2021');
+});
+
+test('V14 D and F: the catalog makes no big-fire claim, an area list adds it only with bigFire; a borrowed ratio names both reasons', () => {
+  const long = (bigFire) => caveatsFor({ series: { flags: [{ month: '2010-01', flag: 'estimated' }] }, R: { level: 'aoi' }, bigFire }).find((c) => c.id === 'estimated-before-viirs').long;
+  assert.equal(long(false), caveat('estimated-before-viirs').long);
+  assert.doesNotMatch(long(false), /overestimated/);
+  assert.match(long(true), /not observations\. R is fit on 2012-2021 .*very large fire years before 2012 are likely overestimated\.$/);
+  assert.match(caveat('regional-ratio').long, /^This area's own ratio is not reliable: too little fire, or a ratio that varies too much from year to year\./);
 });
 
 test('V12 D: an NRT month shown, and outage-filled months, each its own caveat', () => {

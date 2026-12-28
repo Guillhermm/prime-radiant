@@ -215,3 +215,33 @@ export function harmonize(levels, manifest, { seed = 20260, draws = 1000, rWindo
   if (lowConfidence) flags.push({ month: null, flag: 'low-confidence' });
   return { series: mk(values, flags), R, K, reasons };
 }
+
+/**
+ * The months R was fitted on that a log-log plot can show: inside R's window, MODIS and S-NPP both
+ * above 0 and partial for neither (the months harmonize lets into R, less those with a zero).
+ * @param {{modis: object, viirs: object}} sensors raw Series of the area, on one month span
+ */
+export function fittedPoints({ modis, viirs }, R, manifest) {
+  if (!R?.window) return [];
+  const out = new Set([...KNOWN_PARTIAL_MONTHS, ...(manifest?.partial_months?.modis ?? []), ...(manifest?.partial_months?.viirs ?? [])]);
+  return modis.values.map((m, i) => ({ month: addMonths(modis.start, i), modis: m, viirs: viirs.values[i] }))
+    .filter((p) => p.modis > 0 && p.viirs > 0 && p.month >= R.window.from && p.month <= R.window.to && !out.has(p.month));
+}
+
+/** How many of the busiest months bigMonthsBelow looks at. */
+export const BIG_MONTHS = 12;
+
+/**
+ * Whether S-NPP falls under the R line in big months: more than half of the BIG_MONTHS points with the
+ * largest MODIS x S-NPP product (so neither count alone picks them) have S-NPP below R x MODIS. It gates
+ * every sentence saying MODIS x R reads high in big-fire months or years. False without an R measured on
+ * this area, when the busiest months would be every point, or when R is per calendar month: the all-months
+ * line is then not the factor applied. The 12 months, the majority and the per-month exclusion are this
+ * project's assumptions, not a published rule (gate V14). It describes the points; it is not a statistic.
+ * @param {{modis: number, viirs: number}[]} points
+ */
+export function bigMonthsBelow(points, R) {
+  if (typeof R?.value !== 'number' || R.level !== 'aoi' || R.perMonth || points.length <= BIG_MONTHS) return false;
+  const top = [...points].sort((a, b) => b.modis * b.viirs - a.modis * a.viirs).slice(0, BIG_MONTHS);
+  return top.filter((p) => p.viirs < R.value * p.modis).length > BIG_MONTHS / 2;
+}

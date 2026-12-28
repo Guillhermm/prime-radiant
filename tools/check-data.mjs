@@ -20,12 +20,12 @@ export const coarseUrls = (manifest, root) => manifest.tiles.map((id) => tileUrl
 /** The chunk URLs a 1 deg tile lists: one per distinct cell index, as the app reads them. */
 export const chunkUrlsOf = (manifest, id, tile, root) => [...new Set(tile.cell)].sort((a, b) => a - b).map((k) => chunkUrl(manifest, id, k, root));
 
-/** The outlook manifests, the report, and every tile each manifest lists. */
+/** The outlook manifests, the report, and every tile each manifest lists, with its bundle when it names one. */
 export const outlookUrls = (heads, root) => {
   const out = [];
   for (const [path, m] of Object.entries(heads)) {
     const dir = `${root}${path.slice(0, path.lastIndexOf('/') + 1)}`;
-    out.push(`${root}${path}`, ...(m?.tiles ?? []).map((id) => `${dir}tiles/${id}.json`));
+    out.push(`${root}${path}`, ...(m?.bundle ? [`${dir}${m.bundle}`] : []), ...(m?.tiles ?? []).map((id) => `${dir}tiles/${id}.json`));
   }
   return out;
 };

@@ -1,5 +1,5 @@
 import { parseTileId } from '../../core/grid.js';
-import { fold, matchKind } from './place-search.js';
+import { fold, matchKind, nameOfPart } from './place-search.js';
 
 // Pure model of the place picker: the overview heat map, the hotspot list, the drawer copy and which
 // area a tab opens. overview.json is described in docs/data.md ("Overview for the place picker").
@@ -29,9 +29,12 @@ export const placeLabel = (hs) => {
   return p.state ? `${p.state}, ${p.country}` : p.country;
 };
 
-/** A hotspot's heading and its secondary line: the place with the coordinates under it, else the coordinates alone. */
+/** The name a 1° square opens under, "1° square in Maranhão, Brazil": never the bare place, whose total it is not. Null without a place. */
+export const squareName = (hs) => (hs?.place?.country ? nameOfPart('1° square in', hs.place.state, hs.place.country) : null);
+
+/** A hotspot's name and its secondary line: the square's place with the coordinates under it, else the coordinates alone. */
 export const hotspotLabels = (hs) => {
-  const place = placeLabel(hs);
+  const place = squareName(hs);
   return place ? { label: place, coords: centerLabel(hs.bbox) } : { label: centerLabel(hs.bbox), coords: null };
 };
 
@@ -154,7 +157,7 @@ export const hotspotPresets = (overview) => (overview?.hotspots ?? []).map((hs, 
   id: `hotspot-${i + 1}`,
   rank: i + 1,
   ...hotspotLabels(hs),
-  name: placeLabel(hs),
+  name: squareName(hs),
   bbox: hs.bbox,
   value: hs.value,
 }));

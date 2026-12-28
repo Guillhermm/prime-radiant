@@ -1,4 +1,5 @@
 import { abbreviateCount, formatCount, MONTH_ABBR, MONTH_NAMES } from '../format.js';
+import { BIG_MONTHS, bigMonthsBelow } from '../../../core/harmonize.js';
 import { BIG_FIRE_CAVEAT } from '../sensors-model.js';
 import { mount as mountTable, tableModel } from './data-table.js';
 import { h } from './h.js';
@@ -42,6 +43,10 @@ export const scatterSubtitle = (fit, zeros, { empty = false } = {}) => (empty
   'Log scales.',
   zeros ? `${zeros} ${zeros === 1 ? 'month' : 'months'} with a zero not shown.` : null,
 ].filter(Boolean).join(' '));
+
+/** The caption, only when the plotted dots show it (core's bigMonthsBelow). */
+export const scatterCaption = (points, R) => (bigMonthsBelow(points, R)
+  ? `${BIG_FIRE_CAVEAT}: most of the ${BIG_MONTHS} busiest months plotted fall below the R line.` : '');
 
 export const tickText = (v) => (v >= 1000 ? abbreviateCount(v) : String(v));
 
@@ -110,7 +115,8 @@ const text = (t, attrs) => { const el = svgEl('text', attrs); el.textContent = t
 /**
  * mount(container, {summary, sensors}). Renders nothing when R cannot be computed. One tab stop:
  * arrows step through the points by MODIS count, Home and End jump to the ends. Returns
- * {update(next), destroy(), el} where `el` is the card (null without R).
+ * {update(next), destroy(), el, saysBig} where `el` is the card (null without R) and `saysBig()` tells
+ * whether the caption is there.
  */
 export const mount = (container, deps) => {
   let d = deps;
@@ -121,7 +127,7 @@ export const mount = (container, deps) => {
   const tableHost = h('div', { class: 'scatter-table', hidden: true });
   const sub = h('p', { class: 'sub' });
   const view = segmented('Display', [{ id: 'chart', label: 'Chart', on: true }, { id: 'table', label: 'Table', on: false }], (id) => { tableOn = id === 'table'; paint(); });
-  const caption = h('p', { class: 'hint scatter-caption', text: `${BIG_FIRE_CAVEAT}: the dots fall below the R line where both counts are large.` });
+  const caption = h('p', { class: 'hint scatter-caption' });
   const card = h('section', { class: 'card scatter-card', id: 'sensors-scatter', tabindex: '-1', 'aria-labelledby': 'scatter-title' },
     h('div', { class: 'scatter-head' }, h('h2', { id: 'scatter-title', text: 'MODIS against VIIRS, month by month' }), view.el),
     sub, plotHost, tableHost, readout,
@@ -155,7 +161,8 @@ export const mount = (container, deps) => {
     const few = points.length < MIN_POINTS;
     sub.textContent = scatterSubtitle(summary.fit, summary.fit ? summary.scatter.fittedZeros : summary.scatter.zeros, { empty: few });
     sub.hidden = !sub.textContent;
-    caption.hidden = few;
+    caption.textContent = few ? '' : scatterCaption(points, summary.R);
+    caption.hidden = !caption.textContent;
     readout.textContent = '';
     view.el.hidden = few;
     tableHost.hidden = few || !tableOn;
@@ -211,6 +218,7 @@ export const mount = (container, deps) => {
   paint();
   return {
     el: () => (card.isConnected ? card : null),
+    saysBig: () => card.isConnected && !caption.hidden,
     update: (next) => { d = { ...d, ...next }; paint(); },
     destroy: () => container.replaceChildren(),
   };

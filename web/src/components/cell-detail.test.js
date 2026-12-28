@@ -37,13 +37,15 @@ test('comparison uses core median and names the years behind it', () => {
 test('estimated cell names the factor core applied, where it was fit and its confidence (V1 fix F4 wording)', () => {
   const R = { value: 2.5, perMonth: Array.from({ length: 12 }, () => ({ value: 2 })), level: 'aoi', usable: true };
   const est = sept(2005, 10, { source: { id: 'modis', factor: { name: 'R', value: 2.0 } } });
-  assert.equal(estimationText(est, { R }), 'Estimated: MODIS × R, R = 2.00 for September. Upper estimate in big-fire months.');
-  assert.equal(detailModel(est, { aoiKm2: 10, ratios: { R } }).estimation, 'Estimated: MODIS × R, R = 2.00 for September. Upper estimate in big-fire months.');
+  assert.equal(estimationText(est, { R }), 'Estimated: MODIS × R, R = 2.00 for September.', 'no big-fire claim unless the area shows it (gate V14 D)');
+  const one = { value: 2, level: 'aoi', usable: true };
+  assert.equal(estimationText(est, { R: one, bigFire: true }), 'Estimated: MODIS × R, R = 2.00. Upper estimate in big-fire months.');
+  assert.equal(detailModel(est, { aoiKm2: 10, ratios: { R: one, bigFire: true } }).estimation, 'Estimated: MODIS × R, R = 2.00. Upper estimate in big-fire months.');
   const borrowed = estimationText(est, { R: { value: 2, level: 'ring', usable: false } });
-  assert.match(borrowed, /R comes from the tiles around this area and the ring beyond/);
+  assert.match(borrowed, /This area's own ratio is not reliable: too little fire, or a ratio that varies too much from year to year\. R comes from the tiles around this area and the ring beyond\./);
   assert.match(borrowed, /low confidence/);
   const k = sept(2027, 10, { source: { id: 'noaa20', factor: { name: 'K', value: 0.984 } } });
-  assert.equal(estimationText(k, { K: { value: 0.984, level: 'aoi', usable: true } }), 'Estimated: NOAA-20 × K, K = 0.98.');
+  assert.equal(estimationText(k, { K: { value: 0.984, level: 'aoi', usable: true }, bigFire: true }), 'Estimated: NOAA-20 × K, K = 0.98.');
   assert.equal(provenanceText(est), 'Estimated, scaled to VIIRS-equivalent (MODIS × R)');
   assert.equal(provenanceText({ ...obs, status: 'partial' }), 'VIIRS S-NPP, observed, partial month');
   assert.equal(estimationText(obs), null);

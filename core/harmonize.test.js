@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { harmonize } from './harmonize.js';
+import { BIG_MONTHS, bigMonthsBelow, fittedPoints, harmonize } from './harmonize.js';
 import { validateSeries } from './schema.js';
 import { addMonths } from './months.js';
 
@@ -238,4 +238,27 @@ test('S-NPP last month (2026-11, 2 days) is filled by NOAA-20 x K: known S-NPP p
   const i = (2026 - 2018) * 12 + 11 - 4;
   assert.equal(h.series.values[i], 4); // max(partial S-NPP 1, NOAA-20 2 x K 2)
   assert.ok(h.series.flags.some((f) => f.month === '2026-11' && f.flag === 'viirs-outage-filled'));
+});
+
+test('fittedPoints: months in the R window, both counts above 0, neither sensor partial', () => {
+  const n = 24;
+  const sensors = {
+    modis: series('modis', '2020-11', Array.from({ length: n }, (_, i) => (i === 2 ? 0 : i === 3 ? null : 5))),
+    viirs: series('viirs', '2020-11', Array.from({ length: n }, (_, i) => (i === 4 ? 0 : 9))),
+  };
+  const m = manifest({ partial_months: { modis: ['2021-06'], viirs: ['2021-08'], noaa20: ['2021-09'] } });
+  const got = fittedPoints(sensors, { window: { from: '2002-08', to: '2021-12' } }, m).map((p) => p.month);
+  assert.deepEqual(got, ['2020-11', '2020-12', '2021-04', '2021-05', '2021-07', '2021-09', '2021-10', '2021-11', '2021-12']);
+  assert.deepEqual(fittedPoints(sensors, null, m), []);
+});
+
+test('bigMonthsBelow: most of the busiest months under the line of one R measured here (gate V14 C)', () => {
+  const pts = (below) => Array.from({ length: 20 }, (_, i) => ({ modis: 10 * (i + 1), viirs: 10 * (i + 1) * (i >= 20 - below ? 1.5 : 2.5) }));
+  const R = { value: 2, level: 'aoi' };
+  assert.equal(bigMonthsBelow(pts(7), R), true);
+  assert.equal(bigMonthsBelow(pts(6), R), false, 'half is not most');
+  assert.equal(bigMonthsBelow(pts(12), { ...R, perMonth: Array(12).fill({ value: 2 }) }), false, 'the all-months line is not the factor applied');
+  assert.equal(bigMonthsBelow(pts(12), { ...R, level: 'tiles' }), false);
+  assert.equal(bigMonthsBelow(pts(12), { level: 'aoi', value: null }), false);
+  assert.equal(bigMonthsBelow(pts(12).slice(-BIG_MONTHS), R), false, 'twelve points are not the busiest of anything');
 });

@@ -21,7 +21,8 @@ export const formatDensity = (d) => {
 const UNITS = [[1e3, 'k'], [1e6, 'M'], [1e9, 'B']];
 export const abbreviateCount = (n) => {
   if (n < 999.5) return String(Math.round(n));
-  let i = UNITS.findLastIndex(([size]) => n >= size);
+  // 999.5 to 999.99 rounds to 1000 and is below the first unit: 1k.
+  let i = Math.max(0, UNITS.findLastIndex(([size]) => n >= size));
   let v = n / UNITS[i][0];
   v = v < 10 ? Math.round(v * 10) / 10 : Math.round(v);
   // 999,950 rounds to 1000k: show 1M instead.
