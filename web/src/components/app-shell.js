@@ -1,5 +1,6 @@
 import { enabledViews } from '../views.js';
 import { h } from './h.js';
+import { feedbackLink } from './feedback-link.js';
 import { icon, mark } from './icons.js';
 import { METHOD_URL, NATURAL_EARTH_CREDIT, NOTICE_URL, REPO_URL, SOFTWARE_DOI_URL } from '../../../core/citation.js';
 
@@ -77,19 +78,19 @@ export const FOOTER = {
 
 export const VIEW_ICONS = { home: 'home', calendar: 'calendarView', sensors: 'sensors', anomalies: 'anomalies', live: 'live', hindcast: 'hindcast' };
 
-const footerEl = (slots) => h('footer', { class: 'site-footer' },
+const footerEl = (slots, { dataVersion }) => h('footer', { class: 'site-footer' },
   h('div', { class: 'foot-brand' },
     h('p', { class: 'footer-name' }, mark('mark mark-sm'), FOOTER.name),
     h('p', { text: FOOTER.tagline }), h('p', { text: FOOTER.event })),
   h('div', {}, h('h2', { class: 'foot-h', text: 'Made by' }), h('ul', { class: 'footer-authors' }, FOOTER.authors.map((a) => h('li', {}, h('a', { href: a.href, rel: 'noopener noreferrer', target: '_blank', text: a.name }))))),
   h('div', {}, h('h2', { class: 'foot-h', text: 'Data and credits' }),
     h('ul', { class: 'footer-attributions' }, FOOTER.attributions.map((a) => h('li', { text: a }))),
-    h('p', { class: 'foot-links' }, FOOTER.links.map((l) => h('a', { href: l.href, rel: 'noopener noreferrer', target: '_blank', text: l.text })))),
+    h('p', { class: 'foot-links' }, FOOTER.links.map((l) => h('a', { href: l.href, rel: 'noopener noreferrer', target: '_blank', text: l.text })), h('span', { class: 'foot-feedback' }, feedbackLink({ dataVersion })))),
   h('div', { class: 'foot-bottom' },
     h('p', { class: 'footer-rights', text: FOOTER.rights }), slots.version, slots.install, slots.themeFoot));
 
 // Builds the page frame and returns the named slots other components mount into.
-export const mount = (container, { views, activeView, onView, previewIds = [], synthetic = false }) => {
+export const mount = (container, { views, activeView, onView, previewIds = [], synthetic = false, dataVersion = null }) => {
   // Home is a tab too: the first screen is its panel, so the tablist always has one selected tab.
   const tabs = [{ id: 'home', label: 'Home' }, ...tabsModel(views, activeView)];
   const tabEls = tabs.map((t) => h('button', {
@@ -144,7 +145,7 @@ export const mount = (container, { views, activeView, onView, previewIds = [], s
   const main = h('main', { id: 'main-view', role: 'tabpanel', tabindex: '-1' }, slots.empty, Object.values(groups));
 
   const heroEyebrow = h('p', { class: 'eyebrow' });
-  const heroTitle = h('h1');
+  const heroTitle = h('h1', { tabindex: '-1' });
   const context = h('section', { class: 'context', 'aria-label': 'Area and period' },
     h('div', { class: 'context-title' }, heroEyebrow, heroTitle), slots.query);
   container.append(
@@ -155,7 +156,7 @@ export const mount = (container, { views, activeView, onView, previewIds = [], s
       h('a', { class: 'brand', href: '#', 'aria-label': 'Prime Radiant, home' }, mark('mark brand-mark'), h('span', { text: 'Prime Radiant' })), tablist,
       h('div', { class: 'topbar-actions' }, slots.offline, slots.synthTag, slots.method, slots.areas, slots.export)),
     h('div', { class: 'page' },
-      h('div', { class: 'main-col' }, context, slots.verdict, slots.caveat, main, footerEl(slots)),
+      h('div', { class: 'main-col' }, context, slots.verdict, slots.caveat, main, footerEl(slots, { dataVersion })),
       slots.detail),
     slots.drawer, slots.areaDrawer);
 

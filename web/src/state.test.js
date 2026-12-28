@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseHash, serializeHash, defaultState, createStore, validateBbox, cleanName, NAME_MAX } from './state.js';
+import { linkMessage, parseHash, serializeHash, defaultState, createStore, validateBbox, cleanName, NAME_MAX } from './state.js';
 import { VIEWS } from './views.js';
 
 // Sensors is enabled only with ?preview=1; these tests use it as a non-default view.
@@ -120,13 +120,13 @@ test('Sensors, Anomalies and Live open from a link', () => {
   assert.equal(parseHash('#view=live').state.view, 'live');
 });
 
-test('cleanName trims, strips control characters and caps at 60 characters', () => {
+test('cleanName trims, strips control characters and caps at 80 characters', () => {
   assert.equal(cleanName('  Pantanal  '), 'Pantanal');
   assert.equal(cleanName('Pan\u0000ta\nnal\u007f'), 'Pantanal');
-  assert.equal(cleanName('x'.repeat(80)), 'x'.repeat(NAME_MAX));
+  assert.equal(cleanName('x'.repeat(100)), 'x'.repeat(NAME_MAX));
   // Code points, not UTF-16 units: a cap never splits a surrogate pair.
-  assert.equal([...cleanName('🔥'.repeat(70))].length, NAME_MAX);
-  assert.equal(cleanName('a'.repeat(59) + ' b'), 'a'.repeat(59));
+  assert.equal([...cleanName('🔥'.repeat(90))].length, NAME_MAX);
+  assert.equal(cleanName('a'.repeat(79) + ' b'), 'a'.repeat(79));
 });
 
 test('cleanName gives null for empty, blank or non-string input', () => {
@@ -137,7 +137,7 @@ test('name travels in the hash and comes back cleaned', () => {
   const r = parseHash('#aoi=bbox:-58,-20,-55,-16&name=%20Pantanal%0A%20', { views });
   assert.deepEqual(r.errors, []);
   assert.equal(r.state.name, 'Pantanal');
-  assert.equal(parseHash(`#aoi=bbox:-58,-20,-55,-16&name=${'y'.repeat(90)}`).state.name, 'y'.repeat(NAME_MAX));
+  assert.equal(parseHash(`#aoi=bbox:-58,-20,-55,-16&name=${'y'.repeat(100)}`).state.name, 'y'.repeat(NAME_MAX));
   assert.equal(parseHash('#aoi=bbox:-58,-20,-55,-16&name=Mato+Grosso').state.name, 'Mato Grosso');
 });
 
@@ -201,4 +201,16 @@ test('the store treats the same shape from a new parse as unchanged', () => {
   assert.equal(calls, 0);
   store.set(parseHash('#aoi=circle:1,2,31').state);
   assert.equal(calls, 1);
+});
+
+test('view=outlook opens the Outlook tab, and an unknown view says the calendar is shown', () => {
+  assert.deepEqual(parseHash('#view=outlook'), { state: { ...defaultState(), view: 'hindcast' }, errors: [] });
+  assert.match(serializeHash(parseHash('#aoi=bbox:1,2,3,4&view=outlook').state), /view=hindcast/);
+  assert.deepEqual(parseHash('#view=nope').errors, [{ field: 'view', reason: 'unknown view' }]);
+  const view = 'This link asked for a page that does not exist. Showing the calendar.';
+  assert.equal(linkMessage([]), '');
+  assert.equal(linkMessage(parseHash('#view=nope').errors), view);
+  assert.equal(linkMessage([{ field: 'name', reason: 'name is empty' }]), 'Ignored from the link: name (name is empty)');
+  assert.equal(linkMessage([{ field: 'name', reason: 'name is empty' }, { field: 'view', reason: 'unknown view' }]), `${view} Ignored from the link: name (name is empty)`);
+  assert.equal(parseHash('#view=constructor').state.view, 'calendar');
 });

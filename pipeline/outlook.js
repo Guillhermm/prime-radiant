@@ -5,7 +5,8 @@
  * With --live, complete months after the archive's VIIRS (NOAA-20 x K from the live tiles, missing days scaled
  * by the tile's daily share, at most 3 days missing) extend the series, so the target is the month after the
  * latest complete month. Output: <out>/manifest.json, <out>/report.json,
- * <out>/tiles/<id>.json = {target_month, last_observed_month, issued_at, based_on_data_to, cell[], p[], no_skill[]}. Deterministic; no network.
+ * <out>/tiles/<id>.json = {target_month, last_observed_month, issued_at, based_on_data_to, cell[], p[], no_skill[]},
+ * <out>/tiles.json = {"<id>": tile, ...} (manifest.bundle; the same under hindcast/). Deterministic; no network.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -303,6 +304,14 @@ export function tileCalibrations(train) {
 /** Calendar years from `from` to `to`, both "YYYY-MM". */
 export const yearsBetween = (from, to) => { const ys = []; for (let y = +from.slice(0, 4); y <= +to.slice(0, 4); y++) ys.push(String(y)); return ys; };
 
+/** Every tile of a month in one file, next to its manifest. tiles/ stays for installed copies of the app. */
+export const BUNDLE = 'tiles.json';
+const writeTiles = (dir, byTile) => {
+  fs.mkdirSync(path.join(dir, 'tiles'), { recursive: true });
+  for (const [id, t] of byTile) fs.writeFileSync(path.join(dir, 'tiles', `${id}.json`), `${JSON.stringify(t)}\n`);
+  fs.writeFileSync(path.join(dir, BUNDLE), `${JSON.stringify(Object.fromEntries(byTile))}\n`);
+};
+
 /** Gate V9 rule S thresholds. */
 export const TILE_RULE = { min_cells: 30, min_train_per_state: 30, min_years_positive: 3, draws: 1000, ci: 0.95 };
 
@@ -445,7 +454,7 @@ export function hindcastOf(fitted, month0, { issuedAt = null, cells = null, tile
     if (!ns) { n.skill++; sqSkill += (q - r.y) ** 2; }
     if (q >= 0.5) { n.p_ge_half++; n.p_ge_half_above += r.y; }
   });
-  const manifest = { schema: 1, status: 'experimental', target_month: target, based_on_data_to: through, trained_to: fitted.counts.train_to, issued_at: issuedAt,
+  const manifest = { schema: 1, status: 'experimental', bundle: BUNDLE, target_month: target, based_on_data_to: through, trained_to: fitted.counts.train_to, issued_at: issuedAt,
     median_years: medianYearsOf(cells, T), model: fitted.kind, tiles: [...byTile.keys()].sort(), cells: n.cells, no_skill_cells: n.no_skill, cells_above_median: n.above,
     share_above_median: round(n.above / n.cells),
     p_ge_half_cells: n.p_ge_half, p_ge_half_above_median: n.p_ge_half_above, p_ge_half_hit_share: n.p_ge_half ? round(n.p_ge_half_above / n.p_ge_half) : null,
@@ -588,7 +597,7 @@ export function runOutlook({ dataDir, liveDir = null, outDir, modelOut, now = nu
     sumP += p; noSkill += ns;
   }
   const hind = hindcastOf(v, manifest.month0, { issuedAt: issued, cells, tileOk });
-  const outManifest = { schema: 1, status: 'experimental', mode, ...stamp,
+  const outManifest = { schema: 1, status: 'experimental', mode, bundle: BUNDLE, ...stamp,
     ...(mode === 'hindcast' ? { hindcast_note: `latest complete month is ${complete}; the newest data this output has is ${lastMonth}` } : {}),
     median_years: medianYearsOf(cells, monthIndex(target) - monthIndex(manifest.month0)),
     nrt_months: nrtMonths.length ? [nrtMonths[0], nrtMonths.at(-1)] : null,
@@ -596,12 +605,10 @@ export function runOutlook({ dataDir, liveDir = null, outDir, modelOut, now = nu
     tiles: [...byTile.keys()].sort(), cells: forecast.length, no_skill_cells: noSkill, no_skill_share: round(forecast.length ? noSkill / forecast.length : 0),
     tile_skill: tileSummary.summary, nino34: ninoUsed, model: decision.model, mean_p: round(forecast.length ? sumP / forecast.length : null), skill: model.metrics, no_skill_share_of_test: round(v.no_skill_share_of_test), method: model.method };
   if (outDir) {
-    fs.mkdirSync(path.join(outDir, 'tiles'), { recursive: true });
-    for (const [id, t] of byTile) fs.writeFileSync(path.join(outDir, 'tiles', `${id}.json`), `${JSON.stringify(t)}\n`);
+    writeTiles(outDir, byTile);
     if (hind) {
       fs.rmSync(path.join(outDir, 'hindcast'), { recursive: true, force: true });
-      fs.mkdirSync(path.join(outDir, 'hindcast', 'tiles'), { recursive: true });
-      for (const [id, t] of hind.tiles) fs.writeFileSync(path.join(outDir, 'hindcast', 'tiles', `${id}.json`), `${JSON.stringify(t)}\n`);
+      writeTiles(path.join(outDir, 'hindcast'), hind.tiles);
       fs.writeFileSync(path.join(outDir, 'hindcast', 'manifest.json'), `${JSON.stringify(hind.manifest, null, 2)}\n`);
     }
     fs.writeFileSync(path.join(outDir, 'manifest.json'), `${JSON.stringify(outManifest, null, 2)}\n`);

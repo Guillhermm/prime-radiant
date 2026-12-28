@@ -25,7 +25,7 @@ export { partialMonthsFor } from './partial.js';
 export { persistentInBbox, persistentShare, persistentWarns, persistentSeries, persistentWindow, persistentExclusion, exclusionSummary, cellKey, PERSISTENT } from './persistent.js';
 export { maskedShare, maskedShareWarns, maskedInBbox, MASKED_SHARE_WARN, MASKED_MIN_COUNT } from './masked-share.js';
 export { anomaly, yearRank } from './anomaly.js';
-export { harmonize } from './harmonize.js';
+export { harmonize, fittedPoints, bigMonthsBelow, BIG_MONTHS } from './harmonize.js';
 export { toCalendar, kpis } from './calendar.js';
 export { toCsv } from './csv.js';
 export { liveComparison, liveSeriesFromTiles, liveCaveats, isStale, LIVE_STALE_HOURS } from './live.js';

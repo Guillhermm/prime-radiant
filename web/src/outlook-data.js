@@ -62,6 +62,7 @@ const parseManifest = (m, checked) => {
   if (checked && !['brier', 'share_above_median', 'p_ge_half_cells', 'p_ge_half_above_median'].every((k) => isNum(m[k]))) throw new TypeError('outlook hindcast manifest: summary missing');
   parseMedianYears(m.median_years);
   parseNrtMonths(m.nrt_months);
+  if (m.bundle !== undefined && m.bundle !== 'tiles.json') throw new TypeError('outlook manifest: bundle must be "tiles.json"');
   return m;
 };
 
@@ -84,6 +85,15 @@ export const shownTiles = (manifest, report) => {
   return Array.isArray(shown) && shown.every((id) => typeof id === 'string') ? new Set(shown) : null;
 };
 
+/**
+ * Whether a 10 deg tile was scored by that gate (report.json `tile_skill.tiles`): true, false when it
+ * had too little data (or no test sample at all, so no entry), null when the report has no tile list.
+ */
+export const tileTested = (report, id) => {
+  const tiles = report?.tile_skill?.tiles;
+  return tiles && typeof tiles === 'object' ? tiles[id]?.scored === true : null;
+};
+
 /** [from, to] years of the test window the skill was measured on (report.json), or null. */
 export const testYears = (report) => (isYm(report?.test?.from) && isYm(report?.test?.to) ? [report.test.from.slice(0, 4), report.test.to.slice(0, 4)] : null);
 
@@ -91,11 +101,13 @@ export const testYears = (report) => (isYm(report?.test?.from) && isYm(report?.t
  * Loads both months. Each month fails on its own: a missing or invalid file leaves that month out.
  * Resolves to {months, track, liveFailed}: the current outlook first (it is what people open the tab
  * for), then the checked hindcast; months is empty when nothing loaded. liveFailed is true when the
- * unchecked slot did not load. A no-skill square whose tile failed the skill gate has `tileHidden`, a
- * square whose tile passed `tilePassed`; each month carries `testYears`.
+ * unchecked slot did not load. A no-skill square whose tile failed the skill gate has `tileHidden` and
+ * `tileTested` (above), a square whose tile passed `tilePassed`; each month carries `testYears`.
  * The manifests and report.json come first: `onHead(data)` gets the same shape with every month's
  * squares still empty, and those Maps fill in place as tiles arrive, each one told to
- * `onTile({checked, live, tiles, squares})` (tiles: the month's tile ids).
+ * `onTile({checked, live, tiles, squares})` (tiles: the month's tile ids). A manifest with `bundle`
+ * has every tile in that one file; without it (outlooks published before the bundle) each tile is
+ * its own file under tiles/.
  */
 export const loadOutlook = async ({ fetchFn = (...a) => fetch(...a), urls = OUTLOOK_URLS, onHead = null, onTile = null } = {}) => {
   const json = async (url) => {
@@ -103,7 +115,7 @@ export const loadOutlook = async ({ fetchFn = (...a) => fetch(...a), urls = OUTL
     if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
     return res.json();
   };
-  const tileUrl = (manifestUrl, id) => `${manifestUrl.slice(0, manifestUrl.lastIndexOf('/') + 1)}tiles/${id}.json`;
+  const beside = (manifestUrl, file) => `${manifestUrl.slice(0, manifestUrl.lastIndexOf('/') + 1)}${file}`;
   const head = async (url, checked) => {
     const m = parseManifest(await json(url), checked);
     return {
@@ -139,16 +151,27 @@ export const loadOutlook = async ({ fetchFn = (...a) => fetch(...a), urls = OUTL
   const track = trackRecord(liveManifest, rep);
   if (usable.length) onHead?.({ months: usable, track, liveFailed: unchecked.status !== 'fulfilled' });
 
+  const add = (m, squares) => {
+    for (const q of squares) {
+      q.tileHidden = Boolean(shown && q.noSkill && !shown.has(q.tile));
+      if (q.tileHidden) q.tileTested = tileTested(rep, q.tile);
+      q.tilePassed = Boolean(shown && shown.has(q.tile));
+      m.squares.set(q.key, q);
+    }
+    onTile?.({ checked: m.checked, live: m.live, tiles: m.manifest.tiles, squares });
+  };
   const fill = async (m) => {
-    await Promise.all(m.manifest.tiles.map(async (id) => {
-      const squares = parseTile(id, await json(tileUrl(m.url, id)), { checked: m.checked });
-      for (const q of squares) {
-        q.tileHidden = Boolean(shown && q.noSkill && !shown.has(q.tile));
-        q.tilePassed = Boolean(shown && shown.has(q.tile));
-        m.squares.set(q.key, q);
-      }
-      onTile?.({ checked: m.checked, live: m.live, tiles: m.manifest.tiles, squares });
-    }));
+    const parse = (id, tile) => parseTile(id, tile, { checked: m.checked });
+    if (!m.manifest.bundle) {
+      await Promise.all(m.manifest.tiles.map(async (id) => add(m, parse(id, await json(beside(m.url, `tiles/${id}.json`))))));
+      return m;
+    }
+    const bundle = await json(beside(m.url, m.manifest.bundle));
+    const tiles = m.manifest.tiles.map((id) => {
+      if (!bundle || !Object.hasOwn(bundle, id)) throw new TypeError(`outlook bundle: tile ${id} is listed but missing`);
+      return parse(id, bundle[id]);
+    });
+    tiles.forEach((squares) => add(m, squares));
     return m;
   };
   const filled = await Promise.allSettled(usable.map(fill));
@@ -158,8 +181,8 @@ export const loadOutlook = async ({ fetchFn = (...a) => fetch(...a), urls = OUTL
 };
 
 /**
- * The Outlook view's load({onHead, onTile}): one loadOutlook run shared until it settles, so a
- * prefetch and the tab share it; a caller that joins late first hears what came in so far. A run that
+ * The Outlook view's load({onHead, onTile}): one loadOutlook run shared until it settles, so every
+ * mount of the tab shares it; a caller that joins late first hears what came in so far. A run that
  * failed, found nothing, or lost the current outlook is dropped, so the view's Try again fetches anew.
  */
 export const outlookLoader = (loadFn = loadOutlook) => {

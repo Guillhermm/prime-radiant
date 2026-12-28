@@ -20,7 +20,8 @@ const declarations = (body) => Object.fromEntries(
 
 /** Dark is the bare :root block, light is :root[data-theme="light"]; light inherits nothing it does not redefine. */
 export const loadThemes = (css = readFileSync(TOKENS, 'utf8')) => {
-  const dark = declarations(block(css, ':root {'));
+  // The night plate is one color in every theme, in its own block.
+  const dark = { ...declarations(block(css, ':root {')), plate: /--plate:\s*(#[0-9a-f]{6});/.exec(css)[1] };
   const light = { ...dark, ...declarations(block(css, ':root[data-theme="light"]')) };
   return { dark, light };
 };
@@ -152,7 +153,7 @@ export const INFO = [
   ['cell-edge', 'color-surface', 'cell outline on panel'],
   ['nodata-bg', 'color-surface', 'no-data ground vs panel'],
   ...OUTLOOK.map((o) => [o, 'color-surface', `hindcast swatch ${o} vs panel`]),
-  ['ol-hatch-line', 'ol-hatch-bg', 'hindcast no-skill hatch stripe vs ground'],
+  ['ol-hatch-line', 'plate', 'no-outlook dot vs map plate'],
 ];
 
 export const evaluate = (theme) => {

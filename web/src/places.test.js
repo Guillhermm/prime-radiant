@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  heatBin, HEAT_LABELS, centerLabel, hotspotPresets, placeLabel, hotspotLabels, hotspotAt, valueLine, sensorValueLine, defaultArea, suggestionCaption,
+  heatBin, HEAT_LABELS, centerLabel, hotspotPresets, placeLabel, squareName, hotspotLabels, hotspotAt, valueLine, sensorValueLine, defaultArea, suggestionCaption,
   drawerModel, mapModel, dataRegionBbox, regionCaption, squareFor, stepSquare, squareText,
   hotspotRowLabels, hotspotRowsLabels, isZoomable, zoomWindow, worldWindow, dotPins, inWindow, nearestSquare, scopeList, listRanks, countryWindow, regionCountry, placeAt, regionalWindow, squareFits,
 } from './places.js';
@@ -29,10 +29,10 @@ test('hotspots become example areas in rank order, labeled by place when the fil
   const p = hotspotPresets(overview);
   assert.deepEqual(p.map((x) => [x.id, x.rank, x.label, x.coords, x.value]), [
     ['hotspot-1', 1, '6.5°S 44.5°W', null, 3391],
-    ['hotspot-2', 2, 'Eaststate, Testland', '5.5°S 40.5°W', 1999],
+    ['hotspot-2', 2, '1° square in Eaststate, Testland', '5.5°S 40.5°W', 1999],
   ]);
-  // The area name a pick carries: the place only, never the coordinates.
-  assert.deepEqual(p.map((x) => x.name), [null, 'Eaststate, Testland']);
+  // The area name a pick carries: a square in the place, never the bare place or the coordinates.
+  assert.deepEqual(p.map((x) => x.name), [null, '1° square in Eaststate, Testland']);
   assert.deepEqual(hotspotPresets(null), []);
 });
 
@@ -43,6 +43,17 @@ test('place labels: state and country, country alone, or none', () => {
   assert.deepEqual(hotspotLabels({ bbox: [-45, -7, -44, -6] }), { label: '6.5°S 44.5°W', coords: null });
   assert.equal(hotspotAt(overview, [-41, -6, -40, -5]).value, 1999);
   assert.equal(hotspotAt(overview, [0, 0, 1, 1]), null);
+});
+
+test('a square opens under "1° square in" its place; a name too long for a link drops the country', () => {
+  const at = (state, country) => squareName({ place: { state, country } });
+  assert.equal(at('North', 'Testland'), '1° square in North, Testland');
+  assert.equal(at(null, 'Testland'), '1° square in Testland');
+  assert.equal(at('Kasaï-Oriental', 'Democratic Republic of the Congo'), '1° square in Kasaï-Oriental, Democratic Republic of the Congo');
+  const long = 'S'.repeat(60);
+  assert.equal(at(long, 'Testland Republic'), `1° square in ${long}`, 'past the 80 characters a link holds');
+  assert.equal(squareName({ bbox: [0, 0, 1, 1] }), null);
+  assert.equal(squareName(null), null);
 });
 
 test('default area: the link wins, then the last chosen area, then the suggestion', () => {

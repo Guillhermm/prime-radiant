@@ -1,7 +1,9 @@
 import { PREVIEW_VIEWS, viewsFor } from './views.js';
-import { createStore, parseHash, serializeHash } from './state.js';
+import { createStore, linkMessage, parseHash, serializeHash } from './state.js';
+import { fireCountries } from './fire-pages.js';
+import { indexHome, placeArea } from './place-search.js';
 import { findPreset, presetsFor } from './presets.js';
-import { centerLabel, dataRegionBbox, defaultArea, hotspotPresets, placeAt, placeLabel } from './places.js';
+import { centerLabel, dataRegionBbox, defaultArea, hotspotPresets, placeAt, squareName } from './places.js';
 import * as appShell from './components/app-shell.js';
 import * as queryBar from './components/query-bar.js';
 import { spanFromManifest } from './components/date-range.js';
@@ -50,15 +52,17 @@ const offerUpdate = (apply) => {
 const reducedMotion = () => Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 const isPhone = () => Boolean(globalThis.matchMedia?.('(max-width: 40rem)').matches);
 
-// Calls fn once el's position on the page has been the same for three frames, or after `ms`.
+// Calls fn once el's position on the page and its width have been the same for three frames, or after `ms`.
+// The width tells that the docked panel is still opening: the narrowing header can wrap late and push el down.
 const whenStill = (el, fn, ms = 1000) => {
   const t0 = performance.now();
   let last = null;
   let still = 0;
   const tick = () => {
-    const y = el.getBoundingClientRect().top + scrollY;
-    still = y === last ? still + 1 : 0;
-    last = y;
+    const r = el.getBoundingClientRect();
+    const at = `${r.top + scrollY} ${r.width}`;
+    still = at === last ? still + 1 : 0;
+    last = at;
     if (still >= 3 || performance.now() - t0 > ms) fn();
     else requestAnimationFrame(tick);
   };
@@ -258,8 +262,7 @@ export const MOUNTS = {
     data.subscribe(paint);
     paint(data.get());
   },
-  // The outlook's tiles load at idle or when the tab opens, whichever comes first; the view shows its
-  // placeholder until they are in.
+  // The outlook's files load when the tab opens; the view shows its placeholder until they are in.
   hindcast: (el, { store, outlook, areaOf, source, countryOfBox = null }) => {
     let ctl = null;
     let shown = null;
@@ -327,7 +330,7 @@ export const start = async (root = document.getElementById('app')) => {
   const presets = presetsFor({ fixtures });
   const source = createDataSource(dataSourceConfig({ fixtures }));
   // The Outlook tab exists when data/outlook/report.json does (one small file, one 404 where the
-  // outlook is not hosted). Its hundreds of tiles never hold up the page (see the prefetch below).
+  // outlook is not hosted). Its other files load only when the tab opens.
   const outlookProbe = fetch(OUTLOOK_URLS.report).then((r) => r.ok).catch(() => false);
   let manifestError = null;
   const manifest = await source.manifest().catch((e) => { manifestError = e; return null; });
@@ -382,6 +385,7 @@ export const start = async (root = document.getElementById('app')) => {
     },
     previewIds: synthetic ? PREVIEW_VIEWS : [],
     synthetic,
+    dataVersion: manifest?.dataVersion,
   });
   const { slots } = shell;
   const data = createStore({ status: 'idle', result: null, error: null });
@@ -403,9 +407,7 @@ export const start = async (root = document.getElementById('app')) => {
   const regionLink = h('button', { type: 'button', class: 'btn-inline domain-link', hidden: true, text: 'How regions are counted', onclick: (ev) => drawer.open(ev.currentTarget, { at: store.get().shape ? 'drawn' : 'regions' }) });
   const domainNote = h('p', { class: 'domain-note', hidden: true }, domainIcon, domainText, regionLink);
   shell.context.append(status, h('div', { class: 'domain-row' }, domainNote));
-  const showErrors = (list) => {
-    status.textContent = list.length ? `Ignored from the link: ${list.map((e) => `${e.field} (${e.reason})`).join('; ')}` : '';
-  };
+  const showErrors = (list) => { status.textContent = linkMessage(list); };
   showErrors(errors);
   const map = {};
   const qb = queryBar.mount(slots.query, {
@@ -439,7 +441,7 @@ export const start = async (root = document.getElementById('app')) => {
     beforeOpen: () => { map.ctl?.closeFull(); qb.close(); drawer.close(); },
     onCommit: (bbox) => {
       const home = !hasArea(store.get());
-      goTo({ ...queryBar.presetPatch({ bbox, name: placeLabel(placeAt(places.overview, bbox)) ?? centerLabel(bbox) }, store.get(), span), ...(home ? { view: 'calendar' } : {}) });
+      goTo({ ...queryBar.presetPatch({ bbox, name: squareName(placeAt(places.overview, bbox)) ?? centerLabel(bbox) }, store.get(), span), ...(home ? { view: 'calendar' } : {}) });
       if (home) window.scrollTo({ top: 0 });
     },
     onManual: (target, back) => qb.open(target === 'both' ? (isPhone() ? 'area' : 'map') : target, back ?? undefined),
@@ -501,7 +503,7 @@ export const start = async (root = document.getElementById('app')) => {
     context: () => {
       const r = data.get().result;
       // Ranks ride along so the anomaly panel can color its bar strip; the counts panel ignores them.
-      return r ? { cells: anomalyCells(r), allCells: r.allCells, manifest: r.manifest, caveats: r.caveats, ratios: { R: r.harmonized.R, K: r.harmonized.K } } : {};
+      return r ? { cells: anomalyCells(r), allCells: r.allCells, manifest: r.manifest, caveats: r.caveats, ratios: { R: r.harmonized.R, K: r.harmonized.K, bigFire: r.harmonized.bigFire } } : {};
     },
     onClose: () => { allGrids().forEach((g) => g.select?.(null)); ctx.verdict?.()?.select(null); },
     onStep: (key) => (store.get().layer === 'anomaly' ? ctx.grids[1]?.() : grid())?.step?.(key),
@@ -566,6 +568,22 @@ export const start = async (root = document.getElementById('app')) => {
     currentArea: () => (lastArea ? { bbox: lastArea, name: lastName } : null),
     onPreview: ({ bbox, name }) => { lastArea = bbox; lastName = name; },
     onOpen: (area) => openExample(area, { view: 'calendar' }),
+    // A country goes to its page; anything else opens the calendar at once, with focus on its title
+    // once the hash has been applied.
+    loadCountries: fireCountries,
+    loadPlaceIndex: async () => {
+      const [p, overview, countries] = await Promise.all([source.places(), overviewReady, fireCountries()]);
+      return p && indexHome(p, overview, countries);
+    },
+    onPlace: (entry) => {
+      if (entry.path) { location.assign(entry.path); return; }
+      const area = placeArea(entry);
+      window.addEventListener('hashchange', () => {
+        window.scrollTo({ top: 0 });
+        shell.context.querySelector('h1').focus({ preventScroll: true });
+      }, { once: true });
+      goTo({ ...queryBar.presetPatch(area, store.get(), span), region: area.region, view: 'calendar' });
+    },
   });
   let shownState = null;
   const paintState = () => {
@@ -732,18 +750,6 @@ export const start = async (root = document.getElementById('app')) => {
     areas.update();
     refreshMounts.forEach((r) => r());
   });
-  // The outlook's tiles (several hundred small files) are fetched once the page has loaded, its area
-  // is in and the main thread is idle, so the tab usually opens drawn. Under Save-Data they wait for the tab.
-  if (hasOutlook && !navigator.connection?.saveData) {
-    const idle = globalThis.requestIdleCallback ?? ((fn) => setTimeout(fn, 1000));
-    const prefetch = () => idle(() => outlook().catch(() => {}), { timeout: 5000 });
-    const whenSettled = () => {
-      if (data.get().status !== 'loading') { prefetch(); return; }
-      const off = data.subscribe(({ status: st }) => { if (st !== 'loading') { off(); prefetch(); } });
-    };
-    if (document.readyState === 'complete') whenSettled();
-    else window.addEventListener('load', whenSettled, { once: true });
-  }
   return store;
 };
 

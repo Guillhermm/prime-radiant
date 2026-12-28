@@ -5,7 +5,7 @@ import { harmonize } from '../../../core/index.js';
 import { satelliteSpans } from '../satellites.js';
 import { fitWindow } from '../view-data.js';
 import { partialEntry, withBands, whyCard, WHY_SOURCES, LEADER_AFTER } from './sensors-view.js';
-import { answerModel, axisScale, sensorsFoot, chartModel, pointLines, ratioNote, sensorsTable, sensorsWidth, stepsModel } from './sensors-view.js';
+import { answerModel, axisScale, emptyText, sensorsFoot, chartModel, pointLines, ratioNote, sensorsTable, sensorsWidth, stepsModel } from './sensors-view.js';
 
 const series = (id, start, values) => ({ id, unit: 'fire-cell-days', start, values, method: { id: 'raw', version: 1 }, comparable: false });
 const months = (n, f) => Array.from({ length: n }, (_, i) => f(i));
@@ -38,7 +38,7 @@ test('answer card: core R with its window, interval, years, level and a low-conf
   assert.match(a.lead, /^VIIRS counts 2\.0 fire-cell-days for every one MODIS counts here/);
   assert.equal(a.note.text, '95% interval 2.00–2.00 · 2 years · one value for the year · fit on this area');
   assert.equal(a.note.lowConfidence, true, 'two overlap years fail the 5-year usability rule');
-  assert.equal(a.k.text, 'K = 1.00: S-NPP ÷ NOAA-20, used after S-NPP ends.');
+  assert.equal(a.k.text, 'K = 1.00: S-NPP ÷ NOAA-20, used where S-NPP has gaps, and after it ends.');
 });
 
 test('ratio note names a fallback level and per-month ratios; no R says why', () => {
@@ -46,6 +46,11 @@ test('ratio note names a fallback level and per-month ratios; no R says why', ()
   assert.equal(n.text, '95% interval 2.46–2.58, all months · 10 years · one value per calendar month · fit on the 10° tiles around this area');
   assert.deepEqual([n.lowConfidence, n.borrowed], [false, true]);
   assert.equal(ratioNote({ value: null }), null);
+  const tiles = answerModel({ R: { value: 1.17, ci: [1, 1.31], nYears: 10, level: 'tiles', usable: true }, K: null, state: 'ok' });
+  assert.equal(tiles.big, null, 'a borrowed ratio is not the headline');
+  assert.equal(tiles.lead, "This area's own ratio is not reliable: too little fire, or a ratio that varies too much from year to year. This one comes from the 10° tiles around this area.");
+  assert.equal(tiles.borrowed, '1.17× VIIRS ÷ MODIS');
+  assert.doesNotMatch(tiles.lead, /counts here/);
   const a = answerModel({ R: { value: null }, K: null, state: 'no-r' });
   assert.equal(a.big, null);
   assert.match(a.lead, /R cannot be computed/);
@@ -82,9 +87,35 @@ test('steps: the busiest month scaled from MODIS with the value core gives it, t
   assert.equal(steps[0].text, 'Only MODIS flew. Dec 2010, MODIS:');
   assert.equal(steps[2].text, 'NOAA-20 × K = 1.00 continues S-NPP. Dec 2013:');
   assert.ok(steps.every((x) => !('preview' in x)), 'gate V1 validated R and K: no Preview tag');
-  const none = stepsModel({ ...sum, example: null, kExample: null }, { viirsFrom: '2012-01', viirsTo: null });
+  const none = stepsModel({ ...sum, months: [], example: null, kExample: null }, { viirsFrom: '2012-01', viirsTo: null });
   assert.equal(none[2].value, null);
-  assert.match(none[2].text, /No month in this range needs it yet/);
+  assert.equal(none[2].title, 'When S-NPP has gaps');
+  assert.match(none[2].text, /and months after it ends\. No month in this range needs it\.$/);
+  // A ratio borrowed from a wider area gets no worked example.
+  const far = stepsModel({ ...sum, R: { ...sum.R, level: 'tiles' }, K: { ...sum.K, level: 'tiles' } }, { viirsFrom: '2012-01', viirsTo: '2013-06' });
+  assert.deepEqual(far.map((x) => x.value), [null, null, null]);
+  assert.equal(far[0].text, 'Only MODIS flew.');
+  assert.doesNotMatch(far[2].text, /No month/, 'some months do need it');
+});
+
+test('S-NPP gaps: the third step, K and the chart key name NOAA-20 × K, with a month core flags as filled', () => {
+  const m = months(96, (i) => 10 + (i % 12));
+  const viirs = m.map((v, i) => (i === 80 ? 3 : 2 * v));
+  const sensors = { modis: series('modis', '2012-01', m), viirs: series('viirs', '2012-01', viirs), noaa20: series('noaa20', '2012-01', m.map((v) => 2 * v)) };
+  const span = ['2012-01', '2019-12'];
+  const manifest = { coverage: { modis: span, viirs: span, noaa20: span }, partial_months: { modis: [], viirs: ['2018-09'], noaa20: [] } };
+  const h = harmonize([{ level: 'aoi', ...sensors }], manifest);
+  const sum = sensorsSummary(sensors, { ...h, fit: fitWindow(sensors, h.R, manifest) }, manifest);
+  assert.equal(sum.gapExample.month, '2018-09');
+  assert.equal(sum.kExample, null);
+  const step = stepsModel(sum, { viirsFrom: '2012-01', viirsTo: '2019-12' })[2];
+  assert.deepEqual([step.title, step.text, step.value], ['When S-NPP has gaps', 'NOAA-20 × K = 1.00 fills months when S-NPP missed days. Sep 2018:', '36']);
+  assert.match(answerModel(sum).k.note.text, /one value for the year/, 'core fills gaps with the yearly K');
+  assert.match(sensorsFoot(sum), /Thick dotted: estimated \(NOAA-20 × K\)\./);
+});
+
+test('nothing detected: one sentence with the range', () => {
+  assert.equal(emptyText({ from: '2000-11', to: '2026-11' }), 'No fire detected here by any sensor, Nov 2000–Nov 2026.');
 });
 
 test('axis steps are round and reach past the maximum', () => {
@@ -137,7 +168,7 @@ test('tooltip and table: the harmonized value core gives and its source; not ope
 
 test('the chart key names the dotted center only when core marks a month estimated', () => {
   const { sum } = summary();
-  assert.match(sensorsFoot(sum), /Thick dotted: estimated \(MODIS × R\)\. Dashed: S-NPP\. Thin dotted: NOAA-20\.$/);
+  assert.match(sensorsFoot(sum), /Thick dotted: estimated \(MODIS × R or NOAA-20 × K\)\. Dashed: S-NPP\. Thin dotted: NOAA-20\.$/);
   assert.doesNotMatch(sensorsFoot({ ...sum, months: sum.months.map((m) => ({ ...m, estimated: false })) }), /Thick dotted/);
   assert.match(sensorsFoot(sum), /^Shaded: months used for R\. /);
   assert.match(sensorsFoot({ ...sum, fit: null, overlap: { from: null, to: null } }), /^No month in this range where MODIS and S-NPP both flew\. Thick dotted/);
@@ -256,9 +287,12 @@ test('tooltip, table and foot: band range, provisional words, P superscript and 
   assert.equal(typeof whyCard, 'function');
 });
 
-test('shared end labels keep sensor names as written, only "harmonized" is lowercased', () => {
+test('shared end labels: harmonized first, and no "=" when a later partial year has the series apart', () => {
   const p = (key) => ({ key, modis: 4, viirs: null, noaa20: 4, harmonized: 4, estimated: false, sources: [], partial: [] });
   const m = chartModel([p('2024'), p('2025')], { width: 960 });
-  assert.deepEqual(m.labels.map((l) => l.text), ['MODIS = NOAA-20 = harmonized']);
+  assert.deepEqual(m.labels.map((l) => l.text), ['Harmonized = MODIS = NOAA-20']);
+  const last = (extra) => chartModel([p('2024'), p('2025'), { ...p('2026'), partial: ['modis', 'viirs', 'noaa20', 'harmonized'], ...extra }], { width: 960 }).labels.map((l) => l.text);
+  assert.deepEqual(last({}), ['Harmonized = MODIS = NOAA-20']);
+  assert.deepEqual(last({ modis: 3 }), ['Harmonized = NOAA-20', 'MODIS']);
 });
 

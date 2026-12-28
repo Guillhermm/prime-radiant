@@ -1,5 +1,5 @@
 import { abbreviateCount, formatCount, MONTH_ABBR, MONTH_NAMES } from '../format.js';
-import { sensorPoints, sensorsSummary, monthAt, BAND_LABEL, BIG_FIRE_CAVEAT } from '../sensors-model.js';
+import { sensorPoints, sensorsSummary, monthAt, BAND_LABEL, SOURCE_LABEL } from '../sensors-model.js';
 import { icon } from './icons.js';
 import * as scatter from './sensors-scatter.js';
 import { provisionalCell, PROVISIONAL_CAPTION } from './calendar-grid.js';
@@ -9,7 +9,7 @@ import { svgEl } from './icons.js';
 import { spreadLabels } from './live-view.js';
 import { segmented } from './segmented.js';
 import { satelliteSpans } from '../satellites.js';
-import { LEVEL_TEXT } from './cell-detail.js';
+import { LEVEL_TEXT, UNRELIABLE } from './cell-detail.js';
 
 /**
  * Sensors view: an answer card with core's R and K, a card on how a harmonized month is built,
@@ -65,9 +65,18 @@ export const ratioNote = (r, { month = null, name = 'R' } = {}) => {
 export const answerModel = (summary) => {
   const { R, K, fit } = summary;
   const eyebrow = fit ? `R fitted on ${fit.from} to ${fit.to}` : 'Where MODIS and S-NPP both flew';
-  const k = K && num(K.value) ? { text: `K = ${formatRatio(K.value)}: S-NPP ÷ NOAA-20, used after S-NPP ends.`, note: ratioNote(K, { month: summary.kExample?.month, name: 'K' }) } : null;
+  // Core fills S-NPP gaps with the yearly K, so a range with only gaps names no month's own K.
+  const kUsed = summary.gapExample && !summary.kExample && K ? { ...K, perMonth: undefined } : K;
+  const k = K && num(K.value) ? { text: `K = ${formatRatio(K.value)}: S-NPP ÷ NOAA-20, used where S-NPP has gaps, and after it ends.`, note: ratioNote(kUsed, { month: summary.kExample?.month, name: 'K' }) } : null;
   if (summary.state === 'no-r') {
     return { eyebrow, big: null, lead: 'MODIS saw no fire here in the months both sensors flew, at any fallback level, so R cannot be computed.', note: null, k };
+  }
+  if (R.level !== 'aoi') {
+    return {
+      eyebrow, big: null, borrowed: `${formatRatio(R.value)}× VIIRS ÷ MODIS`,
+      lead: `This area's own ratio is not reliable: ${UNRELIABLE}. This one comes from ${LEVEL_TEXT[R.level] ?? R.level}.`,
+      note: ratioNote(R, { month: null }), k,
+    };
   }
   return {
     eyebrow, big: `${formatRatio(R.value)}×`, unit: R.perMonth ? 'VIIRS ÷ MODIS, all months' : 'VIIRS ÷ MODIS',
@@ -79,25 +88,32 @@ export const answerModel = (summary) => {
 
 /**
  * Three steps on real months of the range: the busiest month MODIS supplied, core's value for
- * it (MODIS × R), and the busiest month NOAA-20 supplied after S-NPP (NOAA-20 × K), when any.
+ * it (MODIS × R), and the busiest month NOAA-20 supplied (NOAA-20 × K): after S-NPP ends, else
+ * where S-NPP missed days, when any. A ratio borrowed from a wider area gets no worked example.
  */
 export const stepsModel = (summary, { viirsFrom, viirsTo }) => {
-  const ex = summary.example;
-  const kx = summary.kExample;
+  const own = (r) => r?.level === 'aoi';
+  const ex = own(summary.R) ? summary.example : null;
+  const kx = own(summary.K) ? summary.kExample : null;
+  const gap = own(summary.K) && !summary.kExample ? summary.gapExample : null;
   const f = (x) => (x?.factor && num(x.factor.value) ? formatRatio(x.factor.value) : null);
   // With per-month ratios the factor is that month's own R, not the headline one.
   const rFor = summary.R?.perMonth && ex ? ` for ${monthOf(ex.month)}` : '';
   const kFor = summary.K?.perMonth && kx ? ` for ${monthOf(kx.month)}` : '';
   return [
-    { id: 'modis', title: `Before ${viirsFrom.slice(0, 4)}`, text: ex ? `Only MODIS flew. ${monthName(ex.month)}, MODIS:` : 'No month in this range was scaled from MODIS.', value: ex ? count(ex.count) : null },
+    { id: 'modis', title: `Before ${viirsFrom.slice(0, 4)}`, text: ex ? `Only MODIS flew. ${monthName(ex.month)}, MODIS:` : summary.example ? 'Only MODIS flew.' : 'No month in this range was scaled from MODIS.', value: ex ? count(ex.count) : null },
     {
       id: 'scale', title: f(ex) ? `× R${rFor} = ${f(ex)}` : '× R', text: ex ? `VIIRS-equivalent, marked estimated, as the Calendar shows it:` : 'MODIS × R fills the months before VIIRS, marked estimated.',
       value: ex ? count(ex.core) : null,
     },
-    {
+    kx ? {
       id: 'noaa20', title: viirsTo ? `After ${monthName(viirsTo)}` : 'After S-NPP',
-      text: kx ? `NOAA-20 × K${kFor} = ${f(kx)} continues S-NPP. ${monthName(kx.month)}:` : 'NOAA-20 × K continues S-NPP once its archive runs past S-NPP. No month in this range needs it yet.',
-      value: kx ? count(kx.core) : null,
+      text: `NOAA-20 × K${kFor} = ${f(kx)} continues S-NPP. ${monthName(kx.month)}:`, value: count(kx.core),
+    } : {
+      id: 'noaa20', title: 'When S-NPP has gaps',
+      text: gap ? `NOAA-20 × K = ${f(gap)} fills months when S-NPP missed days. ${monthName(gap.month)}:`
+        : `NOAA-20 × K fills months when S-NPP missed days, and months after it ends.${summary.months.some((m) => m.source === SOURCE_LABEL.noaa20) ? '' : ' No month in this range needs it.'}`,
+      value: gap ? count(gap.core) : null,
     },
   ];
 };
@@ -117,11 +133,12 @@ export const axisScale = (v) => {
  */
 export const sensorsFoot = (summary, points = []) => {
   const partial = points.filter((p) => p.partial.length).map(partialEntry);
+  const scaled = [SOURCE_LABEL.modis, SOURCE_LABEL.noaa20].filter((src) => summary.months.some((m) => m.estimated && m.source === src));
   const parts = [
     summary.overlap.from ? null : 'No month in this range where MODIS and S-NPP both flew.',
     summary.fit ? 'Shaded: months used for R.' : null,
     points.some((p) => p.band) ? `Band: ${BAND_LABEL}, on estimated months.` : null,
-    summary.months.some((m) => m.estimated) ? 'Thick dotted: estimated (MODIS × R).' : null,
+    scaled.length ? `Thick dotted: estimated (${scaled.join(' or ')}).` : null,
     'Dashed: S-NPP. Thin dotted: NOAA-20.',
     partial.length ? `Hollow: partial years (${partial.join('; ')}).` : null,
   ];
@@ -180,17 +197,17 @@ export const chartModel = (points, { width = 960, step = 'year', visible = SERIE
   const y = (v) => top + plotH - (v / max) * plotH;
   // A partial year's sum is not comparable with a full one: it stays off the line, drawn hollow.
   const whole = (id) => (i) => !points[i].partial?.includes(id);
-  // Each label sits at its line's end, the last whole point. Series that end on the same value
-  // share one label ("MODIS = harmonized"), so two never stack on one line.
+  // Each label sits at its line's end, the last whole point, the harmonized one first. Series that
+  // end on the same value share one label ("Harmonized = S-NPP"), unless a later partial point
+  // (drawn hollow beside the labels) has them apart: then each keeps its own.
   const ends = [];
-  for (const s of SERIES.filter((x) => visible.includes(x.id))) {
+  const apart = (a, b, after) => points.some((p, k) => k > after && num(p[a]) && num(p[b]) && p[a] !== p[b]);
+  for (const s of [...SERIES].sort((a, b) => (b.id === 'harmonized') - (a.id === 'harmonized')).filter((x) => visible.includes(x.id))) {
     const i = points.findLastIndex((p, k) => num(p[s.id]) && whole(s.id)(k));
     if (i < 0) continue;
     const v = points[i][s.id];
-    const same = ends.find((e) => e.value === v);
-    // Sensor names keep their case ("MODIS = NOAA-20"); only the series word is lowercased.
-    if (same) same.text += ` = ${s.id === 'harmonized' ? s.label.toLowerCase() : s.label}`;
-    else ends.push({ id: s.id, text: s.label, value: v, y: y(v) + 4 });
+    const same = ends.find((e) => e.value === v && e.ids.every((id) => !apart(id, s.id, i)));
+    if (same) { same.text += ` = ${s.label}`; same.ids.push(s.id); } else ends.push({ id: s.id, ids: [s.id], text: s.label, value: v, y: y(v) + 4 });
   }
   // The right gutter is as wide as the longest label plus 0.5rem, after a 0.625rem lead.
   const right = compact ? 12 : Math.ceil(10 + Math.max(0, ...ends.map((e) => e.text.length)) * LABEL_CHAR + 8);
@@ -274,7 +291,7 @@ export const chartModel = (points, { width = 960, step = 'year', visible = SERIE
   const floor = top + plotH;
   const over = spread.length ? spread.at(-1).y - floor : 0;
   if (over > 0) spread = spread.map((l) => ({ ...l, y: l.y - over }));
-  const labels = compact ? [] : spread.map(({ value, ...l }) => {
+  const labels = compact ? [] : spread.map(({ value, ids, ...l }) => {
     const lineY = y(value);
     const moved = Math.abs(l.y - 4 - lineY) > LEADER_AFTER;
     return { ...l, x: width - right + 10, leader: moved ? { x1: left + innerW + 1, y1: lineY, x2: width - right + 7, y2: l.y - 4 } : null };
@@ -321,17 +338,20 @@ const svgText = (t, attrs) => { const el = svgEl('text', attrs); el.textContent 
 
 const noteEl = (n) => n && h('p', { class: 'hint' }, n.text, n.lowConfidence ? ' ' : null, n.lowConfidence ? tag('Low confidence') : null);
 
-const bigFire = (onSee) => h('p', { class: 'big-fire' }, icon('warning', 'warn-icon'), h('span', { class: 'big-fire-text', text: BIG_FIRE_CAVEAT }),
-  onSee ? h('button', { type: 'button', class: 'link-btn', text: 'See the months', onclick: onSee }) : null);
-
-const answerCard = (a, { synthetic, onSee }) => h('section', { class: 'card answer-card sensors-answer', 'aria-label': 'Sensor ratios' },
+const answerCard = (a, { synthetic }) => h('section', { class: 'card answer-card sensors-answer', 'aria-label': 'Sensor ratios' },
   h('p', { class: 'eyebrow answer-eyebrow' }, h('span', { text: a.eyebrow }), synthetic ? tag('Synthetic', 'tag-synth') : null),
   a.big ? h('p', { class: 'answer-big' }, h('span', { class: 'answer-num', text: a.big }), h('span', { class: 'answer-unit', text: a.unit })) : null,
   h('p', { class: 'answer-lead', text: a.lead }),
+  a.borrowed ? h('p', { class: 'answer-borrowed', text: a.borrowed }) : null,
   noteEl(a.note),
-  a.big ? bigFire(onSee) : null,
   a.k ? h('p', { class: 'answer-ratio', text: a.k.text }) : null,
   a.k ? noteEl(a.k.note) : null);
+
+/** One state for a range where no sensor detected anything: no ratio, no chart of zeros. */
+export const emptyText = ({ from, to }) => `No fire detected here by any sensor, ${monthName(from)}–${monthName(to)}.`;
+const emptyCard = (range) => h('section', { class: 'card sensors-none', 'aria-label': 'Sensor counts' },
+  h('p', { class: 'answer-lead', text: emptyText(range) }),
+  h('p', { class: 'hint', text: 'Clouds, smoke and overpass timing hide fires. Zero means none detected, not none burning.' }));
 
 const stepsCard = (steps) => h('section', { class: 'card sensors-steps', 'aria-labelledby': 'sensors-steps-title' },
   h('h2', { id: 'sensors-steps-title', class: 'eyebrow', text: 'How a harmonized month is built' }),
@@ -340,18 +360,17 @@ const stepsCard = (steps) => h('section', { class: 'card sensors-steps', 'aria-l
     h('span', { text: s.text }),
     s.value ? h('span', { class: 'step-val', text: s.value }) : null))));
 
-export const WHY_REASON = "Large fires span many pixels hot enough for MODIS, and a cell-day counts once, so VIIRS's small-fire advantage shrinks.";
+export const WHY_REASON = 'VIIRS finds more small fires. Large fires span many pixels, so both sensors tend to see them and the counts get closer.';
 export const WHY_SOURCES = [
   { text: 'Schroeder et al. 2014', href: 'https://doi.org/10.1016/j.rse.2013.12.008' },
   { text: 'Fu et al. 2020', href: 'https://doi.org/10.3390/rs12182870' },
   { text: 'FIRMS FAQ', href: 'https://www.earthdata.nasa.gov/data/tools/firms/faq' },
 ];
 
-/** "Why the counts differ": overpass times and pixel sizes, then the big-fire caveat and its sources. */
+/** "Why the counts differ": overpass times and pixel sizes, then the reason and its sources. */
 export const whyCard = (overpass) => h('section', { class: 'card why-card', 'aria-labelledby': 'why-title' },
   h('h2', { id: 'why-title', text: 'Why the counts differ' }),
   h('p', { class: 'why-text', text: overpass }),
-  bigFire(null),
   h('p', { class: 'why-reason', text: WHY_REASON }),
   h('p', { class: 'why-sources' }, 'Sources: ', ...WHY_SOURCES.flatMap((s, i) => [i ? ', ' : null, h('a', { href: s.href, rel: 'noopener noreferrer', target: '_blank', text: s.text })]).filter(Boolean), '.'));
 
@@ -388,12 +407,16 @@ export const mount = (container, deps) => {
   }));
   const chipRow = h('div', { class: 'series-chips', role: 'group', 'aria-label': 'Series' }, chips);
   const foot = h('p', { class: 'hint sensors-foot' });
+  // Shown when the scatter's caption says the big months sit below the R line.
+  const seeBig = h('button', { type: 'button', class: 'link-btn sensors-see-big', hidden: true, text: 'See how the ratio changes in big-fire months', onclick: () => seeMonths() });
   const chartCard = h('section', { class: 'card sensors-card', 'aria-labelledby': 'sensors-chart-title' },
     h('div', { class: 'sensors-head' }, title, stepSeg.el, chipRow, viewSeg.el),
-    h('div', { class: 'sensors-chart-box' }, chartHost, tip), tableHost, live, foot);
+    h('div', { class: 'sensors-chart-box' }, chartHost, tip), tableHost, live, foot, seeBig);
+  const pair = h('div', { class: 'sensors-pair' });
   const scatterHost = h('div', { class: 'scatter-host' });
   const whyHost = h('div', { class: 'why-host' });
-  container.replaceChildren(h('div', { class: 'sensors-view' }, top, chartCard, h('div', { class: 'sensors-pair' }, scatterHost, whyHost)));
+  container.replaceChildren(h('div', { class: 'sensors-view' }, top, chartCard, pair));
+  pair.append(scatterHost, whyHost);
   let scatterCtl = null;
   const seeMonths = () => {
     const card = scatterCtl?.el();
@@ -424,11 +447,16 @@ export const mount = (container, deps) => {
 
   paint = () => {
     const summary = sensorsSummary(d.sensors, d.harmonized, d.manifest);
+    chartCard.hidden = Boolean(summary.empty);
+    pair.hidden = Boolean(summary.empty);
+    top.classList.toggle('is-empty', Boolean(summary.empty));
+    if (summary.empty) { model = null; points = []; hide(); top.replaceChildren(emptyCard(summary.empty)); return; }
     const cov = d.manifest?.coverage?.viirs;
-    top.replaceChildren(answerCard(answerModel(summary), { ...d, onSee: seeMonths }), stepsCard(stepsModel(summary, { viirsFrom: cov?.[0] ?? '2012-01', viirsTo: cov?.[1] ?? null })));
+    top.replaceChildren(answerCard(answerModel(summary), d), stepsCard(stepsModel(summary, { viirsFrom: cov?.[0] ?? '2012-01', viirsTo: cov?.[1] ?? null })));
     points = withBands(sensorPoints(d.sensors, summary.months, step), summary.months, d.sensors.modis.start, step);
     if (scatterCtl) scatterCtl.update({ summary, sensors: d.sensors });
     else scatterCtl = scatter.mount(scatterHost, { summary, sensors: d.sensors });
+    seeBig.hidden = !scatterCtl.saysBig();
     if (!whyHost.firstChild) whyHost.replaceChildren(whyCard(summary.overpass));
     // On phone the month view is a table: 300 points do not fit 300 units.
     const asTable = tableOn || (width < COMPACT_BELOW && step === 'month');

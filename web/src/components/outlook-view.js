@@ -7,6 +7,7 @@ import { parseTileId, tileId, TILE_DEG } from '../../../core/grid.js';
 import { seasonShift } from '../../../core/tile-share.js';
 import { icon, svgEl } from './icons.js';
 import { segmented } from './segmented.js';
+import { parseHash, serializeHash } from '../state.js';
 
 /** Whole percent, the number every label and bin uses, so a square never reads 55% and sits in the even bin. */
 export const pctOf = (p) => Math.round(p * 100);
@@ -39,8 +40,25 @@ export const binOf = (month, layer, key) => {
 
 const cellBbox = (w, s) => [w, s, w + 1, s + 1];
 
-// A no-skill square says why: its tile failed the skill gate (gate V9 rule S), or usual activity is too low.
-const noSkillValue = (sq) => (sq.tileHidden ? COPY.noOutlookValue : COPY.noSkillValue);
+/** A usual count at or below this gives no outlook whatever the tile: NO_SKILL_MEDIAN in pipeline/outlook.js. */
+export const LOW_MEDIAN = 1;
+// A square with no chance says why: usual activity is too low, the nearer reason (gate V14 B), else its tile
+// failed the skill test or had too little data for one (gate V9 rule S).
+const whyNone = (month, sq) => (sq.tileHidden && sq.median > LOW_MEDIAN ? COPY.noOutlook(month.testYears, sq.tileTested) : COPY.lowActivity(month));
+
+/** The app's link `hash` with another tab, on `bbox` when given, else on the area it has. */
+export const viewHref = (hash, view, bbox = null) => serializeHash({
+  ...parseHash(hash).state, view, ...(bbox ? { bbox, region: null, shape: null, name: null } : {}),
+});
+
+/**
+ * Where to go when a card has no chance to show: the calendar's median row, and Live while the
+ * outlook's month is under way (`now`). `bbox` is a picked square's box, null for the area itself.
+ */
+export const nextSteps = (month, bbox = null, now = new Date()) => [
+  { view: 'calendar', text: COPY.linkUsual(month), bbox },
+  ...(month.live && month.target === now.toISOString().slice(0, 7) ? [{ view: 'live', text: COPY.linkSoFar(month), bbox }] : []),
+];
 
 /**
  * One map for every month: the union of their squares, so geometry, zoom and selection never move.
@@ -93,65 +111,66 @@ const outsideRegion = (model, bbox) => bbox[2] <= model.west || bbox[0] >= model
  * The card's texts for one month. `picked` is a square key chosen on the map (it wins over the
  * area's own square); `area` is {bbox, name}. Returns plain data, rendered by cardEl.
  */
-/** Notes under a square's chance: its 10° tile's season shift this month (the tile's own daily-share.json), and low counts. */
+/** Notes under a square's chance, none without one: its 10° tile's season shift this month (the tile's own daily-share.json), and low counts. */
 export const squareCaveats = (month, q, sq, shares) => {
   const out = [];
+  if (!sq || sq.noSkill) return out;
   const shift = seasonShift(shares, tileId(Math.floor((q.w + 180) / TILE_DEG), Math.floor((q.s + 90) / TILE_DEG)), Number(month.target.slice(5, 7)));
   if (shift) out.push(COPY.seasonShift(shift, month.target));
-  if (sq && typeof sq.median === 'number' && sq.median <= LOW_COUNT) out.push(COPY.lowCount);
+  if (typeof sq.median === 'number' && sq.median <= LOW_COUNT) out.push(COPY.lowCount);
   return out;
 };
 export const LOW_COUNT = 10;
 
-export const cardModel = (month, model, { area = null, picked = null, track = null, shares = null } = {}) => {
+export const cardModel = (month, model, { area = null, picked = null, track = null, shares = null, checked = null, now = new Date() } = {}) => {
   const keys = areaSquares(model, area?.bbox).map((q) => q.key);
   const key = picked ?? keys.find((k) => month.squares.has(k)) ?? keys[0] ?? null;
   const trackRow = track ? [[COPY.trackLabel, [COPY.track(track), COPY.trackNote]]] : [];
+  const about = [[COPY.meaningLabel, COPY.meaning(month)], [COPY.howLabel, COPY.definition(month, checked)]];
   // The live outlook keeps its run details folded on every width (gate V7 phone length); a hindcast
   // shows them and folds only its scores, open on desktop.
   const base = month.live
     ? {
       dl: [], scoredTitle: COPY.about, scoredOpen: false,
-      scored: [[COPY.usesLabel, dayName(month.basedOn)], month.builtOn ? [COPY.builtLabel, dayName(month.builtOn)] : null, [COPY.modelLabel, COPY.model(month)], ...trackRow].filter(Boolean),
+      scored: [...about, [COPY.usesLabel, dayName(month.basedOn)], COPY.provisional(month).length ? [COPY.dataLabel, COPY.provisional(month)] : null, month.builtOn ? [COPY.builtLabel, dayName(month.builtOn)] : null, [COPY.modelLabel, COPY.model(month)], ...trackRow].filter(Boolean),
     }
-    : { dl: [[COPY.issuedLabel, COPY.issued(month)], [COPY.modelLabel, COPY.model(month)]], scoredTitle: COPY.scored, scoredOpen: null, scored: trackRow };
+    : { dl: [[COPY.issuedLabel, COPY.issued(month)], [COPY.modelLabel, COPY.model(month)]], scoredTitle: COPY.scored, scoredOpen: null, scored: [...trackRow, ...about] };
   if (!key) {
     const outside = area?.bbox && model && outsideRegion(model, area.bbox);
-    return { ...base, eyebrow: COPY.eyebrowArea(null, area?.name), message: outside ? COPY.outside : COPY.noSquares, rows: [] };
+    return { ...base, eyebrow: COPY.eyebrowArea(null, area?.name), message: outside ? COPY.outside : COPY.noSquares, rows: [], next: nextSteps(month, null, now) };
   }
   const q = model.byKey.get(key);
   const center = centerLabel(q.bbox);
   const eyebrow = picked && !keys.includes(picked) ? COPY.eyebrowSquare(center) : COPY.eyebrowArea(center, area?.name);
   const sq = month.squares.get(key);
   const caveats = squareCaveats(month, q, sq, shares);
-  if (!sq) return { ...base, eyebrow, message: COPY.notInMonth(month), rows: [], caveats };
+  const next = nextSteps(month, picked ? q.bbox : null, now);
+  if (!sq) return { ...base, eyebrow, message: COPY.notInMonth(month), rows: [], caveats, next };
 
   const pct = pctOf(sq.p);
   const rows = [{
     label: COPY.rowHindcast(month), bin: binOf(month, 'hindcast', key),
-    value: sq.noSkill ? noSkillValue(sq) : `${pct}%`, note: sq.noSkill ? null : COPY.lean(pct, month.checked),
+    value: sq.noSkill ? COPY.noOutlookValue(month) : `${pct}%`, words: sq.noSkill, note: sq.noSkill ? null : COPY.lean(pct, month.checked),
   }];
   let verdict = null;
   let note = null;
   if (month.checked) {
     const o = outcomeOf(sq);
     if (o === 'missing') verdict = COPY.noOutcomeSquare;
-    else if (o === 'noskill') {
-      verdict = sq.tileHidden ? COPY.noOutlookChecked(month.testYears, formatCount(sq.value), formatCount(sq.median)) : COPY.noSkillChecked(formatCount(sq.value), formatCount(sq.median));
-    }
+    else if (o === 'noskill') verdict = `${whyNone(month, sq)} ${COPY.whatHappened(formatCount(sq.value), formatCount(sq.median))}`;
     else {
       rows.push({ label: COPY.rowHappened, bin: binOf(month, 'happened', key), value: COPY.happenedValue(formatCount(sq.value)), note: COPY.happenedNote(sq.observed, formatCount(sq.median)) });
       verdict = COPY.outcome[o];
       note = o === 'with' || o === 'against' ? COPY.outcomeNote : null;
     }
-  } else if (sq.noSkill) verdict = sq.tileHidden ? COPY.noOutlook(month.testYears) : COPY.noSkillUnchecked;
+  } else if (sq.noSkill) verdict = whyNone(month, sq);
 
   const summary = areaSummary(month, keys);
   const several = keys.filter((k) => month.squares.has(k)).length > 1;
   const areaLine = several ? (month.checked ? (summary.called + summary.close + summary.noLean ? COPY.areaChecked(summary) : null) : (summary.skill ? COPY.areaUnchecked(summary) : null)) : null;
   const score = month.checked ? [COPY.brier(month), COPY.aggregate(month), COPY.baseRate(month)].filter(Boolean) : null;
   return {
-    ...base, eyebrow, rows, verdict, note, caveats,
+    ...base, eyebrow, rows, verdict, note, caveats, next: sq.noSkill ? next : null,
     bar: sq.noSkill ? null : pct,
     limits: sq.noSkill ? null : [sq.tilePassed ? COPY.tilePassed(month.testYears) : null, COPY.limits].filter(Boolean).join(' '),
     // The live month says "Not checked yet" once, in the map's layer slot.
@@ -166,7 +185,7 @@ export const squareLine = (month, layer, q) => {
   const sq = month.squares.get(q.key);
   const where = centerLabel(q.bbox);
   if (!sq) return `${where}: ${COPY.notInMonth(month)}`;
-  const chance = sq.noSkill ? (sq.tileHidden ? COPY.noOutlookKey : COPY.noSkillKey) : `${month.live ? 'outlook' : 'hindcast'} ${pctOf(sq.p)}%, ${COPY.lean(pctOf(sq.p), month.checked)}`;
+  const chance = sq.noSkill ? COPY.noOutlookKey(month) : `${month.live ? 'outlook' : 'hindcast'} ${pctOf(sq.p)}%, ${COPY.lean(pctOf(sq.p), month.checked)}`;
   if (!month.checked) return `${where}: ${chance}.`;
   const happened = typeof sq.observed === 'boolean'
     ? `happened: ${sq.observed ? COPY.aboveKey : COPY.belowKey}, ${COPY.happenedValue(formatCount(sq.value))}`
@@ -182,18 +201,18 @@ export const outlookTable = (month) => {
     corner: COPY.tableCorner,
     columns: COPY.tableColumns(month),
     rows: sqs.map((q) => {
-      const cells = [q.noSkill ? noSkillValue(q) : `${pctOf(q.p)}%`, formatCount(q.median)];
+      const cells = [q.noSkill ? COPY.noOutlookCell(month) : `${pctOf(q.p)}%`, formatCount(q.median)];
       if (month.checked) {
         const has = typeof q.observed === 'boolean';
-        cells.push(has ? formatCount(q.value) : COPY.tableOutcome.missing, has ? (q.observed ? COPY.yes : COPY.no) : COPY.tableOutcome.missing, q.tileHidden ? COPY.noOutlookKey : COPY.tableOutcome[outcomeOf(q)]);
+        cells.push(has ? formatCount(q.value) : COPY.tableOutcome.missing, has ? (q.observed ? COPY.yes : COPY.no) : COPY.tableOutcome.missing, q.noSkill ? COPY.noOutlookKey(month) : COPY.tableOutcome[outcomeOf(q)]);
       }
       return { header: centerLabel(cellBbox(q.w, q.s)), cells };
     }),
   });
 };
 
-/** The hatch key: both no-skill reasons once a square's tile failed the skill gate (gate V9 rule S). */
-export const noSkillKeyOf = (month) => (month.gateHides || [...month.squares.values()].some((q) => q.tileHidden) ? COPY.noSkillBothKey : COPY.noSkillKey);
+/** The dot's key: every reason once the per-tile test hides squares (gate V9 rule S). */
+export const noSkillKeyOf = (month) => (month.gateHides || [...month.squares.values()].some((q) => q.tileHidden) ? COPY.noOutlookKeyAll(month) : COPY.noOutlookKey(month));
 
 const legendEl = (month, layer) => {
   const item = (bin, label) => h('li', {}, swatch(bin), label);
@@ -203,7 +222,7 @@ const legendEl = (month, layer) => {
       COPY.legendUsual(month) ? h('p', { class: 'ol-legend-note', text: COPY.legendUsual(month) }) : null];
   }
   return [h('ul', { class: 'hm-legend ol-legend' }, ['ol-b2', 'ol-b1', 'ol-0', 'ol-a1', 'ol-a2'].map((b, i) => item(b, COPY.bins[i])), item('ol-ns', ns)),
-    h('p', { class: 'ol-legend-note', text: COPY.legendHindcast }),
+    h('p', { class: 'ol-legend-note', text: COPY.legendHindcast(month) }),
     // Gate V9 C3: the limits sentence goes wherever chances are shown; the banner no longer carries it.
     h('p', { class: 'ol-legend-note', text: COPY.limits }),
     COPY.legendUsual(month) ? h('p', { class: 'ol-legend-note', text: COPY.legendUsual(month) }) : null];
@@ -220,9 +239,15 @@ const cardEl = (c, { open = c.scoredOpen ?? scoredOpen() } = {}) => {
   if (c.rows.length) {
     nodes.push(h('div', { class: 'ol-rows' }, c.rows.map((r) => h('div', { class: 'ol-row' },
       h('span', { class: 'ol-row-k', text: r.label }), swatch(r.bin),
-      h('span', { class: 'ol-row-v' }, h('b', { text: r.value }), r.note ? h('span', { text: r.note }) : null)))));
+      h('span', { class: 'ol-row-v' }, h('b', r.words ? { class: 'is-words', text: r.value } : { text: r.value }), r.note ? h('span', { text: r.note }) : null)))));
   }
   if (c.verdict) nodes.push(h('p', { class: 'ol-verdict', text: c.verdict }));
+  if (c.next) {
+    const links = c.next.map((n) => h('a', { href: viewHref(location.hash, n.view, n.bbox), text: n.text }));
+    // The card repaints before the app writes a new area to the address: aim the links again after it.
+    queueMicrotask(() => links.forEach((a, i) => { a.href = viewHref(location.hash, c.next[i].view, c.next[i].bbox); }));
+    nodes.push(h('p', { class: 'ol-next' }, links));
+  }
   if (c.note) nodes.push(h('p', { class: 'hint', text: c.note }));
   if (typeof c.bar === 'number') {
     const tick = h('span', { class: 'ol-bar-at' });
@@ -240,14 +265,6 @@ const cardEl = (c, { open = c.scoredOpen ?? scoredOpen() } = {}) => {
 };
 
 const tag = (text, cls) => h('span', { class: `tag ${cls}`, text });
-
-const hatchDefs = () => {
-  const hatch = svgEl('pattern', { id: 'ol-hatch', width: 3, height: 3, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
-  hatch.append(svgEl('rect', { width: 3, height: 3, class: 'ol-hatch-bg' }), svgEl('rect', { width: 1.2, height: 3, class: 'ol-hatch-line' }));
-  const defs = svgEl('defs');
-  defs.append(hatch);
-  return defs;
-};
 
 /** The box of tile ids in degrees: the map's frame, known before any square is. */
 export const tilesExtent = (ids) => {
@@ -303,13 +320,10 @@ export const mount = (container, { data: given = null, load = async () => given,
 
   const month = () => data.months[monthIdx];
   const titleText = h('span');
-  const def = h('p', { class: 'ol-def' });
-  const caveatText = h('span');
-  const caveatMore = h('span', { class: 'ol-caveat-more' });
+  const sub = h('p', { class: 'ol-def' });
   const dangerLinks = h('span');
   const paintDangerLinks = () => dangerLinks.replaceChildren(...COPY.dangerLinks(Boolean(current?.inBrazil)).flatMap((l, i) => [
     i ? ' or ' : '', h('a', { href: l.href, rel: 'noopener noreferrer', target: '_blank', text: l.text })]), '.');
-  const kindTag = h('span', { class: 'tag tag-hc' });
   const liveNote = h('div', { class: 'ol-live-failed', role: 'status' });
   const card = h('section', { class: 'card ol-card', 'aria-label': 'Your area' });
   const layerHost = h('div', { class: 'ol-layer' });
@@ -335,7 +349,7 @@ export const mount = (container, { data: given = null, load = async () => given,
     const shown = shownLayer();
     const sq = [...m.squares.values()].map((q) => ({ w: q.w, s: q.s, bin: binOf(m, shown, q.key) }));
     const paths = binPaths(sq, (q) => (q.w - frame.west) * 10, (q) => (frame.north - q.s - 1) * 10);
-    still.replaceChildren(hatchDefs(), ...[...paths].map(([bin, d]) => svgEl('path', { d, class: `hm-sq hm-b${bin}` })));
+    still.replaceChildren(...[...paths].map(([bin, d]) => svgEl('path', { d, class: `hm-sq hm-b${bin}` })));
   };
   // Tiles arrive by the dozen: one redraw per 200 ms at most.
   const tileIn = () => { if (!map && still) stillTimer ||= setTimeout(drawStill, 200); };
@@ -351,7 +365,7 @@ export const mount = (container, { data: given = null, load = async () => given,
     card.classList.remove('ol-sk');
     const was = card.querySelector('.ol-scored');
     if (was) scoredState = was.open;
-    card.replaceChildren(...cardEl(cardModel(month(), model, { area: current, picked, track: data.track, shares }), scoredState === null ? {} : { open: scoredState }));
+    card.replaceChildren(...cardEl(cardModel(month(), model, { area: current, picked, track: data.track, shares, checked: data.months.find((x) => x.checked) ?? null }), scoredState === null ? {} : { open: scoredState }));
   };
   const paintMap = ({ fade = true } = {}) => {
     const m = month();
@@ -365,10 +379,7 @@ export const mount = (container, { data: given = null, load = async () => given,
   const paintMonth = ({ fade = true } = {}) => {
     const m = month();
     titleText.textContent = COPY.title(m);
-    def.textContent = COPY.definition(m, data.months.find((x) => x.checked));
-    kindTag.textContent = COPY.tagKind(m);
-    caveatText.textContent = COPY.caveat(m);
-    caveatMore.replaceChildren(...COPY.provisional(m).map((t) => h('span', { class: 'ol-caveat-line', text: t })));
+    sub.textContent = COPY.sub(m);
     // A new month starts from its own default fold.
     scoredState = null;
     card.replaceChildren();
@@ -408,17 +419,16 @@ export const mount = (container, { data: given = null, load = async () => given,
       : null;
     layerSeg = segmented(COPY.layerControl, [{ id: 'hindcast', label: COPY.layerHindcast, on: layer === 'hindcast' }, { id: 'happened', label: COPY.layerHappened, on: layer === 'happened' }], (id) => { layer = id; paintMap(); });
     const caveat = h('aside', { class: 'ol-caveat', 'aria-label': 'About this outlook' },
-      h('b', { text: `${COPY.caveatLead} ` }), caveatText,
-      dangerLinks, caveatMore);
+      h('b', { text: COPY.caveatLead }), ` ${COPY.caveat}`, dangerLinks);
     paintDangerLinks();
     paintLiveNote();
     root.replaceChildren(
       h('p', { class: 'sr-only', role: 'status', text: COPY.loading }),
       h('header', { class: 'ol-head' },
-        h('h2', { id: 'ol-title', class: 'ol-title' }, titleText, ' ', tag(COPY.tagExperimental, 'tag-exp'), ' ', kindTag),
-        def, liveNote, monthSeg ? h('div', { class: 'ol-month' }, monthSeg.el) : null),
+        h('h2', { id: 'ol-title', class: 'ol-title' }, titleText, ' ', tag(COPY.tagExperimental, 'tag-exp')),
+        sub, liveNote),
       caveat,
-      h('div', { class: 'ol-body' }, card,
+      h('div', { class: 'ol-body' }, card, monthSeg ? h('div', { class: 'ol-month' }, monthSeg.el) : null,
         h('section', { class: 'plate ol-plate', 'aria-labelledby': 'ol-map-title' }, layerHost,
           h('div', { class: 'ol-map-head' }, mapTitle, mapSub), mapSlot, legendHost)),
       details);
@@ -437,7 +447,6 @@ export const mount = (container, { data: given = null, load = async () => given,
       focus: first, describe, zoom: false, keyAt: ([lon, lat]) => `${Math.floor(lon)},${Math.floor(lat)}`,
       onPick: (q) => { picked = q.key; map.select(q); paintCard(); },
     });
-    map.mapEl.querySelector('svg').prepend(hatchDefs());
     mapSlot.replaceChildren(...map.nodes);
     root.querySelector(':scope > [role=status]')?.remove();
     root.removeAttribute('aria-busy');

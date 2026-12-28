@@ -182,6 +182,17 @@ test('sourcesOf: an S-NPP outage month filled from NOAA-20 names NOAA-20 x K, no
   assert.deepEqual(out[2], { id: 'modis', factor: { name: 'R', value: 2.1 } }, 'estimated without the flag keeps the old rule');
 });
 
+test('sourcesOf: a filled outage month reports the yearly K core applied, a month after S-NPP the monthly one', () => {
+  const K = { value: 0.94, usable: true, perMonth: Array.from({ length: 12 }, (_, i) => ({ value: 1 + i / 100 })) };
+  const series = {
+    start: '2024-06', values: [20, 30],
+    flags: [{ month: '2024-06', flag: 'estimated' }, { month: '2024-06', flag: 'viirs-outage-filled' }, { month: '2024-07', flag: 'estimated' }],
+  };
+  const out = sourcesOf({ series, K, R: { value: 2.1 } }, { noaa20: { values: [2, 3] } }, { coverage: { viirs: ['2012-01', '2024-06'] } });
+  assert.deepEqual(out[0].factor, { name: 'K', value: 0.94 });
+  assert.deepEqual(out[1].factor, { name: 'K', value: 1.06 });
+});
+
 test('NRT months: cells and the result carry provisional, csvMeta lists the months and adds the NRT citation', () => {
   const plain = result();
   assert.equal(plain.provisional, false);
@@ -294,11 +305,12 @@ const cell = (year, month, o = {}) => ({ year, month, value: 5, median: 4, flags
 test('area signals (gate V12 D): estimates are the shown MODIS x R months; drift only for one after 2021', () => {
   const R = { level: 'aoi', usable: true };
   const s = areaSignals({ cells: [cell(2015, 1), cell(2015, 2)], harmonized: { R } });
-  assert.deepEqual(s.estimate, { months: 0, before2012: 0, fallback: false, lowConfidence: false, afterFit: false });
+  assert.deepEqual(s.estimate, { months: 0, before2012: 0, fallback: false, lowConfidence: false, afterFit: false, bigFire: false });
   assert.deepEqual(s.nrt, { provisional: false, outageFilled: false });
   assert.deepEqual(s.sparse, { noMedian: false, zeroMedian: false });
   const old = areaSignals({ cells: [cell(2005, 1, { source: { id: 'modis' } }), cell(2015, 1)], harmonized: { R: { level: 'tiles', usable: false } } });
-  assert.deepEqual(old.estimate, { months: 1, before2012: 1, fallback: true, lowConfidence: true, afterFit: false });
+  assert.deepEqual(old.estimate, { months: 1, before2012: 1, fallback: true, lowConfidence: true, afterFit: false, bigFire: false });
+  assert.equal(areaSignals({ cells: [cell(2005, 1, { source: { id: 'modis' } })], harmonized: { R, bigFire: true } }).estimate.bigFire, true);
   assert.equal(areaSignals({ cells: [cell(2026, 8, { source: { id: 'modis' } })], harmonized: { R } }).estimate.afterFit, true);
   assert.equal(areaSignals({ cells: [cell(2022, 7, { source: { id: 'noaa20' }, flags: ['estimated', 'viirs-outage-filled'] })], harmonized: { R } }).estimate.months, 0, 'K fill is not R');
 });

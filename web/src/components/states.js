@@ -1,5 +1,7 @@
 import { sensorValueLine } from '../places.js';
 import { mountHeroPlace } from './hero-place.js';
+import * as nameField from './name-field.js';
+import { HOME_ORDER } from '../place-search.js';
 import { MONTH_ABBR } from '../format.js';
 import { binClass, NODATA } from '../bins.js';
 import { h } from './h.js';
@@ -32,7 +34,7 @@ export const domainNote = (domain, region = null) => {
 };
 
 export const EMPTY_TITLE = ['When does this place ', 'burn?'];
-export const EMPTY_LEAD = 'Pick an area and see every month of satellite fire detections since 2000 in one calendar: when the season peaks, which years were worst, and how this month compares.';
+export const EMPTY_LEAD = 'See its fire record since 2000, month by month, from NASA satellite data.';
 
 /**
  * State model. kinds: empty, zero, outside, loading, error, live-unavailable.
@@ -151,14 +153,6 @@ const examplesSection = (deps, isLive) => {
     h('div', { class: 'ex-grid' }, cards.map((c) => c.card)));
 };
 
-/** The first screen's lede: the map flow with overview.json, else the original one. */
-export const heroLead = ({ overview = null, phone = false, first = 2000 } = {}) => {
-  if (!overview) return EMPTY_LEAD;
-  return phone
-    ? `Tap a square or a hotspot to preview its fire record since ${first}.`
-    : `Pick a square on the map or one of the hottest areas to preview its fire record since ${first}. Then open the full calendar.`;
-};
-
 /**
  * The first screen: the copy, the preview card and the heat map plate (hero-place.js), plus the
  * example cards when there is no overview.json. Returns {view, refresh(), destroy()}: refresh() is
@@ -168,23 +162,19 @@ export const heroLead = ({ overview = null, phone = false, first = 2000 } = {}) 
 const emptyView = (deps) => {
   let view = null;
   const isLive = () => Boolean(view?.isConnected);
-  const first = Number(deps.manifest?.month0?.slice(0, 4)) || 2000;
-  const lead = h('p', { class: 'lead' });
-  const leadPhone = h('p', { class: 'lead lead-phone' });
-  const paintLead = () => {
-    lead.textContent = heroLead({ overview: deps.overview, first });
-    leadPhone.textContent = heroLead({ overview: deps.overview, first, phone: true });
-    leadPhone.hidden = !deps.overview;
-    lead.classList.toggle('lead-desk', Boolean(deps.overview));
-  };
-  paintLead();
+  // The page's main way in: a typed name opens its calendar at once.
+  const search = h('div', { class: 'hero-search' });
+  nameField.mount(search, {
+    id: 'place-search', label: nameField.SEARCH_COPY.label, placeholder: nameField.SEARCH_COPY.placeholder, value: '',
+    search: { onDraw: deps.onDraw }, loadIndex: deps.loadPlaceIndex, order: HOME_ORDER, onPick: (e) => deps.onPlace?.(e),
+  });
   const hp = mountHeroPlace(deps);
   view = h('div', { class: 'first-run' },
     h('section', { class: 'hero hero-place' },
       h('div', { class: 'hero-copy' },
         h('p', { class: 'eyebrow', text: 'MODIS + VIIRS · one harmonized record' }),
         h('h1', { class: 'hero-title' }, EMPTY_TITLE[0], h('em', { text: EMPTY_TITLE[1] })),
-        lead, leadPhone),
+        h('p', { class: 'lead', text: EMPTY_LEAD }), search),
       hp.preview, hp.plate),
     hp.bar);
   const addExamples = () => {
@@ -194,7 +184,6 @@ const emptyView = (deps) => {
   };
   addExamples();
   const refresh = () => {
-    paintLead();
     hp.refresh();
     addExamples();
   };
@@ -204,7 +193,7 @@ const emptyView = (deps) => {
 /**
  * mount(container, {presets, overview, overviewSettled, manifest, synthetic, onPick(id), onPickMonth(area, cell),
  * onRetry(), onDraw(btn), onCoords(btn), loadExample(preset), dataRegion(), currentArea(), onPreview(area),
- * onOpen(area)}); the first-screen ones are described in hero-place.js. dataRegion() resolves to
+ * onOpen(area), loadPlaceIndex(), onPlace(entry)}); the first-screen ones are described in hero-place.js. dataRegion() resolves to
  * the bbox of the whole data region, for the hero Radiant when overview.json is missing. presets and overview are read at each show(). Returns {show(state), clear(), refresh(), update(next), destroy()}.
  * The loading skeleton sets aria-busy on the container; any other state clears it.
  */

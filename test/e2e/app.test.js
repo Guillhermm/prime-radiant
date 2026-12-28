@@ -859,9 +859,11 @@ test('synthetic data turns on every tab; Sensors shows R, the steps, a keyboard 
     await page.until(`document.querySelector('.sensors-table .data-table')?.offsetParent !== null`, 'table shown');
     assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.sensors-table thead th')].map((t) => t.textContent)`), ['Year', 'MODIS', 'S-NPP', 'NOAA-20', 'Harmonized', 'Middle half', 'Source']);
     assert.match(await page.evaluate(`document.querySelector('.sensors-table caption').textContent`), /Synthetic data/);
-    // Gate V8, C3: the big-fire caveat links to the log-log scatter, one tab stop stepped by MODIS count.
-    await page.evaluate(`document.querySelector('.sensors-answer .link-btn').click()`);
-    await page.until(`document.activeElement?.id === 'sensors-scatter'`, 'See the months moves to the scatter card');
+    // Gate V8, C3: the log-log scatter, one tab stop stepped by MODIS count.
+    // The chart links to the scatter only when its caption is there, i.e. when the dots show it.
+    assert.equal(await page.evaluate(`document.querySelector('.sensors-see-big').hidden === document.querySelector('.scatter-caption').hidden`), true);
+    await page.evaluate(`document.querySelector('.sensors-see-big').click()`);
+    await page.until(`document.activeElement?.id === 'sensors-scatter'`, 'the chart link moves to the scatter card');
     assert.match(await page.evaluate(`document.querySelector('.scatter').getAttribute('aria-label')`), /^Scatter of \d+ months, MODIS against S-NPP on log scales, with the R line\.$/);
     assert.equal(await page.evaluate(`document.querySelectorAll('.scatter-r, .scatter-one').length`), 2, 'the R line and the 1:1 line');
     await page.evaluate(`document.querySelector('.scatter').focus()`);
@@ -876,7 +878,7 @@ test('synthetic data turns on every tab; Sensors shows R, the steps, a keyboard 
     const modisOf = (t) => Number(/MODIS ([\d,]+)/.exec(t)[1].replaceAll(',', ''));
     assert.ok(modisOf(first) <= modisOf(last), `Home is the smallest MODIS month (${first} / ${last})`);
     assert.match(last, /^[A-Z][a-z]+ \d{4}: MODIS [\d,]+, S-NPP [\d,]+, ratio \d\.\d\d$/);
-    assert.match(await page.evaluate(`document.querySelector('.why-card').textContent`), /Terra passes about 10:30.*Upper estimate in big-fire months.*Schroeder et al\. 2014/);
+    assert.match(await page.evaluate(`document.querySelector('.why-card').textContent`), /Terra about 10:30 .*Terra and Aqua have since drifted.*Schroeder et al\. 2014/);
     await exportAs(page, 'csv');
     for (let i = 0; i < 50 && !(await readdir(dir)).some((f) => f.endsWith('.csv')); i++) await wait(100);
     const [file] = (await readdir(dir)).filter((f) => f.endsWith('.csv'));
@@ -1077,7 +1079,7 @@ test('first run suggests hotspot 1 without writing the hash; Open calendar from 
       await page.until(`${previewText('.pv-tag')} === 'Suggested' && ${PREVIEW_READY}`, 'the suggested preview');
       const region = synthOverview.region?.name;
       assert.equal(await page.evaluate(previewText('.pv-note')), `Hottest 1° area in ${region ?? 'the data'}, ${synthOverview.year}`);
-      assert.equal(await page.evaluate(previewText('.pv-title')), first.place.state);
+      assert.equal(await page.evaluate(previewText('.pv-title')), `1° square in ${first.place.state}`);
       assert.match(await page.evaluate(previewText('.pv-value')), new RegExp(`^${first.value.toLocaleString('en-US')} fire-cell-days in ${synthOverview.year}VIIRS S-NPP$`));
       assert.match(await page.evaluate(previewText('figcaption')), /^2000–2019\. Rings are years, newest outside; slices are months\. Pick a month to open it in the calendar\. Synthetic data\.$/);
       assert.equal(await page.evaluate('location.hash'), '', 'a suggestion is not written to the hash');
@@ -1114,7 +1116,7 @@ test('first-screen map: a pick previews the harmonized record without the hash, 
     await settle(page);
     await page.evaluate(`document.querySelectorAll('.hero-plate .hs-row')[2].click()`);
     await page.until(`${previewText('.pv-tag')} === 'Your pick' && ${previewText('.pv-note')} === ${JSON.stringify(`Hotspot #3 in ${synthOverview.region?.name ?? 'the data'}`)}`, 'hotspot 3 previewed');
-    assert.equal(await page.evaluate(previewText('.pv-title')), third.place.state);
+    assert.equal(await page.evaluate(previewText('.pv-title')), `1° square in ${third.place.state}`);
     assert.equal(await page.evaluate('location.hash'), '', 'a preview is not written to the hash');
     assert.equal(await page.evaluate(`document.querySelectorAll('.hero-plate .hs-row')[2].getAttribute('aria-pressed')`), 'true');
     await page.until(PREVIEW_READY, 'the Radiant of hotspot 3');
@@ -1140,7 +1142,7 @@ test('first-screen map: a pick previews the harmonized record without the hash, 
     await settle(page);
     await page.click('.pv-cta');
     await page.until(`${CALENDAR_READY} && location.hash.includes(${JSON.stringify(bboxHash(third.bbox))})`, 'the calendar of hotspot 3');
-    assert.equal(await page.evaluate(`document.querySelector('.context h1').textContent`), `${third.place.state}, ${third.place.country}`);
+    assert.equal(await page.evaluate(`document.querySelector('.context h1').textContent`), `1° square in ${third.place.state}, ${third.place.country}`);
     await page.until(`document.querySelector('.radiant-card .radiant:not([aria-busy]) path.rb')`, 'the calendar Radiant');
     const calSlices = await page.evaluate(`[...document.querySelectorAll('.radiant-card .radiant path.rb')].map((p) => p.dataset.key + p.getAttribute('class')).join()`);
     assert.equal(calSlices, slices, 'the preview Radiant equals the calendar Radiant');
@@ -1168,7 +1170,7 @@ test('first-screen map on phone: the selection bar appears when the card is off 
     await page.until(`document.querySelector('.preview-card').getBoundingClientRect().bottom < 200`, 'the card scrolled away');
     await page.evaluate(`document.querySelectorAll('.hero-plate .hs-row')[1].click()`);
     await page.until(`!document.querySelector('.sel-bar').hidden`, 'the selection bar');
-    assert.match(await page.evaluate(`document.querySelector('.sel-bar').textContent`), new RegExp(`^${second.place.state}${second.value.toLocaleString('en-US')} in ${synthOverview.year} · Radiant updated aboveOpen$`));
+    assert.match(await page.evaluate(`document.querySelector('.sel-bar').textContent`), new RegExp(`^1° square in ${second.place.state}${second.value.toLocaleString('en-US')} in ${synthOverview.year} · Radiant updated aboveOpen$`));
     assert.equal(await page.evaluate(`document.querySelector('.sel-bar').getAttribute('role')`), 'status');
     await page.evaluate(`document.querySelector('.sb-text').click()`);
     await page.until(`document.querySelector('.sel-bar').hidden`, 'the card in view hides the bar');
@@ -1312,7 +1314,7 @@ test('first-screen map with a global overview: clicks zoom in levels until a squ
     for (const width of [1280, 400]) {
       const page = await open(width, '', synthBase);
       try {
-        await page.until(`document.querySelector('.hero-plate .hm-map.is-zoomable') && ${previewText('.pv-title')} === 'Kasaï-Oriental'`, 'a zoomable plate and hotspot 1 suggested');
+        await page.until(`document.querySelector('.hero-plate .hm-map.is-zoomable') && ${previewText('.pv-title')} === '1° square in Kasaï-Oriental'`, 'a zoomable plate and hotspot 1 suggested');
         assert.equal(await page.evaluate(previewText('.pv-note')), `Hottest 1° area in the data, ${synthOverview.year}`);
         assert.equal(await page.evaluate(`document.querySelector('.hp-list-title').textContent`), `Hottest areas, ${synthOverview.year}`);
         assert.equal(await page.evaluate(`document.querySelector('.hl-combo')`), null, 'no countries in overview.json, no scope combobox');
@@ -1417,6 +1419,7 @@ const openAs = async (width, lang) => {
 test('hottest list by country: World lists countries, a row or the combobox zooms to one and lists its squares, pins follow; your region leads', { skip }, async () => {
   const ov = countriesOverview();
   synthOpts.overviewBody = ov;
+  synthFiles.set('/fires/countries.json', { schema: 1, countries: [] });
   try {
     for (const width of [1280, 400]) {
       const page = await openAs(width, 'pt-BR');
@@ -1459,7 +1462,7 @@ test('hottest list by country: World lists countries, a row or the combobox zoom
 
         // A square row picks as today and the card names it by its place.
         await page.evaluate(`document.querySelectorAll('.hero-plate .hs-row')[1].click()`);
-        await page.until(`${previewText('.pv-tag')} === 'Your pick' && ${previewText('.pv-title')} === 'Mato Grosso'`, 'the square previewed');
+        await page.until(`${previewText('.pv-tag')} === 'Your pick' && ${previewText('.pv-title')} === '1° square in Mato Grosso'`, 'the square previewed');
         assert.equal(await page.evaluate(`document.querySelectorAll('.hero-plate .hs-row')[1].getAttribute('aria-pressed')`), 'true');
 
         // Russia spans the antimeridian: the whole map, its pins visible there.
@@ -1497,7 +1500,7 @@ test('hottest list by country: World lists countries, a row or the combobox zoom
       await page.until(`!document.querySelector('.ad-primary').disabled`, 'a square staged from the country list');
       assert.deepEqual(page.problems, []);
     } finally { await page.close(); }
-  } finally { synthOpts.overviewBody = null; }
+  } finally { synthOpts.overviewBody = null; synthFiles.delete('/fires/countries.json'); }
 });
 
 test('without overview.json the picker offers the manual path, quietly', { skip }, async () => {
@@ -1516,6 +1519,99 @@ test('without overview.json the picker offers the manual path, quietly', { skip 
     await page.until(`document.activeElement.classList.contains('areas-button')`, 'focus back on Areas');
     assert.deepEqual(page.problems, []);
   } finally { await page.close(); }
+});
+
+// Types into the Home search as a user would, one input event for the whole text.
+const searchFor = (page, text) => page.evaluate(`(() => { const i = document.querySelector('#place-search'); i.focus(); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+const fireCountries = { schema: 1, countries: [{ name: 'Brazil', path: '/fires/brazil/' }, { name: 'New Zealand', path: '/fires/new-zealand/' }] };
+const SEARCH_LIST = `document.querySelector('#place-search-list:not([hidden]) [role=option]')`;
+
+test('Home search: a typed state lands on its calendar from the keyboard alone, focus on the title; no match offers the map; feedback carries the page', { skip }, async () => {
+  synthFiles.set('/fires/countries.json', fireCountries);
+  try {
+    for (const width of [1280, 390]) {
+      const page = await open(width, '', synthBase);
+      try {
+        await page.until(`${HERO_READY} && document.querySelector('#place-search')`, 'home');
+        const asked = `performance.getEntriesByType('resource').filter((e) => e.name.endsWith('/places.json')).length`;
+        assert.equal(await page.evaluate(asked), 0, 'no place names before the search is used');
+        assert.equal(await page.evaluate(`document.querySelector('label[for=place-search]').textContent`), 'Find a country, state or province');
+        const box = await page.evaluate(`(() => { const r = document.querySelector('#place-search').getBoundingClientRect(); return [r.bottom <= innerHeight, r.height, parseFloat(getComputedStyle(document.querySelector('#place-search')).fontSize) >= 16, document.documentElement.scrollWidth <= innerWidth]; })()`);
+        assert.deepEqual(box, [true, 52, true, true], `on screen, 3.25rem, no iOS zoom, no sideways scroll at ${width}`);
+
+        await searchFor(page, 'zzqq');
+        await page.until(`document.querySelector('.combo-msg:not([hidden]) button')`, 'the no-match message');
+        assert.equal(await page.evaluate(`document.querySelector('.combo-msg').textContent`), 'No place called "zzqq". Try the country, or draw an area.');
+        assert.equal(await page.evaluate(asked), 1);
+        await page.press('Tab');
+        assert.equal(await page.evaluate(`document.activeElement.textContent + document.querySelector('.combo-msg').hidden`), 'draw an areafalse', 'Tab reaches the button and the message stays');
+
+        await searchFor(page, 'mato grosso');
+        await page.until(SEARCH_LIST, 'matches');
+        assert.equal(await page.evaluate(`document.querySelector('.combo-msg').hidden`), true);
+        assert.ok(await page.evaluate(`(() => { const o = ${SEARCH_LIST}; const r = o.getBoundingClientRect(); return o.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`), 'the list is above what follows');
+        await page.press('Enter');
+        await page.until(`${CALENDAR_READY} && document.querySelector('.context h1').textContent === 'Mato Grosso, Brazil'`, 'the state calendar');
+        assert.match(await page.evaluate('location.hash'), /^#aoi=region:BR-MT&.*view=calendar/);
+        assert.deepEqual(await page.evaluate(`[document.activeElement === document.querySelector('.context h1'), scrollY]`), [true, 0]);
+
+        const feedback = await page.evaluate(`(() => { const a = document.querySelector('.site-footer .feedback-link'); a.focus(); const u = new URL(a.href); return [a.target, a.rel, u.pathname, u.searchParams.get('body').includes('Page: ' + location.href), a.parentElement.textContent]; })()`);
+        assert.deepEqual(feedback, ['_blank', 'noopener noreferrer', '/Guillhermm/prime-radiant/issues/new', true, 'Report a problem or suggest something Needs a GitHub account. Your message will be public.']);
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    }
+  } finally { synthFiles.delete('/fires/countries.json'); }
+});
+
+test('hottest list: a chosen country with a fire page gets its Fire history link, one without does not; asked for once, on the first choice', { skip }, async () => {
+  synthOpts.overviewBody = countriesOverview();
+  synthFiles.set('/fires/countries.json', fireCountries);
+  const page = await open(1280, '', synthBase);
+  try {
+    await page.until(`document.querySelector('.hero-plate .hl-combo')`, 'the scope combobox');
+    const asked = `performance.getEntriesByType('resource').filter((e) => e.name.endsWith('/fires/countries.json')).length`;
+    assert.equal(await page.evaluate(asked), 0, 'not asked for at load');
+    await scopeTo(page, '.hero-plate', 'brazil');
+    await page.until(`document.querySelector('.hero-plate .hl-page:not([hidden]) a')`, 'the link');
+    assert.deepEqual(await page.evaluate(`(() => { const a = document.querySelector('.hero-plate .hl-page a'); return [a.textContent, a.getAttribute('href'), a.getBoundingClientRect().height >= 43.5, document.querySelectorAll('.hero-plate .hs-row').length]; })()`), ['Fire history of Brazil', '/fires/brazil/', true, 3]);
+    await scopeTo(page, '.hero-plate', 'russia');
+    await wait(200);
+    assert.equal(await page.evaluate(`document.querySelector('.hero-plate .hl-page').hidden`), true, 'Russia is not listed');
+    await scopeTo(page, '.hero-plate', 'world');
+    await wait(200);
+    assert.equal(await page.evaluate(`document.querySelector('.hero-plate .hl-page').hidden`), true);
+    await searchFor(page, 'mato grosso');
+    await page.until(SEARCH_LIST, 'the search has its list');
+    assert.equal(await page.evaluate(asked), 1, 'one request for both');
+    assert.deepEqual(page.problems, []);
+  } finally { synthOpts.overviewBody = null; synthFiles.delete('/fires/countries.json'); await page.close(); }
+});
+
+test('Home search: a country goes to its fire page, before a region of the same name; without the list no country is offered', { skip }, async () => {
+  const added = { '/fires/countries.json': fireCountries, '/fires/new-zealand/': { page: 'New Zealand' } };
+  for (const [k, v] of Object.entries(added)) synthFiles.set(k, v);
+  const page = await open(1280, '', synthBase);
+  try {
+    await page.until(`${HERO_READY} && document.querySelector('#place-search')`, 'home');
+    await searchFor(page, 'new zealand');
+    await page.until(SEARCH_LIST, 'matches');
+    assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('#place-search-list [role=option]')].map((o) => o.textContent)`), ['New ZealandCountry']);
+    await page.press('Enter');
+    await page.until(`location.pathname === '/fires/new-zealand/'`, 'the country page');
+    assert.deepEqual(page.problems, []);
+  } finally { for (const k of Object.keys(added)) synthFiles.delete(k); await page.close(); }
+
+  // An unusable list rather than no file: the server would fall back to a locally generated raw/pages.
+  synthFiles.set('/fires/countries.json', { schema: 0 });
+  const bare = await open(1280, '', synthBase);
+  try {
+    await bare.until(`${HERO_READY} && document.querySelector('#place-search')`, 'home');
+    await searchFor(bare, 'new zealand');
+    await bare.until(`document.querySelector('.combo-msg:not([hidden]) button')`, 'no country and no box under its name');
+    assert.equal(await bare.evaluate(`document.querySelector('.combo-msg').textContent`), 'Country pages did not load. Try a state or province, or draw an area.');
+    await searchFor(bare, 'mato grosso');
+    await bare.until(SEARCH_LIST, 'states are still offered');
+  } finally { synthFiles.delete('/fires/countries.json'); await bare.close(); }
 });
 
 test('area name: typing "pant" suggests Pantanal, picking it fills the area, the title shows it and survives a reload', { skip }, async () => {
@@ -1552,7 +1648,7 @@ test('area name: typing "pant" suggests Pantanal, picking it fills the area, the
 
 test('area name: the form opens on the area\'s own title, selected on focus; only the fields scroll', { skip }, async () => {
   const hs = synthOverview.hotspots[0];
-  const label = `${hs.place.state}, ${hs.place.country}`;
+  const label = `1° square in ${hs.place.state}, ${hs.place.country}`;
   // A link with no name: the title comes from the hotspot, which is only known once overview.json arrives.
   const page = await open(1280, `#${bboxHash(hs.bbox)}&view=calendar`, synthBase);
   try {
@@ -1893,24 +1989,26 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
     await page.click('#tab-hindcast');
     await page.until(HINDCAST_READY, 'outlook view with its card');
     assert.equal(await page.evaluate(`document.querySelector('#tab-hindcast .tab-label').textContent`), 'Outlook');
-    assert.match(await page.evaluate(`document.querySelector('.ol-title').textContent`), /^November 2026 outlook, from data through October 31 \(does not include fires detected so far this month\)\. Experimental Outlook$/);
-    assert.match(await page.evaluate(`document.querySelector('.ol-caveat').textContent`), /Aug-Oct 2026 use near-real-time data; they will be replaced by final data\.Near-real-time months may include about 1% non-fire heat sources\.$/);
+    assert.match(await page.evaluate(`document.querySelector('.ol-title').textContent`), /^November 2026 outlook Experimental$/);
+    assert.equal(await page.evaluate(`document.querySelector('.ol-def').textContent`), 'Uses data to 31 October. Fires in November are not in it.');
+    assert.match(await page.evaluate(`document.querySelector('.ol-scored').textContent`), /Aug-Oct 2026 use near-real-time data; they will be replaced by final data\.Near-real-time months may include about 1% non-fire heat sources\./);
+    assert.match(await page.evaluate(`document.querySelector('.ol-caveat').textContent`), /^Experimental\. Based only on past detections, not weather\. Not a fire-danger rating; see .*GWIS\.$/);
     assert.equal(await page.evaluate(`document.querySelector('.ol-nolayer').textContent`), 'Not checked yet: November 2026 is still under way.');
     assert.equal(await page.evaluate(`document.querySelector('.view-hindcast').textContent.split('Not checked yet').length - 1`), 1, 'said once, in the map slot');
     assert.equal(await page.evaluate(`[...document.querySelectorAll('[role=tab]')].map((t) => t.dataset.view).join()`), 'home,calendar,sensors,anomalies,hindcast,live');
     assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.ol-legend-note')].map((p) => p.textContent).slice(-1)`), ["Usual is the median of this square's earlier Novembers, 2012-2025."]);
     assert.equal(await page.evaluate(`document.querySelector('.ol-map-sub').textContent`), '1° squares · data through 31 Oct 2026');
     assert.equal(await page.evaluate(`document.querySelector('.ol-scored').open`), false, 'About this outlook folded, desktop too');
-    assert.match(await page.evaluate(`document.querySelector('.ol-scored').textContent`), /^About this outlook.*Uses hotspots to31 Oct 2026Built17 Nov 2026/);
+    assert.match(await page.evaluate(`document.querySelector('.ol-scored').textContent`), /^About this outlook.*Uses hotspots to31 Oct 2026.*Built17 Nov 2026/);
     assert.equal(await page.evaluate(`document.querySelector('.context-title .eyebrow').textContent`), 'Outlook · real FIRMS data', 'real data, no synthetic suffix');
     const liveText = await page.evaluate(`document.querySelector('.view-hindcast').textContent.toLowerCase()`);
     for (const w of JSON.parse(BANNED_JS)) assert.ok(!liveText.includes(w), `"${w}" on the live month`);
 
     await page.click('.ol-month [data-id="1"]');
-    await page.until(`document.querySelector('.ol-title').textContent.startsWith('Hindcast for December 2025, checked against what happened')`, 'December');
+    await page.until(`document.querySelector('.ol-title').textContent.startsWith('December 2025 hindcast')`, 'December');
     // The example box is drawn, not a region; its center lies in a Brazilian region of the overview.
     await page.until(`[...document.querySelectorAll('.ol-caveat a')].map((a) => a.href).join(' ') === 'https://terrabrasilis.dpi.inpe.br/queimadas/portal/ https://gwis.jrc.ec.europa.eu/'`, 'INPE and GWIS for the example box');
-    assert.match(await page.evaluate(`document.querySelector('.ol-card').textContent`), /Brier 0\.22 \(0 is perfect\)/);
+    assert.match(await page.evaluate(`document.querySelector('.ol-card').textContent`), /Brier 0\.22 \(0 is perfect\)\. One month says little\./);
     assert.equal(await page.evaluate(`document.querySelector('.range-chip').offsetParent === null && document.querySelector('[data-slot="caveat"]').offsetParent === null`), true, 'no period chip, no MODIS x R notice');
     assert.equal(await page.evaluate(`document.querySelector('.synthetic-band, [data-slot="synthetic"] *')?.offsetParent != null`), true, 'the synthetic banner stays');
     assert.equal(await page.evaluate(`document.querySelector('.ol-scored').open`), true, 'scores open on desktop');
@@ -1932,12 +2030,12 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
     await page.click('.ol-month [data-id="0"]');
     await page.until(`document.querySelector('.ol-title').textContent.startsWith('November 2026 outlook')`, 'back to November');
     assert.equal(await page.evaluate(`document.querySelector('.ol-layer .seg')`), null, 'no layer control for the live month');
-    assert.equal(await page.evaluate(`document.querySelector('.ol-def').textContent`), 'An outlook runs the model on the latest complete month. The December 2025 hindcast shows how the same model did on a month we can check.');
+    assert.match(await page.evaluate(`document.querySelector('.ol-scored').textContent`), /An outlook runs the model on the latest complete month\. The December 2025 hindcast shows how the same model did on a month we can check\./);
     assert.equal(await page.evaluate(`document.querySelectorAll('.ol-plate .hm-bol-0, .ol-plate .hm-bol-a1, .ol-plate .hm-bol-b1').length > 0`), true, 'November shows the chance ramp');
 
     await page.evaluate(`document.querySelector('.ol-plate .hm-map').focus()`);
     await page.press('ArrowRight');
-    await page.until(`/%|no skill/.test(document.querySelector('.ol-plate [aria-live]').textContent)`, 'a square is read with its percent');
+    await page.until(`/%|no outlook here/.test(document.querySelector('.ol-plate [aria-live]').textContent)`, 'a square is read with its percent');
     await page.press('Enter');
     await page.until(`document.querySelector('.ol-card .eyebrow').textContent.length > 0`, 'the pick updates the card');
 
@@ -1957,7 +2055,7 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
     await openExample(link);
     const hash = await link.evaluate(`location.hash.replace(/view=[a-z]+/, 'view=hindcast')`);
     await link.goto(`${synthBase}/${hash}`);
-    await link.until(`location.hash.includes('view=hindcast') && document.querySelector('.view-hindcast .ol-plate .hm-map')`, 'hindcast from a link');
+    await link.until(`location.hash.includes('view=hindcast') && document.querySelector('.view-hindcast .ol-plate .hm-map[role=application]')`, 'hindcast from a link');
     await link.evaluate(`(() => { window.__olView = document.querySelector('.ol-view'); document.querySelector('.ol-plate .hm-map').focus(); })()`);
     await wait(1500);
     assert.equal(await link.evaluate(`document.querySelector('.ol-view') === window.__olView && document.activeElement === document.querySelector('.ol-plate .hm-map') && !document.querySelector('.view-hindcast').hidden`), true, 'no second render, focus kept');
@@ -1975,7 +2073,7 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
     assert.deepEqual(await phone.evaluate(`[...document.querySelectorAll('.ol-month .seg-opt')].map((b) => [b.innerText.trim(), b.getAttribute('aria-label')])`),
       [['Nov 2026 · outlook', 'November 2026 · outlook'], ['Dec 2025 · checked', 'December 2025 · checked']]);
     await phone.evaluate(`document.querySelector('.ol-month [data-id="1"]').click()`);
-    await phone.until(`document.querySelector('.ol-title').textContent.startsWith('Hindcast for December 2025')`, 'December on phone');
+    await phone.until(`document.querySelector('.ol-title').textContent.startsWith('December 2025 hindcast')`, 'December on phone');
     assert.equal(await phone.evaluate(`document.querySelectorAll('.ol-plate .hm-squares').length === 1 && document.querySelector('.ol-plate .hm-squares').getAnimations().length === 0`), true, 'no crossfade under reduced motion');
     assert.equal(await phone.evaluate(`document.querySelector('.ol-scored').open`), false, 'scores folded on phone');
     assert.equal(await phone.evaluate(`document.querySelector('.ol-card .ol-verdict')?.offsetParent != null && document.querySelector('.ol-card .ol-bar')?.offsetParent != null`), true, 'verdict and bar stay visible');
@@ -1992,7 +2090,7 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
     await settle(half);
     await half.click('#tab-hindcast');
     await half.until(HINDCAST_READY, 'December only');
-    assert.match(await half.evaluate(`document.querySelector('.ol-title').textContent`), /^Hindcast for December 2025/);
+    assert.match(await half.evaluate(`document.querySelector('.ol-title').textContent`), /^December 2025 hindcast/);
     assert.match(await half.evaluate(`document.querySelector('.ol-live-failed').textContent`), /^The current outlook did not load\.Try again$/);
   } finally {
     await half.close();
@@ -2005,7 +2103,7 @@ test('Outlook: November 2026 first with the V7 wording, December checked with a 
     await settle(missing);
     assert.equal(await missing.evaluate(`document.getElementById('tab-hindcast')`), null, 'no Hindcast tab without its data');
     await missing.evaluate(`location.hash = location.hash.replace(/view=[a-z]+/, 'view=hindcast')`);
-    await missing.until(`document.querySelector('.status').textContent.includes('disabled view')`, 'a hindcast link is ignored');
+    await missing.until(`document.querySelector('.status').textContent.includes('This link asked for a page that does not exist. Showing the calendar.')`, 'a hindcast link is ignored');
     assert.equal(await missing.evaluate(`document.querySelector('.view-hindcast').hidden && !document.querySelector('.view-hindcast .ol-card')`), true, 'no hindcast without data');
   } finally { await missing.close(); }
 });
@@ -2032,6 +2130,22 @@ test('Outlook: a box drawn over Brazil on a worldwide build gets the INPE link f
   } finally { await page.close(); }
 });
 
+test('home asks for no outlook file but the report.json probe, even once idle', { skip }, async () => {
+  const added = outlookFiles();
+  for (const [k, v] of added) synthFiles.set(k, v);
+  const page = await open(1280, '', synthBase);
+  try {
+    await page.until(`document.getElementById('tab-hindcast') && document.readyState === 'complete'`, 'home with the Outlook tab');
+    // Past any requestIdleCallback the app could have queued (the old prefetch waited at most 5 s).
+    await wait(6000);
+    assert.deepEqual(await page.evaluate(`performance.getEntriesByType('resource').map((e) => new URL(e.name).pathname).filter((p) => p.startsWith('/data/outlook/'))`), ['/data/outlook/report.json']);
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+    for (const k of added.keys()) synthFiles.delete(k);
+  }
+});
+
 test('Outlook tiles never hold up the page: the calendar comes first, the tab opens on its real frame that fills as tiles arrive, and nothing moves when they are in', { skip }, async () => {
   const added = outlookFiles();
   for (const [k, v] of added) synthFiles.set(k, v);
@@ -2049,12 +2163,11 @@ test('Outlook tiles never hold up the page: the calendar comes first, the tab op
         asked.add(path);
         return path.startsWith('/data/outlook/tiles/') && !path.endsWith('/x10y5.json') ? gate : null;
       };
-      // Opened on an area: the tiles are asked for once it is in, and held, so nothing before could wait on them.
+      // Opened on an area: the tiles are asked for by the tab alone.
       const page = await open(width, `#${bboxHash([-48, -10, -47, -9])}&view=calendar`, synthBase);
       try {
         await page.until(CALENDAR_READY, 'the calendar while the outlook tiles are held');
-        for (let t = 0; asked.size < 2 && t < 200; t++) await wait(50);
-        assert.ok(asked.size >= 2, 'the idle prefetch asked for the tiles');
+        assert.equal(asked.size, 0, 'no outlook tile before the tab opens');
         assert.ok(await page.evaluate(`document.getElementById('tab-hindcast')`), 'the tab is there before its tiles');
         await page.evaluate(`document.getElementById('tab-hindcast').click()`);
         await page.until(`document.querySelector('.view-hindcast .ol-map-wait path.hm-sq') && !document.querySelector('.view-hindcast').hidden`, 'the squares in so far');
@@ -2070,8 +2183,8 @@ test('Outlook tiles never hold up the page: the calendar comes first, the tab op
         await settle(page);
         const afterTops = await page.evaluate(TOPS);
         // On phone the loaded card may be shorter than the loading one (no floor), so only what sits
-        // above it and the map's size must hold; the map is below the fold there on first load.
-        const keys = width <= 640 ? ['title', 'month', 'caveat', 'card', 'mapW', 'mapH'] : Object.keys(before);
+        // above it and the map's size must hold; the month switch and the map are below the fold there on first load.
+        const keys = width <= 640 ? ['title', 'caveat', 'card', 'mapW', 'mapH'] : Object.keys(before);
         for (const k of keys) assert.ok(Math.abs(afterTops[k] - before[k]) <= 4, `${k} moved at ${width}: ${before[k]} -> ${afterTops[k]}`);
         assert.equal(await page.evaluate(`!document.querySelector('.ol-map-wait, .ol-card.ol-sk, .ol-wait')`), true, 'placeholder gone');
         assert.deepEqual(page.problems, []);
@@ -2387,26 +2500,29 @@ test('top bar: no sideways scroll and every tab and action on screen from 320 to
   }
 });
 
-test('Outlook (gate V9 rule S): a square in a tile that failed the skill gate reads No outlook with the report\'s test years', { skip }, async () => {
+test('Outlook (gate V9 rule S): a square in a tile that failed the skill gate says so with the report\'s test years, and links onward', { skip }, async () => {
   const added = outlookFiles();
   const live = added.get('/data/outlook/manifest.json');
+  added.set('/data/outlook/report.json', { ...added.get('/data/outlook/report.json'), tile_skill: { tiles: { x12y7: { scored: true } } } });
   added.set('/data/outlook/manifest.json', { ...live, tile_skill: { tiles_tested: live.tiles.length, shown: live.tiles.filter((id) => id !== 'x12y7') } });
   // The pipeline flags every cell of a failed tile no-skill, in both months.
   for (const k of ['/data/outlook/tiles/x12y7.json', '/data/outlook/hindcast/tiles/x12y7.json']) added.set(k, { ...added.get(k), no_skill: Array(100).fill(1) });
   for (const [k, v] of added) synthFiles.set(k, v);
   const verdict = `(document.querySelector('.view-hindcast .ol-verdict')?.textContent ?? null)`;
   try {
-    for (const [bbox, want] of [[[-58.9, -19.9, -58.1, -19.1], /^No outlook here: it did not beat persistence in 2022-2025\.$/], [[-49.9, -19.9, -49.1, -19.1], /^Little or no fire this month here; the model has no skill\.$/]]) {
+    for (const [bbox, want] of [[[-58.9, -19.9, -58.1, -19.1], /^In 2022-2025 the model did not reliably beat a simple rule based on last month in this 10° area\.$/], [[-49.9, -19.9, -49.1, -19.1], /^Usually little or no fire here in November, so no outlook is shown\.$/]]) {
       const page = await open(1280, `#${bboxHash(bbox)}&view=hindcast`, synthBase);
       try {
         await page.until(`${HINDCAST_READY} && ${verdict} !== null`, `outlook card for ${bbox}`);
         assert.match(await page.evaluate(verdict), want);
         assert.doesNotMatch(await page.evaluate(`document.querySelector('.ol-caveat').textContent`), /Predicts season timing/, 'the card carries it, not the banner');
-        // Both squares have a median of 10 or fewer: one neutral note with an info icon, no tinted caution box.
-        assert.deepEqual(await page.evaluate(`(() => { const n = document.querySelector('.view-hindcast .ol-square-note');
-          return n && { text: /^Low counts: /.test(n.textContent), icon: Boolean(n.querySelector('svg')), bg: getComputedStyle(n).backgroundColor, caution: document.querySelectorAll('.view-hindcast .ol-month-caveat').length }; })()`),
-          { text: true, icon: true, bg: 'rgba(0, 0, 0, 0)', caution: 0 });
-        assert.equal(await page.evaluate(`[...document.querySelectorAll('.ol-legend li')].at(-1).textContent`), 'no skill here: little activity, or did not beat persistence');
+        // Both squares have a median of 10 or fewer, but a square with no chance gets no low-count or season note.
+        assert.equal(await page.evaluate(`document.querySelector('.view-hindcast .ol-square-note')`), null);
+        assert.equal(await page.evaluate(`document.querySelector('.view-hindcast .ol-next a').textContent`), 'See the usual November in the calendar');
+        await page.evaluate(`document.querySelector('.view-hindcast .ol-next a').click()`);
+        await page.until(`location.hash.includes('view=calendar') && document.querySelector('.view-hindcast').hidden`, 'the link opens the calendar');
+        assert.ok((await page.evaluate('location.hash')).includes(bbox.join()), 'on the same area');
+        assert.equal(await page.evaluate(`[...document.querySelectorAll('.ol-legend li')].at(-1).textContent`), 'no outlook here: little activity, too little data to test the model, or the model did not pass its test');
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }
     }

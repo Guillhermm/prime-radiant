@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decades, INSET, MIN_POINTS, pointText, samePoints, scatterChart, scatterLabel, scatterPoints, scatterSubtitle, scatterTable, tickText } from './sensors-scatter.js';
+import { decades, INSET, MIN_POINTS, pointText, samePoints, scatterCaption, scatterChart, scatterLabel, scatterPoints, scatterSubtitle, scatterTable, tickText } from './sensors-scatter.js';
 
 const pt = (month, modis, viirs, fitted = true) => ({ month, modis, viirs, fitted });
 const scatter = { points: [pt('2020-08', 3100, 4620), pt('2020-09', 12, 30), pt('2011-08', 500, 900, false), pt('2021-01', 12, 20)], zeros: 2, line: null };
@@ -48,6 +48,17 @@ test('chart: square, each axis from the decade at or below its smallest value, e
   assert.equal(scatterChart(pts, { size: 300, slope: 2 }).rLine.label.text, 'R = 2.00');
   assert.equal(scatterChart(pts, { size: 300 }).rLine, null);
   assert.equal(scatterChart(pts, { size: 300 }).compact, true);
+});
+
+test('the big-fire caption is there only when the busiest dots fall below the R line', () => {
+  const dots = (below) => Array.from({ length: 20 }, (_, i) => pt(`2013-${i}`, 10 * (i + 1), 10 * (i + 1) * (i >= 20 - below ? 1.5 : 2.5)));
+  const R = { value: 2, level: 'aoi' };
+  assert.equal(scatterCaption(dots(7), R), 'Upper estimate in big-fire months: most of the 12 busiest months plotted fall below the R line.');
+  assert.equal(scatterCaption(dots(6), R), '', 'half is not most');
+  assert.equal(scatterCaption(dots(1), R), '');
+  assert.equal(scatterCaption(dots(12), { ...R, perMonth: Array(12).fill({ value: 2 }) }), '', 'with per-month ratios the line is not the factor applied');
+  assert.equal(scatterCaption(dots(7), { ...R, level: 'tiles' }), '', 'an R from elsewhere says nothing about these dots');
+  assert.equal(scatterCaption(dots(12).slice(8), R), '', 'twelve dots are not the busiest of anything');
 });
 
 test('empty state: the subtitle keeps only the zeros', () => {

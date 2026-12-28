@@ -17,6 +17,7 @@ test('coarseUrls and chunkUrlsOf follow the manifest and the 1 deg rows', () => 
 test('outlookUrls puts each manifest tile under its own folder', () => {
   const urls = outlookUrls({ 'data/outlook/manifest.json': { tiles: ['x1y1'] }, 'data/outlook/hindcast/manifest.json': null }, R);
   assert.deepEqual(urls, [R + 'data/outlook/manifest.json', R + 'data/outlook/tiles/x1y1.json', R + 'data/outlook/hindcast/manifest.json']);
+  assert.deepEqual(outlookUrls({ 'data/outlook/manifest.json': { bundle: 'tiles.json' } }, R), [R + 'data/outlook/manifest.json', R + 'data/outlook/tiles.json']);
 });
 
 test('problemOf flags non-200, empty and unparseable bodies', () => {

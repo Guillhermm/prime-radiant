@@ -596,13 +596,13 @@ Who and how: the local app was driven by hand (functional, product, design, phys
 | F14 | Anomalies: 2003-2011 are nine empty rows with no explanation (ranks start in the VIIRS era) and the legend overlaps the Grid/Table toggle | web |
 | F15 | Phone Calendar: the grid starts at about y 840, below the first screen at 390x844 | web |
 | F16 | Scope and export versus the brief: Home does not say the data covers Brazil; the brief suggests a CSV of hotspots, the app exports monthly aggregates without saying why | web |
-| F17 | Missing for users: fire-season start and end (needs a science check), a year selector for the state ranking, place search on Home and in the picker, biome regions | web, science |
+| F17 | Missing for users: fire-season start and end (needs a science check), a year selector for the state ranking, place search in the picker (Home has it since 2026-12-28), biome regions | web, science |
 | F18 | Terra-only months say "sensors were not operating"; "Total in range 312 months" counts the 20 no-data months; the harmonized record starts July 2002 without saying so; "Busiest year 2007, 5,000" has no estimated mark | web |
 | F19 | Gate V8: rejected as built; interim max(partial, NOAA-20 x annual K), day-level fill after a rebuild (C4). An outage fill can be lower than the partial count it replaces (June 2024: 846 counted in 27 days, filled 830 with the monthly K 0.94); pending: annual K, or the larger of the two | science |
 
 ### P3: polish
 
-- Design: phone Anomalies period cards take about 620 px; Anomalies hero oversized and its Radiant faint in light theme; Sensors notes overlap the lines and the origin reads "0 0"; Outlook headline runs five bold lines at 390; even-chance and no-skill squares look alike on the Outlook map; picker "Use this area" looks disabled, the hint does not change in Regions mode, a focus ring shows on mouse open; the Regions list says "squares" for 0.1 deg cells next to a 1 deg map; drawing tools have no labels or tooltips and the map is not fitted to the area or to Brazil; the phone drawing map stays bright in dark theme; the out-of-domain card repeats the place name; "1.1k" where the full number fits and 1,500s rounded to "2k"; year labels shift on rows with the estimated bracket; the caveat line breaks badly at 1024 with the panel open; Radiant month letters about 7 px; Home at 768-1023 is one wide card.
+- Design: phone Anomalies period cards take about 620 px; Anomalies hero oversized and its Radiant faint in light theme; Sensors notes overlap the lines and the origin reads "0 0"; picker "Use this area" looks disabled, the hint does not change in Regions mode, a focus ring shows on mouse open; the Regions list says "squares" for 0.1 deg cells next to a 1 deg map; drawing tools have no labels or tooltips and the map is not fitted to the area or to Brazil; the phone drawing map stays bright in dark theme; the out-of-domain card repeats the place name; "1.1k" where the full number fits and 1,500s rounded to "2k"; year labels shift on rows with the estimated bracket; the caveat line breaks badly at 1024 with the panel open; Radiant month letters about 7 px; Home at 768-1023 is one wide card.
 - Tests: tab bar clipped 4 px at 360; small tap targets at 390; the "Choose an area" tooltip stays after the form closes at 1280.
 - Copy and credits: "fire-cell-days" against "hotspots" in the brief and banner; Natural Earth missing from NOTICE and the footer, FIRMS acknowledgment twice in About; Sensors could state pixel sizes and overpass times from the user guides.
 
@@ -615,7 +615,7 @@ No console errors on any tab apart from F3; null and 0 kept apart and totals agr
 F1 to F5 and the tab bar clipping are fixed in a local commit (not pushed), reviewed and signed off in Chrome against the original repros. Notes: the outage-month bracket names its sources (MODIS x R, NOAA-20 x K, or both); the Anomalies layer now has its own Table view; a region keeps its id through a period change; a view mounted before a region's box is known refreshes once the overview and mask load; between 40rem and 72rem the tabs sit in a second row of the top bar. Follow-ups found on the way:
 
 - The row bracket spells out its sources only on runs of 6 rows or more; shorter runs read "Est.", so a single NOAA-20 x K year does not say which factor (P3).
-- The Sensors line "K: used after S-NPP ends" and the method drawer's "Continue after S-NPP" leave out outage fills (part of F7).
+- The method drawer's "Continue after S-NPP" leaves out outage fills (part of F7; the Sensors line was fixed 2026-12-28).
 - A name typed for a region is dropped when the box is unchanged (`commitPatch` in `web/src/components/query-bar.js`) (P3).
 - At 320 px the "Anomalies" tab label nearly touches "Outlook" (P3); with the month panel open at 1024-1151 px the calendar scrolls inside its card with no sign there is more (P3).
 - The top bar e2e test loads 13 pages and may time out under load.
