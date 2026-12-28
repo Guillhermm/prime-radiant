@@ -343,7 +343,28 @@ and every cell is counted once. Amazonas: 10,986, 12,771 cells, 1,576,449 km2. `
 (borders with Paraguay and Guyana), so `places.js` names no country for them and `countriesOf` drops their
 1 fire-cell-day each. The app opens a region from `#aoi=region:<id>`: `web/src/data-source.js` `loadRegion(id)` fetches the mask, its tiles at `res` and the fallback levels' tiles (with `global.json`); a missing file is an `http` error with `status` 404. A drawn circle or polygon (`#aoi=circle:` or `#aoi=poly:`) takes the same path: `web/src/shapes.js` `shapeMask` builds the mask in the browser (a 0.1 deg cell is in when its center is inside the shape) and `loadShape(mask)` fetches its tiles as `loadRegion` does.
 
-## Place names for the area field (places.json)
+## Fire pages (pages/, not yet published)
+
+`pipeline/pages.js` turns the published build into HTML under `pages/`. The data of one page is
+`pageModel` (shape documented on the function), built from the app's `buildResult`: a region page is
+the load behind `#aoi=region:<id>`; a country page is the union of its regions' 0.1 deg masks.
+`overview.json` lists, and the build publishes masks for, only regions with fire in its year, so the
+generator computes every region's mask from the admin-1 file with core's `regionMasks`, checks the
+published ones against it and sums a country over all its regions; only the cells in no admin-1
+polygon (coast, borders; about 2% in Brazil) are left out. A region without a published mask, and a
+country, open a box in the app; a box spanning more than 180 deg is replaced by the
+`overview.countries` box or, without a usable one, the app's home.
+`/fires/countries.json` (`{schema: 1, countries: [{name, path, aliases?}]}`, the country pages written, by name; `name` and the
+slug use the current name where Natural Earth's is abbreviated or out of date (`DISPLAY_NAMES`), and
+`aliases` keeps the Natural Earth one, which overview.json uses) is
+for the app's Home search.
+Only regions of at least 100 cells (`MIN_DENSITY_CELLS`) get a page; smaller ones are linked into
+the app. A country also takes in the polygons without an ISO 3166-2 id (no state page shows them). Which
+sentences a page may print is gate V13 ([gates/V13.md](gates/V13.md), `docs/method.md` 6d): `peak.stable`,
+`everyMonthlyMedianZero`, `busiestYear.show` and `latest.comparable`. A place with no comparable value
+in any month gets no page.
+
+## Place names for the area field and the Home search (places.json)
 
 `pipeline/build.js` also writes `places.json` (`pipeline/gazetteer.js`): the countries, states or
 provinces and geographic regions of Natural Earth (`pipeline/domain/ne-gazetteer.json`, provenance in
@@ -460,7 +481,7 @@ For a human to eyeball on the FIRMS map (pan to the Pantanal, set the date to 20
 
 ## Outlook output (`data/outlook`, not committed)
 
-Written by `pipeline/outlook.js`; the fields and their meaning are in `docs/method.md` section 7. `tiles/<id>.json` (forecast: `p`, `no_skill`, `median`) and `hindcast/` (`manifest.json` plus `tiles/<id>.json`: the latest test month's `p` next to `observed`, `median` and `value`, out of sample). Neither is published yet (`pipeline/publish.js` does not copy them).
+Written by `pipeline/outlook.js`; the fields and their meaning are in `docs/method.md` section 7. `tiles/<id>.json` (forecast: `p`, `no_skill`, `median`) and `hindcast/` (`manifest.json` plus `tiles/<id>.json`: the latest test month's `p` next to `observed`, `median` and `value`, out of sample). Next to each manifest, `tiles.json` = `{"<id>": tile, ...}` holds the same tiles in one file and the manifest names it in `bundle`; the app fetches it, or `tiles/<id>.json` one by one when `bundle` is absent. `node pipeline/publish.js --outlook` copies the folder to `outlook/`.
 
 Caveat fields, written so the app never hard-codes a month (`core/schema.js` `validateOutlookManifest`):
 

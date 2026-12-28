@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 const read = (name) => readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), 'utf8');
 const publish = read('publish-data.yml');
 const outlook = read('outlook.yml');
+const pages = read('pages.yml');
 const stepIndex = (yml, name) => yml.indexOf(`- name: ${name}`);
 
 test('publish-data runs monthly and on demand, fetching the area API with the MAP_KEY secret', () => {
@@ -53,7 +54,21 @@ test('outlook publishes only a forecast that has tiles', () => {
 });
 
 test('actions are pinned to commit SHAs', () => {
-  for (const yml of [publish, outlook]) {
+  for (const yml of [publish, outlook, pages]) {
     for (const [, ref] of yml.matchAll(/uses: [\w-]+\/[\w-]+@(\S+)/g)) assert.match(ref, /^[0-9a-f]{40}$/);
   }
+});
+
+test('pages runs by hand and after a successful publish-data run, tests first, then generates and publishes', () => {
+  assert.match(pages, /workflow_dispatch:/);
+  assert.match(pages, /workflow_run:\n\s+workflows: \[publish-data\]\n\s+types: \[completed\]/);
+  assert.match(pages, /github\.event\.workflow_run\.conclusion == 'success'/);
+  assert.doesNotMatch(pages, /schedule:/);
+  assert.match(pages, /node pipeline\/pages\.js --base https:\/\/data\.primeradiantdata\.com --admin1 raw\/ne\/admin1\.geojson --out raw\/pages\n/);
+  // The same Natural Earth file the build makes its region masks from, by URL and hash.
+  for (const re of [/https:\/\/raw\.githubusercontent\.com\/nvkelso\/\S+/, /[0-9a-f]{64}  raw\/ne\/admin1\.geojson/]) assert.equal(pages.match(re)?.[0], publish.match(re)?.[0], String(re));
+  assert.match(pages, /node pipeline\/publish\.js --pages --in raw\/pages/);
+  const order = ['Test', 'Generate the pages', 'Publish to R2'].map((n) => stepIndex(pages, n));
+  assert.ok(order.every((i) => i > 0));
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
 });

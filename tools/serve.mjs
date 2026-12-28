@@ -4,6 +4,7 @@ import { join, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ANALYTICS_SCRIPT = '/_vercel/insights/script.js';
+const PAGES_ORIGIN = /^https:\/\/[^/]+\/pages\//;
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -15,7 +16,8 @@ const TYPES = {
 // the header rules that match the path, the redirects and the internal rewrites from vercel.json (redirects first, then files,
 // then rewrites, as on Vercel). `extra` adds dev-only folders (fixtures).
 // A folder vercel.json rewrites to an external origin (/data/ to the R2 bucket) is served from the
-// local folder of that name instead, so local runs use the local data/.
+// local folder of that name instead, so local runs use the local data/. The rewrites to the
+// bucket's pages/ (the fire pages) are served from `pagesDir`, raw/pages by default.
 // The subset of Vercel's path syntax vercel.json uses: literals, :name, :name* and :name(regex).
 const compileRoute = (source) => {
   const names = [];
@@ -39,7 +41,7 @@ const route = (rules, path) => {
   return null;
 };
 
-export const loadSite = async (root, { extra = [] } = {}) => {
+export const loadSite = async (root, { extra = [], pagesDir = join(root, 'raw', 'pages') } = {}) => {
   const config = JSON.parse(await readFile(join(root, 'vercel.json'), 'utf8'));
   const ignore = await readFile(join(root, '.vercelignore'), 'utf8');
   const rewritten = (config.rewrites ?? []).filter((r) => /^https:\/\//.test(r.destination)).map((r) => /^\/([^/]+)\/:path\*$/.exec(r.source)?.[1]).filter(Boolean);
@@ -48,8 +50,8 @@ export const loadSite = async (root, { extra = [] } = {}) => {
   // `headers` is the app's own rule (the first), for callers that answer a request themselves.
   const headers = headerRules[0].values;
   const compile = (r) => ({ ...r, compiled: compileRoute(r.source) });
-  const rewrites = (config.rewrites ?? []).filter((r) => r.destination.startsWith('/')).map(compile);
-  return { root: resolve(root), allowed, headers, headerRules, redirects: (config.redirects ?? []).map(compile), rewrites };
+  const rewrites = (config.rewrites ?? []).filter((r) => r.destination.startsWith('/') || PAGES_ORIGIN.test(r.destination)).map(compile);
+  return { root: resolve(root), pagesDir: resolve(pagesDir), allowed, headers, headerRules, redirects: (config.redirects ?? []).map(compile), rewrites };
 };
 
 export const createStaticServer = (site) => createServer(async (req, res) => {
@@ -76,7 +78,22 @@ export const createStaticServer = (site) => createServer(async (req, res) => {
       return null;
     }
   };
-  const hit = (await read(path)) ?? (await (async () => { const rw = route(site.rewrites, path); return rw && read(rw.destination); })());
+  // A page rewrite reads inside pagesDir only; nothing else under raw/ is ever served.
+  const readPage = async (rel) => {
+    const file = resolve(join(site.pagesDir, rel));
+    if (!file.startsWith(site.pagesDir + sep)) return null;
+    try {
+      return { type: TYPES[extname(file)] ?? 'application/octet-stream', body: await readFile(file) };
+    } catch {
+      return null;
+    }
+  };
+  const rewritten = async () => {
+    const rw = route(site.rewrites, path);
+    if (!rw) return null;
+    return PAGES_ORIGIN.test(rw.destination) ? readPage(rw.destination.replace(PAGES_ORIGIN, '')) : read(rw.destination);
+  };
+  const hit = (await read(path)) ?? (await rewritten());
   if (!hit) return send(404);
   return send(200, { 'content-type': hit.type }, hit.body);
 });

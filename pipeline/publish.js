@@ -4,6 +4,7 @@
  *   node pipeline/publish.js --rollback <dataVersion>
  *   node pipeline/publish.js --live --in raw/live
  *   node pipeline/publish.js --outlook --in data/outlook
+ *   node pipeline/publish.js --pages --in raw/pages
  * Env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET.
  *
  * Bucket layout: v/{dataVersion}/... holds one build, immutable; manifest.json at the root
@@ -23,6 +24,7 @@ import { validateManifest, validateTile, validateDomain, validateMasked, validat
 export const IMMUTABLE = 'public, max-age=31536000, immutable';
 export const ROOT_CACHE = 'public, max-age=300';
 const TYPES = { '.json': 'application/json', '.geojson': 'application/geo+json' };
+const PAGE_TYPES = { '.html': 'text/html; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.png': 'image/png', '.json': 'application/json' };
 const VERSION = /^[A-Za-z0-9._-]{1,64}$/;
 const CONCURRENCY = 6;
 
@@ -380,6 +382,54 @@ export const publishOutlook = async ({ dir, env, fetchFn = fetch, dryRun = false
   return { target: manifest.target_month, keys, removed: stale, sent: true };
 };
 
+/** A full set is about 1,500 pages: far fewer means a broken or partial generation. */
+export const MIN_PAGES = 1000;
+/** The share of the published pages one run may remove without --allow-removals. */
+export const MAX_REMOVED_SHARE = 0.1;
+
+const isPage = (key) => key === 'index.html' || key.endsWith('/index.html');
+
+/**
+ * Publish the fire pages (pipeline/pages.js output) under pages/: mutable files (ROOT_CACHE); the
+ * sitemap, the index and countries.json written after the other pages, verified by listing, then the
+ * keys no longer generated are removed. Refused before anything is changed: an --only run (PARTIAL),
+ * a folder without those three files or with fewer than MIN_PAGES pages (first publish included),
+ * and, without `allowRemovals` (--allow-removals), a set that would remove more than
+ * MAX_REMOVED_SHARE of the published pages.
+ */
+export const publishPages = async ({ dir, env, fetchFn = fetch, dryRun = false, log = console.log, minPages = MIN_PAGES, allowRemovals = false }) => {
+  const files = walk(dir);
+  if (files.includes('PARTIAL')) throw new Error('publish: pages folder is a partial --only run; generate the full set');
+  const last = ['sitemap.xml', 'index.html', 'countries.json'];
+  for (const f of last) if (!files.includes(f)) throw new Error(`publish: pages ${f} is missing`);
+  const other = files.find((f) => !PAGE_TYPES[path.extname(f)] || (f.endsWith('.json') && f !== 'countries.json'));
+  if (other) throw new Error(`publish: pages folder holds ${other}; only html, xml, png and countries.json are published`);
+  const pages = files.filter(isPage).length;
+  if (pages < minPages) throw new Error(`publish: ${pages} pages is fewer than the minimum of ${minPages}; nothing was changed`);
+  const keys = [...files.filter((f) => !last.includes(f)), ...last].map((f) => `pages/${f}`);
+  log(`publish: ${pages} pages, ${keys.length} files to pages/`);
+  if (dryRun) return { pages, keys, sent: false };
+
+  const r2 = createR2({ ...r2Config(env), fetchFn });
+  const published = (await r2.list('pages/')).keys;
+  const current = published.filter((k) => isPage(k.slice('pages/'.length)));
+  const kept = new Set(keys);
+  const gone = current.filter((k) => !kept.has(k)).length;
+  if (!allowRemovals && gone > current.length * MAX_REMOVED_SHARE) throw new Error(`publish: ${gone} of the ${current.length} published pages would be removed; nothing was changed (--allow-removals if intended)`);
+  const put = (key) => r2.put(key, fs.readFileSync(path.join(dir, key.slice('pages/'.length))), { contentType: PAGE_TYPES[path.extname(key)], cacheControl: ROOT_CACHE });
+  await pool(keys.slice(0, -last.length), CONCURRENCY, put);
+  for (const key of keys.slice(-last.length)) await put(key);
+  const listed = new Set((await r2.list('pages/')).keys);
+  const missing = keys.filter((k) => !listed.has(k));
+  if (missing.length) throw new Error(`publish: ${missing.length} pages keys missing after upload (first: ${missing[0]}); nothing was removed`);
+  log(`publish: ${keys.length} pages keys verified`);
+  const wanted = new Set(keys);
+  const stale = [...listed].filter((k) => !wanted.has(k));
+  await pool(stale, CONCURRENCY, (k) => r2.del(k));
+  if (stale.length) log(`publish: removed ${stale.length} stale pages keys`);
+  return { pages, keys, removed: stale, sent: true };
+};
+
 /** Point the root manifest back at an earlier version still in the bucket. */
 export const rollback = async ({ version, env, fetchFn = fetch, log = console.log }) => {
   if (!VERSION.test(version ?? '')) throw new Error('publish: --rollback needs a dataVersion');
@@ -393,13 +443,13 @@ export const rollback = async ({ version, env, fetchFn = fetch, log = console.lo
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { values } = parseArgs({ options: { in: { type: 'string' }, 'dry-run': { type: 'boolean', default: false }, rollback: { type: 'string' }, live: { type: 'boolean', default: false }, outlook: { type: 'boolean', default: false } } });
+  const { values } = parseArgs({ options: { in: { type: 'string' }, 'dry-run': { type: 'boolean', default: false }, rollback: { type: 'string' }, live: { type: 'boolean', default: false }, outlook: { type: 'boolean', default: false }, pages: { type: 'boolean', default: false }, 'allow-removals': { type: 'boolean', default: false } } });
   if (!values.rollback && !values.in) {
-    console.error('usage: node pipeline/publish.js --in <build dir> [--live|--outlook] [--dry-run] | --rollback <dataVersion>');
+    console.error('usage: node pipeline/publish.js --in <build dir> [--live|--outlook|--pages [--allow-removals]] [--dry-run] | --rollback <dataVersion>');
     process.exit(2);
   }
   const run = values.rollback
     ? rollback({ version: values.rollback, env: process.env })
-    : (values.outlook ? publishOutlook : values.live ? publishLive : publish)({ dir: values.in, env: process.env, dryRun: values['dry-run'] });
+    : (values.pages ? publishPages : values.outlook ? publishOutlook : values.live ? publishLive : publish)({ dir: values.in, env: process.env, dryRun: values['dry-run'], allowRemovals: values['allow-removals'] });
   run.catch((e) => { console.error(e.message); process.exit(1); });
 }
